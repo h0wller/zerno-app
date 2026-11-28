@@ -881,7 +881,7 @@ paths:
   /api/orders/{id}/delay:
     post:
       tags: [Orders]
-      summary: Задержать один заказ
+      summary: Задержать один заказ по внутреннему ID записи. Публичный номер заказа не принимается.
       security: [{ BearerAuth: [] }]
       parameters:
         - in: path
