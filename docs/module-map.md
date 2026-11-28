@@ -165,7 +165,7 @@
 | `server/services/push.js` | Единый fan-out: Telegram HTML отдельно от plain text Web Push/FCM; возвращает per-channel фактический delivery status и удаляет истёкшие subscriptions | `sendPush(cid, { title, text, html }, markup?)`; legacy positional поддерживается временно |
 | `server/services/telegram.js` | Telegram Bot API; HTML escaping и plain-text fallback при ошибках parse entities/лимите длины | `tgSend`, `escapeTelegramHtml`, `telegramHtmlToPlainText` |
 | `server/services/fcm.js` | FCM отправка и очистка недействительных registration tokens | `sendFcm(cid, title, body)` |
-| `server/middleware/*` | Гарды ролей, security-заголовки, CORS, zod-валидация |
+| `server/middleware/*` | Role guards, security headers, CORS, Zod validation and `api-error-handler.js` (stable JSON 400/413/500 API error envelope) |
 | `server/db/*` | SQLite-коннект, схема+миграции, сид (меню/dmenu, VAPID) |
 
 ## Регламент изменений
