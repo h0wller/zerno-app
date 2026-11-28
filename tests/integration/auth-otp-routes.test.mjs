@@ -1052,6 +1052,10 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
   });
   assert.equal(guest.status, 200, JSON.stringify(guest.json));
   const id = guest.json.customer.id;
+  const insertHistory = inspectDb.prepare('INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)');
+  for (let index = 0; index < 12; index += 1) {
+    insertHistory.run(id, '2026-11-28T10:00:' + String(index).padStart(2, '0') + '.000Z', 'Phone Search History ' + index, 'Cashier');
+  }
 
   for (const query of ['9118543045', '+7 911 854-30-45', '8 911 854-30-45']) {
     const response = await fetch(base + '/api/staff/customers?search=' + encodeURIComponent(query), {
@@ -1060,5 +1064,11 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
     assert.equal(response.status, 200, query);
     const result = await response.json();
     assert.deepEqual(result.customers.map(customer => customer.id), [id], query);
+    assert.equal(result.customers[0].history.length, 10, query);
+    assert.deepEqual(
+      result.customers[0].history.map(entry => entry.a),
+      Array.from({ length: 10 }, (_, offset) => 'Phone Search History ' + (11 - offset)),
+      query
+    );
   }
 });
