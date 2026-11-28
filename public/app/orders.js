@@ -77,6 +77,11 @@ function orderCard(o) {
       return '<button class="btn fire" data-os="' + s + '">' + orderLabel(s) + '</button>';
     }).join('') +
     '<button class="btn ghost danger" data-os="cancel">❌ Отменить</button>') + '</div>' +
+    ((o.status === 'cancel' || o.status === 'done') ? '' :
+      '<div class="delayBtns" aria-label="Задержка заказа #' + o.no + '">' +
+        '<button type="button" data-dly="15" data-oid="' + o.id + '">⏰ +15 мин</button>' +
+        '<button type="button" data-dly="30" data-oid="' + o.id + '">⏰ +30 мин</button>' +
+      '</div>') +
   '</div>';
 }
 
@@ -92,7 +97,6 @@ async function renderOrders(silent) {
     if (!silent && lastOrderNo && maxNo > lastOrderNo) { toast(`Новый заказ #${maxNo}!`, '🍕'); beep(); }
     if (maxNo) lastOrderNo = maxNo;
     $('#ordersList').innerHTML = list.map(orderCard).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
-    injectDelay();
   } catch (e) {
     if (revision === ordersRenderRevision && !silent) toast(e.message, '⚠️');
   }
@@ -103,6 +107,11 @@ document.addEventListener('click', async function (e) {
   var card = b.closest('.orderCard'); if (!card) return;
   var id = card.dataset.oid; if (!id) return;
   e.stopPropagation();
+  if (b.dataset.os === 'cancel') {
+    var orderNo = card.querySelector('.ocHead > b');
+    var label = orderNo ? orderNo.textContent.trim() : 'этот заказ';
+    if (!window.confirm('Отменить заказ ' + label + '? Это действие нельзя выполнить случайным нажатием.')) return;
+  }
   b.disabled = true; b.style.opacity = '.6';
   try {
     await api('/orders/' + id + '/status', { method: 'POST', body: { status: b.dataset.os } });
@@ -154,17 +163,6 @@ document.addEventListener('click', async function (e) {
   /* Блок «Списано бесплатных кофе» теперь рисует dash.js вместе с остальной статистикой (без гонки). */
 })();
 
-function injectDelay() {
-  if (mode !== 'orders') return;
-  Array.prototype.slice.call(document.querySelectorAll('#ordersList .orderCard')).forEach(function (card) {
-    if (card.querySelector('.delayBtns')) return;
-    if (/Выполнен|Отменён/.test(card.textContent)) return;
-    var oid = card.dataset.oid; if (!oid) return;
-    var d = document.createElement('div'); d.className = 'delayBtns';
-    d.innerHTML = '<button type="button" data-dly="15" data-oid="' + oid + '">⏰ +15 мин</button> <button type="button" data-dly="30" data-oid="' + oid + '">⏰ +30 мин</button>';
-    card.appendChild(d);
-  });
-}
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-dly],[data-dlyall]'); if (!b) return;
   e.stopPropagation(); e.preventDefault();
