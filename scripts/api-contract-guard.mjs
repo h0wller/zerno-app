@@ -278,7 +278,7 @@ export const AUDIT_SENTINELS = [
   { id: 'C-12', title: 'Promo creation documents its request fields', file: 'docs/openapi.yaml', method: 'POST', path: '/api/promos' },
   { id: 'C-15', title: 'Chat botlog documents automatic thread metadata creation', file: 'docs/openapi.yaml', method: 'POST', path: '/api/chat/botlog' },
   { id: 'C-14', title: 'Push subscription requires a string endpoint', file: 'docs/openapi.yaml', method: 'POST', path: '/api/push/subscribe' },
-  { id: 'C-17', title: 'Role guards remain explicitly represented by BearerAuth on guarded operations', file: 'docs/openapi.yaml', method: 'MULTIPLE', path: '/api/promos, /api/stats, /api/orders/{id}/status' },
+  { id: 'C-17', title: 'Role guards document exact roles and chat brand scope', file: 'docs/openapi.yaml', method: 'MULTIPLE', path: '/api/promos, /api/staff/customers, /api/orders/{id}/status, /api/chat/list' },
 ];
 
 export function checkAuditSentinels({ openapi, sources }) {
@@ -465,6 +465,29 @@ export function checkAuditSentinels({ openapi, sources }) {
     return !Array.isArray(security) || !security.some((entry) => Object.hasOwn(entry, 'BearerAuth'));
   });
   addSentinel(diagnostics, 'C-17', 'docs/openapi.yaml', 'MULTIPLE', '/api/promos, /api/stats, /api/orders/{id}/status', [], missingSecurity.map(([path, method]) => `${method.toUpperCase()} ${path}`));
+
+  const roleAuthorizationCases = [
+    { method: 'get', path: '/api/promos', guard: 'adminGuard', roles: ['admin'] },
+    { method: 'get', path: '/api/staff/customers', guard: 'staffGuard', roles: ['admin', 'cashier'] },
+    { method: 'post', path: '/api/orders/{id}/status', guard: 'dispatchGuard', roles: ['admin', 'cashier', 'dispatch'] },
+    { method: 'get', path: '/api/chat/list', guard: 'chatGuard', roles: ['admin', 'cashier', 'dispatch'] },
+  ];
+  for (const item of roleAuthorizationCases) {
+    const metadata = openapi.paths?.[item.path]?.[item.method]?.['x-authorization'];
+    addSentinel(diagnostics, 'C-17', 'docs/openapi.yaml', item.method.toUpperCase(), item.path, {
+      guard: item.guard,
+      roles: item.roles,
+    }, {
+      guard: metadata?.guard ?? null,
+      roles: Array.isArray(metadata?.roles) ? [...metadata.roles].sort() : null,
+    });
+  }
+  const chatAuthorization = openapi.paths?.['/api/chat/list']?.get?.['x-authorization'];
+  addSentinel(diagnostics, 'C-17', 'docs/openapi.yaml', 'GET', '/api/chat/list brand scope', {
+    cashier: ['coffee'],
+    dispatch: ['delivery'],
+    admin: ['coffee', 'delivery'],
+  }, chatAuthorization?.brandScope ?? null);
 
   return { findings, diagnostics };
 }
