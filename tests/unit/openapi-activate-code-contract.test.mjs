@@ -14,8 +14,14 @@ test('OpenAPI documents staff activation code format and authentication/lockout 
   const code = operation.requestBody?.content?.['application/json']?.schema?.properties?.code;
   assert.ok(code, 'activation code property must be documented');
   assert.equal(code.minLength, 16);
-  assert.equal(code.maxLength, 64);
-  assert.equal(code.pattern, '^[A-Za-z0-9_-]{16,64}$');
+  assert.equal(code.pattern, '^\\s*[A-Za-z0-9_-]{16,64}\\s*
+  assert.match(code.description || '', /trim/i);
+
+  for (const status of ['401', '429']) {
+    assert.ok(operation.responses?.[status], 'activation must document HTTP ' + status);
+  }
+});
+);
   assert.match(code.description || '', /trim/i);
 
   for (const status of ['401', '429']) {
