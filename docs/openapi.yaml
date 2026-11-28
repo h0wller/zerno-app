@@ -1463,7 +1463,26 @@ paths:
       tags: [Auth]
       summary: Отозвать токен текущей сессии
       security: [{ BearerAuth: [] }]
+      requestBody:
+        description: >-
+          Optional device identifiers for best-effort cleanup of this user's
+          matching Web Push subscription and/or FCM registration during logout.
+          The bearer session is revoked regardless of whether this body is supplied.
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endpoint:
+                  type: string
+                  description: Exact Web Push subscription endpoint to remove for the current user.
+                token:
+                  type: string
+                  description: Exact FCM registration token to remove for the current user.
       responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Операция выполнена успешно (ok: true)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/me/notify:
