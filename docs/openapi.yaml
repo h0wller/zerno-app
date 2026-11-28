@@ -1501,8 +1501,495 @@ paths:
                 code:
                   type: string
                   minLength: 16
-                  maxLength: 64
-                  pattern: '^[A-Za-z0-9_-]{16,64}$'
+                  pattern: '^\\s*[A-Za-z0-9_-]{16,64}\\s*
+                  description: 'After trim(), 16–64 ASCII letters, digits, underscores or hyphens'
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Возвращает customer' }
+        '400':
+          description: Код не соответствует требованиям длины и формата
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Администратор не может понизить свою роль этим маршрутом }
+        '429': { description: Слишком много неверных попыток активации роли; действует временная блокировка }
+
+  /api/auth/deactivate:
+    post:
+      tags: [Auth]
+      summary: Отключить роль сотрудника
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Возвращает customer с ролью guest }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Нельзя отключить последнего администратора }
+  /api/exit:
+    post:
+      tags: [Auth]
+      summary: Отозвать токен текущей сессии
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        description: >-
+          Optional device identifiers for best-effort cleanup of this user's
+          matching Web Push subscription and/or FCM registration during logout.
+          The bearer session is revoked regardless of whether this body is supplied.
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endpoint:
+                  type: string
+                  description: Exact Web Push subscription endpoint to remove for the current user.
+                token:
+                  type: string
+                  description: Exact FCM registration token to remove for the current user.
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/me/notify:
+    put:
+      tags: [Auth]
+      summary: Сохранить предпочтения уведомлений
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tg: { type: boolean }
+                web: { type: boolean }
+              additionalProperties: true
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Возвращает customer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/staff/activate-guest:
+    post:
+      tags: [Staff]
+      summary: Активировать ожидающий профиль гостя
+      description: Использует pendingGuard, а не обычный staffGuard.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [id], properties: { id: { type: string } } }
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Гость не найден }
+        '409': { description: Уже активирован }
+  /api/staff/pending:
+    get:
+      tags: [Staff]
+      summary: Список гостей, ожидающих активации
+      description: Использует pendingGuard.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Массив pending }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/staff/customers:
+    get:
+      tags: [Staff]
+      summary: Найти гостей по имени или телефону
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: staffGuard
+        roles: [cashier, admin]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+      responses:
+        '200': { description: Массив customers }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Staff]
+      summary: Создать или активировать профиль гостя и задать PIN
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: staffGuard
+        roles: [cashier, admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone, pin]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 24 }
+                phone: { type: string, minLength: 10 }
+                pin:
+                  type: string
+                  pattern: '^[0-9]{4}$'
+                  description: Четырёхзначный PIN; хранится только в виде хеша. Повторный запрос не заменяет уже установленный PIN.
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Возвращает customer' }
+        '400':
+          description: Некорректное имя, телефон или PIN; создание профиля отклонено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Несколько профилей совпадают по номеру или профиль с номером создаётся параллельно }
+
+  /api/staff/customers/{id}:
+    get:
+      tags: [Staff]
+      summary: Получить актуальную карточку гостя по ID
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Актуальная карточка гостя, включая историю лояльности }
+        '401': { description: Требуется авторизация сотрудника }
+        '403': { description: Недостаточно прав }
+        '404': { description: Гость не найден }
+
+  /api/staff/log:
+    get:
+      tags: [Staff]
+      summary: Журнал операций кассы
+      description: 'Доступ через staffGuard (cashier, admin). scope=coffee включает кофейные события; scope=delivery не реализован и не должен использоваться как фильтр.'
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: scope
+          description: 'Единственное реализованное значение фильтра.'
+          schema: { type: string, enum: [coffee] }
+      responses:
+        '200': { description: Массив log }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/delivery/addr:
+    get:
+      tags: [Menu]
+      summary: Подсказки улиц по населённому пункту
+      parameters:
+        - in: query
+          name: place
+          schema: { type: string }
+        - in: query
+          name: q
+          schema: { type: string }
+      responses: { '200': { description: Массив suggestions } }
+
+  /api/admin/weekpromo:
+    put:
+      tags: [Admin]
+      summary: Обновить недельную акцию и пиццу месяца
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string }
+                threshold: { type: number }
+                gift: { type: string }
+                until: { type: string }
+                push: { type: boolean }
+                pmName: { type: string }
+                pmOn: { type: boolean }
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: Акция обновлена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/promos/{id}/toggle:
+    post:
+      tags: [Promos]
+      summary: Переключить активность промокода
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/promos/{id}:
+    delete:
+      tags: [Promos]
+      summary: Удалить промокод
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/me/free-delivery:
+    get:
+      tags: [Promos]
+      summary: Получить персональный код бесплатной доставки
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Возвращает code; значение может быть null }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/push/test:
+    post:
+      tags: [Push]
+      summary: Отправить тестовое push текущему пользователю
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Передача на устройство подтверждена; внутренний smoke-запрос возвращает ok=false и skipped=smoke-test без отправки }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Нет подтверждённой доставки Web Push/FCM }
+  /api/push/fcm:
+    post:
+      tags: [Push]
+      summary: Зарегистрировать FCM token текущего пользователя
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [token], properties: { token: { type: string } } }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '400':
+          description: Пустой token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/push/subs:
+    get:
+      tags: [Push]
+      summary: Список push и Telegram подписок
+      description: 'Только администратор (adminGuard, role=admin); для другой роли возвращается 403.'
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Объекты subs и tg }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/push/send:
+    post:
+      tags: [Push]
+      summary: Разослать push и Telegram сообщение
+      description: 'Только администратор (adminGuard, role=admin); для другой роли возвращается 403.'
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [body], properties: { body: { type: string } } }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Счётчики sent, delivered, failed и errors' }
+        '400':
+          description: Пустое или состоящее из пробелов поле body
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/push/send-hours-update:
+    post:
+      tags: [Push]
+      summary: Уведомить клиентов об изменении графика доставки
+      description: 'Только администратор (adminGuard, role=admin). Предпочитает Telegram при включённом notify_tg и не отправляет этому клиенту дублирующий Web Push/FCM.'
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: 'Счётчики recipients, telegramSent, pushSent и failed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/push/unsubscribe:
+    post:
+      tags: [Push]
+      summary: Отвязать Web Push endpoint и/или FCM token текущего устройства
+      description: >-
+        После trim удаляет только переданный endpoint и/или FCM token текущего пользователя.
+        Если оба значения отсутствуют или пусты после trim, возвращает HTTP 400 без удаления
+        регистраций; остальные устройства пользователя не затрагиваются.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endpoint:
+                  type: string
+                  description: Web Push endpoint этого устройства; нормализуется через trim.
+                token:
+                  type: string
+                  description: FCM token этого устройства; нормализуется через trim.
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Устройство отвязано (ok: true)' }
+        '400':
+          description: >-
+            Требуется непустой после trim endpoint или FCM token.
+            Если оба значения отсутствуют или пусты, регистрации не изменяются.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/push/del:
+    post:
+      tags: [Push]
+      summary: Удалить Web Push-подписки указанного профиля
+      description: 'Удаляет Web Push subscriptions и FCM tokens по cid. Только администратор (adminGuard, role=admin), иначе 403.'
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [cid], properties: { cid: { type: string } } }
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/stats/orders:
+    get:
+      tags: [Admin]
+      summary: Статистика заказов для дашборда
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: query
+          name: days
+          schema: { type: integer, minimum: 1, maximum: 30, default: 14 }
+      responses:
+        '200': { description: 'Статистика today, week и days' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/admin/bonuses:
+    get:
+      tags: [Admin]
+      summary: Настройки бонусов (регистрация, регистрация по QR, установка приложения)
+      description: "Для каждого вида отдельно: штампы в кофейне (0–10) и скидка ₽ в доставке (0–5000) по одноразовому промокоду. 0 — выключено."
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Admin]
+      summary: Сохранить настройки бонусов
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                days: { type: integer, minimum: 1, maximum: 365, description: "Срок промокода доставки" }
+                kinds:
+                  type: object
+                  properties:
+                    signup: { $ref: '#/components/schemas/BonusKind' }
+                    qr: { $ref: '#/components/schemas/BonusKind' }
+                    install: { $ref: '#/components/schemas/BonusKind' }
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/bonus/install:
+    post:
+      tags: [Auth]
+      summary: Начислить бонус за установку приложения (один раз на гостя)
+      description: "Вызывается клиентом при событии appinstalled и при запуске установленного приложения. Повторные вызовы ничего не начисляют."
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  granted: { type: boolean }
+                  code: { type: string, nullable: true, description: "Промокод доставки, если выдан" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/tg/webhook:
+    post:
+      tags: [System]
+      summary: Входящий webhook Telegram Bot API
+      description: Проверяет заголовок x-telegram-bot-api-secret-token. При отсутствующем секрете возвращает 503; при неверном — 403. BearerAuth не используется.
+      parameters:
+        - in: header
+          name: x-telegram-bot-api-secret-token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Telegram Update object; точная структура определяется Telegram Bot API.
+              additionalProperties: true
+      responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: Update принят в обработку }
+        '403': { description: Неверный webhook secret }
+        '503': { description: Webhook secret не настроен }
+
+  /api/tg/diag:
+    get:
+      tags: [Admin]
+      summary: Диагностика вебхука и соединения с Telegram Bot API (только админ)
+      description: "Раньше был открыт без входа и показывал начало токена бота. Теперь доступен только администратору."
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: OK }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
                   description: 'After trim(), 16–64 ASCII letters, digits, underscores or hyphens'
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
