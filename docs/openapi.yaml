@@ -416,7 +416,11 @@ paths:
             schema:
               type: object
               required: [code]
-              properties: { code: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}
+              properties:
+                code: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$' }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '200': { description: Профиль активирован }
         '400':
           description: Некорректный формат кода
           content:
