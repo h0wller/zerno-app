@@ -19,3 +19,10 @@ export function selectDelayAllOrders(db, today, dayStart) {
     ORDER BY no
   `).all(dayStart, today);
 }
+
+export function isDelayEligibleOrder(order, today, dayStart) {
+  if (!order || !today || !dayStart) return false;
+  if (!['new', 'accept', 'cook', 'way'].includes(String(order.status || ''))) return false;
+  if (Number(order.is_preorder) === 1) return String(order.preorder_date || '') === today;
+  return String(order.created || '') >= dayStart;
+}
