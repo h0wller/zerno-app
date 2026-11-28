@@ -603,8 +603,9 @@ ordersRouter.post('/api/orders/:id/delay', dispatchGuard, (req, res) => {
   const min = parseDelayMinutes(req.body.min);
   if (min === null) return res.status(400).json({ error: 'Задержка должна быть от 1 до 180 минут' });
   const comment = String(req.body.comment || '').trim().slice(0, 140);
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id)
-    || db.prepare('SELECT * FROM orders WHERE no=?').get(+req.params.id || 0);
+  // The route contract accepts the opaque database ID only. Public order numbers
+  // are display identifiers and must never be used as a fallback lookup key.
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o) return res.status(404).json({ error: 'Заказ не найден' });
   db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
   sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));
