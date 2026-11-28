@@ -857,6 +857,9 @@ paths:
       tags: [Orders]
       summary: Изменить статус заказа
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: dispatchGuard
+        roles: [cashier, admin, dispatch]
       parameters:
         - in: path
           name: id
@@ -884,6 +887,9 @@ paths:
       tags: [Orders]
       summary: Задержать активный заказ текущего дня по внутреннему ID записи. Публичный номер заказа не принимается.
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: dispatchGuard
+        roles: [cashier, admin, dispatch]
       parameters:
         - in: path
           name: id
@@ -916,6 +922,9 @@ paths:
       tags: [Orders]
       summary: Массовая задержка активных заказов диспетчером
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: dispatchGuard
+        roles: [cashier, admin, dispatch]
       requestBody:
         required: true
         content:
@@ -941,6 +950,9 @@ paths:
       tags: [Staff]
       summary: Начислить штамп клиенту
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: staffGuard
+        roles: [cashier, admin]
       requestBody:
         required: true
         content:
@@ -958,6 +970,9 @@ paths:
       tags: [Staff]
       summary: Списать бесплатный кофе
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: staffGuard
+        roles: [cashier, admin]
       requestBody:
         required: true
         content:
@@ -1095,6 +1110,13 @@ paths:
       tags: [Chat]
       summary: Список обращений сотрудника (chatGuard)
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: chatGuard
+        roles: [cashier, admin, dispatch]
+        brandScope:
+          cashier: [coffee]
+          dispatch: [delivery]
+          admin: [coffee, delivery]
       parameters:
         - in: query
           name: closed
@@ -1108,6 +1130,13 @@ paths:
       tags: [Chat]
       summary: Получить сообщения диалога сотрудником
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: chatGuard
+        roles: [cashier, admin, dispatch]
+        brandScope:
+          cashier: [coffee]
+          dispatch: [delivery]
+          admin: [coffee, delivery]
       parameters:
         - in: query
           name: key
@@ -1124,6 +1153,13 @@ paths:
       tags: [Chat]
       summary: Ответить гостю сотрудником
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: chatGuard
+        roles: [cashier, admin, dispatch]
+        brandScope:
+          cashier: [coffee]
+          dispatch: [delivery]
+          admin: [coffee, delivery]
       requestBody:
         required: true
         content:
@@ -1145,6 +1181,13 @@ paths:
       tags: [Chat]
       summary: Закрыть диалог сотрудником
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: chatGuard
+        roles: [cashier, admin, dispatch]
+        brandScope:
+          cashier: [coffee]
+          dispatch: [delivery]
+          admin: [coffee, delivery]
       requestBody:
         required: true
         content:
@@ -1166,6 +1209,13 @@ paths:
       tags: [Chat]
       summary: Переоткрытие закрытого диалога (персонал)
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: chatGuard
+        roles: [cashier, admin, dispatch]
+        brandScope:
+          cashier: [coffee]
+          dispatch: [delivery]
+          admin: [coffee, delivery]
       requestBody:
         required: true
         content:
@@ -1313,6 +1363,9 @@ paths:
       tags: [Admin]
       summary: Список промокодов
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       responses:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1321,6 +1374,9 @@ paths:
       tags: [Admin]
       summary: Создать промокод
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       requestBody:
         required: true
         content:
@@ -1351,6 +1407,9 @@ paths:
       tags: [Admin]
       summary: Дашборд владельца
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       responses:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1539,6 +1598,9 @@ paths:
       tags: [Staff]
       summary: Найти гостей по имени или телефону
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: staffGuard
+        roles: [cashier, admin]
       parameters:
         - in: query
           name: search
@@ -1551,6 +1613,9 @@ paths:
       tags: [Staff]
       summary: Создать или активировать профиль гостя и задать PIN
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: staffGuard
+        roles: [cashier, admin]
       requestBody:
         required: true
         content:
@@ -1626,6 +1691,9 @@ paths:
       tags: [Admin]
       summary: Обновить недельную акцию и пиццу месяца
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       requestBody:
         content:
           application/json:
@@ -1650,6 +1718,9 @@ paths:
       tags: [Promos]
       summary: Переключить активность промокода
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       parameters:
         - in: path
           name: id
@@ -1664,6 +1735,9 @@ paths:
       tags: [Promos]
       summary: Удалить промокод
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       parameters:
         - in: path
           name: id
@@ -1810,6 +1884,9 @@ paths:
       tags: [Admin]
       summary: Статистика заказов для дашборда
       security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
       parameters:
         - in: query
           name: days
