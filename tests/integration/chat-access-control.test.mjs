@@ -421,3 +421,46 @@ test('chat rate-limit retention prunes expired rows and storage cardinality has 
     db.close();
   }
 });
+
+
+test('authorized anonymous botlog can seed an empty thread before the guest first message', async () => {
+  const key = 'anon-' + randomBytes(32).toString('hex') + ':c';
+  const chatToken = randomBytes(32).toString('hex');
+
+  const firstBotLog = await api('POST', '/api/chat/botlog', {
+    chatToken,
+    body: { key, text: 'Initial bot greeting' }
+  });
+  assert.equal(firstBotLog.status, 200, JSON.stringify(firstBotLog.json));
+
+  const beforeGuestMessage = await api(
+    'GET',
+    '/api/chat/thread?key=' + encodeURIComponent(key),
+    { chatToken }
+  );
+  assert.equal(beforeGuestMessage.status, 200, JSON.stringify(beforeGuestMessage.json));
+  assert.deepEqual(
+    beforeGuestMessage.json.msgs.map(({ who, text }) => ({ who, text })),
+    [{ who: 'bot', text: 'Initial bot greeting' }]
+  );
+
+  const guestMessage = await api('POST', '/api/chat/send', {
+    chatToken,
+    body: { key, text: 'First guest question', human: 0, ctx: 'coffee' }
+  });
+  assert.equal(guestMessage.status, 200, JSON.stringify(guestMessage.json));
+
+  const history = await api(
+    'GET',
+    '/api/chat/thread?key=' + encodeURIComponent(key),
+    { chatToken }
+  );
+  assert.equal(history.status, 200);
+  assert.deepEqual(
+    history.json.msgs.map(({ who, text }) => ({ who, text })),
+    [
+      { who: 'bot', text: 'Initial bot greeting' },
+      { who: 'guest', text: 'First guest question' }
+    ]
+  );
+});
