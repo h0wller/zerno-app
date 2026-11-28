@@ -103,6 +103,73 @@ components:
         error: { type: string }
         code:  { type: string }
 
+    TelegramUser:
+      type: object
+      properties:
+        id: { type: integer }
+        first_name: { type: string }
+        last_name: { type: string }
+      additionalProperties: true
+    TelegramChat:
+      type: object
+      required: [id, type]
+      properties:
+        id: { type: integer }
+        type:
+          type: string
+          enum: [private, group, supergroup, channel]
+      additionalProperties: true
+    TelegramContact:
+      type: object
+      required: [phone_number]
+      properties:
+        phone_number: { type: string }
+        user_id: { type: integer }
+        first_name: { type: string }
+        last_name: { type: string }
+      additionalProperties: true
+    TelegramMessage:
+      type: object
+      required: [chat]
+      properties:
+        message_id: { type: integer }
+        from:
+          $ref: '#/components/schemas/TelegramUser'
+        chat:
+          $ref: '#/components/schemas/TelegramChat'
+        text: { type: string }
+        contact:
+          $ref: '#/components/schemas/TelegramContact'
+      additionalProperties: true
+    TelegramCallbackQuery:
+      type: object
+      required: [id, from]
+      properties:
+        id: { type: string }
+        from:
+          $ref: '#/components/schemas/TelegramUser'
+        message:
+          type: object
+          properties:
+            message_id: { type: integer }
+            chat:
+              $ref: '#/components/schemas/TelegramChat'
+          additionalProperties: true
+        data: { type: string }
+      additionalProperties: true
+    TelegramUpdate:
+      type: object
+      description: >-
+        Telegram Bot API Update fields consumed by this application. Other
+        Telegram update fields are accepted and ignored.
+      required: [update_id]
+      properties:
+        update_id: { type: integer }
+        message:
+          $ref: '#/components/schemas/TelegramMessage'
+        callback_query:
+          $ref: '#/components/schemas/TelegramCallbackQuery'
+      additionalProperties: true
   responses:
     InvalidJson:
       description: Тело запроса содержит некорректный JSON
@@ -1980,9 +2047,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              description: Telegram Update object; точная структура определяется Telegram Bot API.
-              additionalProperties: true
+              $ref: '#/components/schemas/TelegramUpdate'
       responses:
         '400': { $ref: '#/components/responses/InvalidJson' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
