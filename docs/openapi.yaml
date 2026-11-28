@@ -584,7 +584,17 @@ paths:
               oneOf:
                 - not:
                     required: [phone]
+                    properties:
+                      phone: { type: string }
                 - required: [phone, consent]
+                  properties:
+                    phone: { type: string }
+                    consent:
+                      oneOf:
+                        - type: boolean
+                          enum: [true]
+                        - type: integer
+                          enum: [1]
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
@@ -2141,9 +2151,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              description: Telegram Update object; точная структура определяется Telegram Bot API.
-              additionalProperties: true
+              $ref: '#/components/schemas/TelegramUpdate'
       responses:
         '400': { $ref: '#/components/responses/InvalidJson' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
