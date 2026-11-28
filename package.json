@@ -22,7 +22,8 @@
     "test:unit": "node --test tests/unit/*.test.mjs tests/integration/*.test.mjs",
     "check:coffee-monthly": "node scripts/check-coffee-monthly.mjs",
     "audit:api-contract": "node scripts/api-contract-guard.mjs",
-    "benchmark:staff-customers": "node scripts/benchmark-staff-customer-lookup.mjs"
+    "benchmark:staff-customers": "node scripts/benchmark-staff-customer-lookup.mjs",
+    "validate:openapi": "npx --yes @redocly/cli@2.84.0 lint --extends=minimal --format=github-actions docs/openapi.yaml"
   },
   "engines": {
     "node": "22.x"
