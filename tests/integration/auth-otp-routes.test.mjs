@@ -1069,7 +1069,14 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
   inspectDb.prepare('INSERT INTO customers(id,name,phone) VALUES(?,?,?)')
     .run('phone-search-legacy-a', 'Legacy Anna A', '8 911 854-30-45');
   inspectDb.prepare('INSERT INTO customers(id,name,phone) VALUES(?,?,?)')
-    .run('phone-search-legacy-b', 'Legacy Anna B', '9118543045');
+    .run('phone-search-legacy-b', 'Legacy Anna B', '+7 900 000-00-99');
+  inspectDb.prepare('UPDATE customers SET phone=? WHERE id=?')
+    .run('9118543045', 'phone-search-legacy-b');
+  assert.equal(
+    inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get('phone-search-legacy-b')?.phone10,
+    null,
+    'phone updates must invalidate the cached canonical digits'
+  );
 
   const insertHistory = inspectDb.prepare('INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)');
   for (let index = 0; index < 12; index += 1) {
