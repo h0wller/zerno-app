@@ -54,5 +54,17 @@ test('OpenAPI documents conditional consent for Telegram phone linking', () => {
     { type: 'boolean', enum: [true] },
     { type: 'integer', enum: [1] },
   ]);
+  assert.ok(
+    operation.requestBody.content['application/json'].schema.oneOf.some(
+      branch => branch.not?.required?.includes('phone')
+    ),
+    'consent must remain optional when no phone is supplied',
+  );
+  assert.ok(
+    operation.requestBody.content['application/json'].schema.oneOf.some(
+      branch => branch.required?.includes('phone') && branch.required?.includes('consent')
+    ),
+    'consent must be required whenever phone is supplied',
+  );
   assert.ok(operation.responses['409'], 'Telegram link conflicts must remain documented');
 });
