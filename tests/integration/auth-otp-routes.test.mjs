@@ -70,7 +70,7 @@ function signTelegramInitData(userId, firstName = 'Consent Contract Guest') {
   const dataCheckString = Object.entries(fields)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, value]) => key + '=' + value)
-    .join('\\n');
+    .join('\n');
   const secret = createHmac('sha256', 'WebAppData')
     .update('integration-test-bot-token')
     .digest();
