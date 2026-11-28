@@ -284,7 +284,7 @@ paths:
                       enum: [true]
                     - type: integer
                       enum: [1]
-                returnTo: { type: string, minLength: 2, maxLength: 2048, pattern: '^/', description: 'Safe relative path on the originating app origin' }
+                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
                 via: { type: string, enum: [tg, sms], default: tg, description: 'SMS is separately gated; it is not offered by the PWA' }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -448,7 +448,7 @@ paths:
               type: object
               required: [returnTo]
               properties:
-                returnTo: { type: string, minLength: 2, maxLength: 2048, pattern: '^/' }
+                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
