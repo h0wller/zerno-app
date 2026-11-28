@@ -742,9 +742,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
-        '500': { description: Ошибка сохранения изображения }
+        '500':
+          description: Ошибка сохранения изображения
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
-        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/dmenu:
     get:
       tags: [Menu]
@@ -862,8 +865,11 @@ paths:
                   code: { type: string, enum: [IDEMPOTENCY_KEY_REUSED] }
                   order: { type: object, description: Уже созданный заказ; присутствует при IDEMPOTENCY_KEY_REUSED }
         '410': { description: Промокод истёк или исчерпан }
-        '500': { description: Внутренняя ошибка при создании заказа }
-        '500': { $ref: '#/components/responses/InternalServerError' }
+        '500':
+          description: Внутренняя ошибка при создании заказа
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
