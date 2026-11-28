@@ -16,7 +16,7 @@ This matrix is deliberately **not a second route registry**. Route/method invent
 | C-09 delay minutes | **PASS** — required integer `min` is constrained to 1–180 in both handler and OpenAPI | Runtime coercion for strings/fractions |
 | C-11 promo info | **PASS** — HTTP 200 documents both error and success payload variants; stale 404 is absent | Every promo state (expired, exhausted, scope) |
 | C-12 promo creation | **PASS** — OpenAPI documents the request body and fields consumed by the handler | Complete validation/error matrix |
-| C-15 chat botlog | **PASS** — source upserts thread metadata; OpenAPI documents automatic creation without stale 409 | Race ordering under concurrent requests |
+| C-15 chat botlog | **PASS** — source upserts thread metadata; OpenAPI documents automatic first-write creation without stale 409; integration test verifies an authorized botlog can precede the guest's first message and that history remains ordered | Simultaneous concurrent botlog/send stress ordering is not claimed |
 | C-14 push subscription | **PASS** — handler requires a string endpoint; OpenAPI marks it required | Full Web Push subscription validation |
 | C-17 role guards | **PASS (19 audited operations)** — `x-authorization` records the runtime guard and exact role set; staff chat also documents cashier→coffee, dispatch→delivery, admin→both brand scope. Unit test cross-checks route registrations and middleware role lists; API contract sentinel pins representative admin/staff/dispatch/chat cases | Other BearerAuth operations outside this 19-operation audit set are not claimed as individually role-matrix tested |
 
