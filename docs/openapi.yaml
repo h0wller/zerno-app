@@ -499,7 +499,17 @@ paths:
               oneOf:
                 - not:
                     required: [phone]
+                    properties:
+                      phone: { type: string }
                 - required: [phone, consent]
+                  properties:
+                    phone: { type: string }
+                    consent:
+                      oneOf:
+                        - type: boolean
+                          enum: [true]
+                        - type: integer
+                          enum: [1]
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
