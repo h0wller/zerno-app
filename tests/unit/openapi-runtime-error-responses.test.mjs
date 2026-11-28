@@ -150,3 +150,17 @@ test('OpenAPI documents global JSON parser errors on every JSON request operatio
   assert.ok(openapi.components?.responses?.InvalidJson, 'OpenAPI must define the shared InvalidJson response');
   assert.ok(openapi.components?.responses?.PayloadTooLarge, 'OpenAPI must define the shared PayloadTooLarge response');
 });
+
+test('OpenAPI activate-guest code and lockout response match the runtime contract', () => {
+  const operation = openapi.paths['/api/auth/activate-guest'].post;
+  const code = operation.requestBody.content['application/json'].schema.properties.code;
+  assert.equal(code.type, 'string');
+  assert.equal(code.minLength, 4);
+  assert.equal(code.maxLength, 4);
+  assert.equal(code.pattern, '^\\\\d{4}$');
+  assert.doesNotMatch(
+    operation.responses['429'].description || '',
+    /Retry-After/i,
+    'activate-guest lockout does not set a Retry-After response header'
+  );
+});
