@@ -1087,8 +1087,8 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
   // must still canonicalize those rows and return every ambiguous duplicate.
   inspectDb.prepare('INSERT INTO customers(id,name,phone) VALUES(?,?,?)')
     .run('phone-search-legacy-a', 'Legacy Anna A', '8 911 854-30-45');
-  inspectDb.prepare('INSERT INTO customers(id,name,phone) VALUES(?,?,?)')
-    .run('phone-search-legacy-b', 'Legacy Anna B', '+7 900 000-00-99');
+  inspectDb.prepare('INSERT INTO customers(id,name,phone,phone10) VALUES(?,?,?,?)')
+    .run('phone-search-legacy-b', 'Legacy Anna B', '+7 900 000-00-99', '9000000099');
   inspectDb.prepare('UPDATE customers SET phone=? WHERE id=?')
     .run('9118543045', 'phone-search-legacy-b');
   assert.equal(
