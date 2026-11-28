@@ -8,9 +8,7 @@ export function getKaliningradDayStartIso(date) {
 }
 
 export function selectDelayAllOrders(db, today, dayStart) {
-  if (!today || !dayStart) return db.prepare(
-    "SELECT * FROM orders WHERE status IN ('new','accept','cook','way') AND is_preorder=0"
-  ).all();
+  if (!today || !dayStart) return [];
   return db.prepare(`
     SELECT * FROM orders
     WHERE status IN ('new','accept','cook','way')
