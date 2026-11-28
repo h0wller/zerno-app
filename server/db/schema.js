@@ -1,5 +1,6 @@
 import { db } from './connection.js';
 import { USER_SESSION_TTL_MS } from '../utils/session-policy.js';
+import { ph10 } from '../utils/phone.js';
 
 export function ensureAuthSecuritySchema() {
   db.exec(`
@@ -27,7 +28,7 @@ export function initSchema() {
   ensureAuthSecuritySchema();
   db.exec(`
 CREATE TABLE IF NOT EXISTS customers(
-  id TEXT PRIMARY KEY, name TEXT, phone TEXT UNIQUE,
+  id TEXT PRIMARY KEY, name TEXT, phone TEXT UNIQUE, phone10 TEXT,
   stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
   qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest');
 CREATE TABLE IF NOT EXISTS history(
@@ -87,6 +88,26 @@ CREATE TABLE IF NOT EXISTS fcm(
   /* миграции */
   const ccols = db.prepare('PRAGMA table_info(customers)').all().map(c => c.name);
   if (ccols.length && !ccols.includes('role')) db.exec(`ALTER TABLE customers ADD COLUMN role TEXT DEFAULT 'guest'`);
+  if (ccols.length && !ccols.includes('phone10')) db.exec('ALTER TABLE customers ADD COLUMN phone10 TEXT');
+
+  // Persist the exact canonicalization used by ph10(). NULL values are retained
+  // as a safe fallback for external/legacy SQLite writes until they are backfilled.
+  const legacyPhoneRows = db.prepare('SELECT id, phone FROM customers WHERE phone10 IS NULL').all();
+  if (legacyPhoneRows.length) {
+    const updatePhone10 = db.prepare('UPDATE customers SET phone10=? WHERE id=? AND phone10 IS NULL');
+    db.transaction(rows => {
+      for (const row of rows) updatePhone10.run(ph10(row.phone), row.id);
+    })(legacyPhoneRows);
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_customers_phone10 ON customers(phone10);
+    CREATE TRIGGER IF NOT EXISTS trg_customers_phone10_invalidate
+    AFTER UPDATE OF phone ON customers
+    WHEN NEW.phone IS NOT OLD.phone
+    BEGIN
+      UPDATE customers SET phone10=NULL WHERE id=NEW.id;
+    END;
+  `);
 
   const mcols = db.prepare('PRAGMA table_info(chat_meta)').all().map(c => c.name);
   if (mcols.length && !mcols.includes('staff_in')) db.exec('ALTER TABLE chat_meta ADD COLUMN staff_in INTEGER DEFAULT 0');
