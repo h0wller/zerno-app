@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import '../fixtures/mock-telegram-fetch.mjs';
 import { pathToFileURL } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -58,6 +58,24 @@ async function api(route, body, token) {
   let json = {};
   try { json = await response.json(); } catch {}
   return { status: response.status, json };
+}
+
+
+
+function signTelegramInitData(userId, firstName = 'Consent Contract Guest') {
+  const fields = {
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify({ id: userId, first_name: firstName })
+  };
+  const dataCheckString = Object.entries(fields)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => key + '=' + value)
+    .join('\\n');
+  const secret = createHmac('sha256', 'WebAppData')
+    .update('integration-test-bot-token')
+    .digest();
+  const hash = createHmac('sha256', secret).update(dataCheckString).digest('hex');
+  return new URLSearchParams({ ...fields, hash }).toString();
 }
 
 async function seedOtp(key, code, expiresInMs = 300000) {
@@ -1116,4 +1134,31 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
       query
     );
   }
+});
+
+
+test('Telegram phone linking requires explicit consent and accepts true or numeric one', async () => {
+  const initData = signTelegramInitData(74001);
+  const phone = '+7 900 000-01-31';
+
+  const missingConsent = await api('/api/auth/tg-link', { initData, phone });
+  assert.equal(missingConsent.status, 400);
+  assert.match(missingConsent.json.error || '', /согласие/i);
+
+  const rejectedFalse = await api('/api/auth/tg-link', { initData, phone, consent: false });
+  assert.equal(rejectedFalse.status, 400);
+  assert.match(rejectedFalse.json.error || '', /согласие/i);
+
+  const acceptedTrue = await api('/api/auth/tg-link', { initData, phone, consent: true });
+  assert.equal(acceptedTrue.status, 200, JSON.stringify(acceptedTrue.json));
+  assert.equal(acceptedTrue.json.needBotConfirm, true);
+  assert.match(acceptedTrue.json.tgUrl || '', /^https:\\/\\/t\\.me\\//);
+
+  const numericOne = await api('/api/auth/tg-link', {
+    initData: signTelegramInitData(74002),
+    phone: '+7 900 000-01-32',
+    consent: 1
+  });
+  assert.equal(numericOne.status, 200, JSON.stringify(numericOne.json));
+  assert.equal(numericOne.json.needBotConfirm, true);
 });
