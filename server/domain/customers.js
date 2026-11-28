@@ -15,16 +15,21 @@ export function createCustomer(name, phone, pin, createdBy = 'Приложени
   }
 
   return db.transaction(() => {
-    // Legacy rows may contain different formatting for the same phone.
-    // Compare the canonical digits across every registration entry point.
-    const duplicate = db.prepare('SELECT phone FROM customers').all()
-      .some(row => ph10(row.phone) === phoneDigits);
-    if (duplicate) return { err: 'exists', code: 409 };
+    // New and migrated rows use the indexed canonical digits. Rows written by
+    // external/legacy SQLite clients may still have NULL phone10; keep the
+    // canonical fallback so those records continue to block duplicate accounts.
+    const indexedDuplicate = db.prepare(
+      'SELECT 1 FROM customers WHERE phone10=? LIMIT 1'
+    ).get(phoneDigits);
+    const legacyDuplicate = !indexedDuplicate && db.prepare(
+      'SELECT phone FROM customers WHERE phone10 IS NULL'
+    ).all().some(row => ph10(row.phone) === phoneDigits);
+    if (indexedDuplicate || legacyDuplicate) return { err: 'exists', code: 409 };
 
     const id = uid('u');
     const qr = 'Z-' + crypto.randomBytes(3).toString('hex').toUpperCase();
-    db.prepare('INSERT INTO customers (id,name,phone,stamps,free,cups,qr,created_at,role,pin) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(id, name.trim(), p, 0, 0, 0, qr, nowISO(), 'guest', pin ? hashPin(pin) : '');
+    db.prepare('INSERT INTO customers (id,name,phone,phone10,stamps,free,cups,qr,created_at,role,pin) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, name.trim(), p, phoneDigits, 0, 0, 0, qr, nowISO(), 'guest', pin ? hashPin(pin) : '');
     if (createdBy) addHist(id, 'Профиль создан', createdBy);
     return { customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(id)) };
   }).immediate();
