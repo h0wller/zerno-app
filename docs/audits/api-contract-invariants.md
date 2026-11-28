@@ -1,11 +1,11 @@
 # API contract guard — F-003 invariant matrix
 
-Baseline: `pizza@b380024159e838582088e58d42d30e828eaf8ab9`  
+Baseline: `pizza@2e49849eeff76190d89ed6c8b5da78dbef456eb0`  
 Audit evidence: [F-003 report](https://github.com/h0wller/zerno-app/blob/audit/openapi-contract-2026-11-26/docs/audits/openapi-contract-audit-2026-11-26.md)
 
 This matrix is deliberately **not a second route registry**. Route/method inventory is extracted from Express registrations at test time. The sentinels below pin audited contract invariants. The status table records what the current automated checks establish on the exact `pizza` baseline; a PASS does not imply complete OpenAPI equivalence.
 
-| F-003 invariant | Current automated result on `pizza@736e9d8` | Residual/manual check |
+| F-003 invariant | Current automated result on `pizza@2e49849` | Residual/manual check |
 |---|---|---|
 | C-01 `Customer.id` | **PASS** — server generates a prefixed string ID; OpenAPI type is `string` | Runtime response scalar type |
 | C-02 `MenuItem.id` | **PASS** — server generates a prefixed string ID; OpenAPI type is `string` | Runtime response scalar type |
@@ -20,10 +20,10 @@ This matrix is deliberately **not a second route registry**. Route/method invent
 | C-12 promo creation | **PASS** — OpenAPI documents the request body and fields consumed by the handler | Complete validation/error matrix |
 | C-15 chat botlog | **PASS** — source upserts thread metadata; OpenAPI documents automatic first-write creation without stale 409; integration test verifies an authorized botlog can precede the guest's first message and that history remains ordered | Simultaneous concurrent botlog/send stress ordering is not claimed |
 | C-14 push subscription | **PASS** — handler requires a string endpoint; OpenAPI marks it required | Full Web Push subscription validation |
-| C-16 audited error responses | **PARTIAL PASS** — required response codes are documented on the reviewed operations; the current OpenAPI validator checks document structure | A route-by-route runtime error matrix is not yet automated; 400/401/403/404/409/413/429/503 behavior still needs systematic response-body comparison |
+| C-16 audited error responses | **PARTIAL** — selected reviewed operations declare their observed status codes; Redocly validates the OpenAPI document, not parity between runtime and response bodies | A route-by-route runtime error matrix is not yet automated; 400/401/403/404/409/413/429/503 behavior still needs systematic status-and-body comparison |
 | C-17 role guards | **PASS (19 audited operations)** — `x-authorization` records the runtime guard and exact role set; staff chat also documents cashier→coffee, dispatch→delivery, admin→both brand scope. Unit test cross-checks route registrations and middleware role lists; API contract sentinel pins representative admin/staff/dispatch/chat cases | Other BearerAuth operations outside this 19-operation audit set are not claimed as individually role-matrix tested |
 
-**Verification note (2026-11-28):** `pizza@b380024159e838582088e58d42d30e828eaf8ab9` differs from the previously checked `pizza@736e9d87d5f67a4ba55e2d3b49d7b04114cdbc72` only by the test-only merge of PR #368; server routes, OpenAPI and production code are unchanged. The source-equivalent Code Quality & Guardrails run [46140677552](https://github.com/h0wller/zerno-app/actions/runs/46140677552) reported 79 production routes, 79 OpenAPI operations and 12 F-003 sentinels, with no diagnostics. This establishes the listed machine-checkable invariants only; it does not establish full schema equivalence or replace the residual checks below.
+**Verification note (2026-11-28):** Current baseline is `pizza@2e49849eeff76190d89ed6c8b5da78dbef456eb0` (after PRs #388–#391). Post-merge CI #5442 ran against the equivalent PR head `109daaffcfe80812616f764478554d64737d9c6e`: [workflow run](https://github.com/h0wller/zerno-app/actions/runs/46186829460). The run reported 80 production routes, 80 OpenAPI operations and 12 F-003 sentinels with no contract-guard diagnostics; Redocly validated the OpenAPI document with zero errors and 108 non-blocking warnings. All 12 activated E2E groups passed. Auth registration baseline and Lighthouse were skipped by workflow conditions. This establishes the listed machine-checkable invariants only; it does not establish full runtime schema equivalence or replace the residual checks below.
 
 ## Automated checks
 
@@ -42,7 +42,7 @@ The guard does not infer all Express middleware semantics, runtime status codes,
 
 When an implementation PR changes one of these invariants, update the corresponding sentinel and its regression fixture in that PR. Keep the sentinel focused on the proven invariant; do not use it as a substitute for broader request/response contract tests.
 
-| NV-01 OpenAPI standards validation | **PASS** — Redocly CLI 2.84.0 with the minimal ruleset runs in CI; post-merge Code Quality validates the current OpenAPI document with zero structural errors | 100 non-blocking style warnings remain (operationId/tag descriptions, placeholder server URL, and explicit security declarations on public operations) |
+| NV-01 OpenAPI standards validation | **PASS** — Redocly CLI 2.84.0 with the minimal ruleset runs in CI; post-merge Code Quality validates the current OpenAPI document with zero structural errors | 108 non-blocking warnings remain, primarily missing operationId/tag descriptions, a placeholder server URL, and absent explicit security declarations on public operations |
 | NV-02 Postman compatibility | **BLOCKED** — existing `Zerno App API` spec is stale (69 paths vs 72 in `pizza`, `Customer.id` is integer instead of string, Telegram phone-link consent is absent); no generated collection is linked | Updating the Postman workspace spec and generating a collection requires explicit user approval |
 | NV-03 Telegram Update schema | **OPEN** — webhook request body remains a generic object with `additionalProperties: true`; the Telegram Update variants are not modeled as reusable schemas | Exact Update schema/versioning and provider payload compatibility need a separate contract decision |
 | NV-04 runtime response validation | **OPEN** — representative contract smoke tests exist, but no general route-by-route response serialization/error-envelope matrix | Runtime response schema enforcement and uncaught-exception leakage still need dedicated tests |
