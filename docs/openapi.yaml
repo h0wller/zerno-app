@@ -125,6 +125,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
 
+    InternalServerError:
+      description: Необработанная ошибка API; внутренние детали не раскрываются
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
 paths:
   /api/health:
     get:
@@ -141,6 +147,7 @@ paths:
                 required: [ok]
                 properties: { ok: { type: boolean, enum: [true] } }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/ready:
     get:
       tags: [System]
@@ -169,6 +176,7 @@ paths:
                 required: [ok]
                 properties: { ok: { type: boolean, enum: [false] } }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/config:
     get:
       tags: [System]
@@ -184,6 +192,7 @@ paths:
                   tgUsername: { type: string }
                   smsAuthEnabled: { type: boolean, description: 'false, пока платная SMS-функция отдельно не одобрена и не включена через SMS_AUTH_ENABLED=true' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/clientlog:
     post:
       tags: [System]
@@ -215,6 +224,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '429': { description: Превышен лимит запросов; Retry-After содержит время ожидания }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/register:
     post:
       tags: [Auth]
@@ -258,6 +268,7 @@ paths:
         '409': { description: Профиль уже существует }
         '429': { description: Превышен лимит ошибок подтверждения OTP }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/request-reg-otp:
     post:
       tags: [Auth]
@@ -315,6 +326,7 @@ paths:
         '429': { description: Telegram or SMS registration rate limit reached }
         '503': { description: SMS is disabled or the SMS provider did not accept delivery }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/check-reg:
     post:
       tags: [Auth]
@@ -347,6 +359,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/login:
     post:
       tags: [Auth]
@@ -377,6 +390,7 @@ paths:
         '429': { description: 'Слишком много попыток' }
         '503': { description: Вход по SMS отключён; требуется запросить новый код через Telegram }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/setup-pin:
     post:
       tags: [Auth]
@@ -403,6 +417,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: PIN уже задан }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/activate-guest:
     post:
       tags: [Auth]
@@ -431,6 +446,7 @@ paths:
         '409': { description: Профиль уже активирован }
         '429': { description: Превышен лимит неверных кодов; сервер возвращает JSON с оставшимся временем ожидания в тексте ошибки }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/tg-link/request:
     post:
       tags: [Auth]
@@ -472,6 +488,7 @@ paths:
         '409': { description: Profile is already activated or has no phone number }
         '503': { description: Telegram bot is not configured }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/tg-link:
     post:
       tags: [Auth]
@@ -514,6 +531,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Telegram уже привязан к нескольким профилям; требуется проверка администратором }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/me:
     get:
       tags: [Auth]
@@ -528,6 +546,7 @@ paths:
                 type: object
                 properties: { customer: { $ref: '#/components/schemas/Customer' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     put:
       tags: [Auth]
       summary: Сменить имя гостя
@@ -547,6 +566,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     delete:
       tags: [Auth]
       summary: Удалить профиль и персональные данные
@@ -560,6 +580,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "Сотрудник не может удалить профиль" }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu:
     get:
       tags: [Menu]
@@ -575,6 +596,7 @@ paths:
                   items:     { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
                   updatedAt: { type: string, format: date-time }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [Menu]
       summary: Создать позицию меню
@@ -601,6 +623,7 @@ paths:
         '200': { description: Позиция создана; возвращает ok и id }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu/reorder:
     put:
       tags: [Menu]
@@ -628,6 +651,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Не все позиции найдены в выбранной секции }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu/all:
     get:
       tags: [Menu]
@@ -637,6 +661,7 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu/{id}:
     put:
       tags: [Menu]
@@ -668,6 +693,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Позиция не найдена }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     delete:
       tags: [Menu]
       summary: Удалить позицию меню
@@ -682,6 +708,7 @@ paths:
         '200': { description: Позиция удалена }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu/upload:
     post:
       tags: [Menu]
@@ -717,17 +744,22 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '500': { description: Ошибка сохранения изображения }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/dmenu:
     get:
       tags: [Menu]
       summary: Меню доставки «Пятница»
-      responses: { '200': { description: OK } }
+      responses:
+        '200': { description: OK }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/delivery/info:
     get:
       tags: [Menu]
       summary: Конфиг доставки (часы, ETA, ссылки)
-      responses: { '200': { description: OK } }
+      responses:
+        '200': { description: OK }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/orders:
     post:
@@ -831,6 +863,7 @@ paths:
                   order: { type: object, description: Уже созданный заказ; присутствует при IDEMPOTENCY_KEY_REUSED }
         '410': { description: Промокод истёк или исчерпан }
         '500': { description: Внутренняя ошибка при создании заказа }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
@@ -854,6 +887,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/orders/mine:
     get:
       tags: [Orders]
@@ -863,6 +897,7 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/orders/{id}/status:
     post:
       tags: [Orders]
@@ -893,6 +928,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Заказ не найден }
         '409': { description: Недопустимый переход статуса }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/orders/{id}/delay:
     post:
       tags: [Orders]
@@ -928,6 +964,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Заказ не найден }
         '409': { description: Заказ не относится к активным заказам текущего дня }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/orders/delay-all:
     post:
       tags: [Orders]
@@ -956,6 +993,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/stamp:
     post:
       tags: [Staff]
@@ -976,6 +1014,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Гость не найден }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/redeem:
     post:
       tags: [Staff]
@@ -999,6 +1038,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/scan:
     post:
       tags: [Staff]
@@ -1025,6 +1065,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: 'QR не найден' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/send:
     post:
       tags: [Chat]
@@ -1061,6 +1102,7 @@ paths:
         '429': { description: Превышен лимит запросов }
         '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:
     get:
       tags: [Chat]
@@ -1085,6 +1127,7 @@ paths:
         '429': { description: Превышен лимит запросов }
         '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/botlog:
     post:
       tags: [Chat]
@@ -1116,6 +1159,7 @@ paths:
         '429': { description: Превышен лимит запросов }
         '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/list:
     get:
       tags: [Chat]
@@ -1136,6 +1180,7 @@ paths:
         '200': { description: 'Список тредов' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/dialog:
     get:
       tags: [Chat]
@@ -1159,6 +1204,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/reply:
     post:
       tags: [Chat]
@@ -1187,6 +1233,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/close:
     post:
       tags: [Chat]
@@ -1215,6 +1262,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/open:
     post:
       tags: [Chat]
@@ -1247,6 +1295,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/vapid:
     get:
       tags: [Push]
@@ -1260,6 +1309,7 @@ paths:
                 type: object
                 properties: { publicKey: { type: string } }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/subscribe:
     post:
       tags: [Push]
@@ -1291,6 +1341,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/promo/redeem:
     post:
       tags: [Promos]
@@ -1328,6 +1379,7 @@ paths:
         '409': { description: Промокод уже использован текущим профилем }
         '410': { description: Срок промокода истёк или исчерпан лимит использований }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/redeem:
     post:
       tags: [Promos]
@@ -1339,6 +1391,7 @@ paths:
         '400': { description: Нет доступных подарков }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/promo/info:
     get:
       tags: [Promos]
@@ -1369,6 +1422,7 @@ paths:
                       value: { type: number }
                       code: { type: string }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/promos:
     get:
       tags: [Admin]
@@ -1381,6 +1435,7 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [Admin]
       summary: Создать промокод
@@ -1413,6 +1468,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Промокод с таким кодом уже существует }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/stats:
     get:
       tags: [Admin]
@@ -1425,6 +1481,7 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/stats/redeems:
     get:
       tags: [Admin]
@@ -1446,6 +1503,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/request-otp:
     post:
       tags: [Auth]
@@ -1476,6 +1534,7 @@ paths:
         '429': { description: Слишком частый запрос }
         '503': { description: Ни один канал доставки не принял код }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/set-pin:
     post:
       tags: [Auth]
@@ -1496,6 +1555,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/activate:
     post:
       tags: [Auth]
@@ -1527,6 +1587,7 @@ paths:
         '409': { description: Администратор не может понизить свою роль этим маршрутом }
         '429': { description: Слишком много неверных попыток активации роли; действует временная блокировка }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/deactivate:
     post:
       tags: [Auth]
@@ -1536,6 +1597,7 @@ paths:
         '200': { description: Возвращает customer с ролью guest }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Нельзя отключить последнего администратора }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/exit:
     post:
       tags: [Auth]
@@ -1563,6 +1625,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Операция выполнена успешно (ok: true)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/me/notify:
     put:
       tags: [Auth]
@@ -1583,6 +1646,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Возвращает customer' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/activate-guest:
     post:
       tags: [Staff]
@@ -1602,6 +1666,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Гость не найден }
         '409': { description: Уже активирован }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/pending:
     get:
       tags: [Staff]
@@ -1612,6 +1677,7 @@ paths:
         '200': { description: Массив pending }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/customers:
     get:
       tags: [Staff]
@@ -1628,6 +1694,7 @@ paths:
         '200': { description: Массив customers }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [Staff]
       summary: Создать или активировать профиль гостя и задать PIN
@@ -1661,6 +1728,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Несколько профилей совпадают по номеру или профиль с номером создаётся параллельно }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/customers/{id}:
     get:
       tags: [Staff]
@@ -1677,6 +1745,7 @@ paths:
         '403': { description: Недостаточно прав }
         '404': { description: Гость не найден }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/log:
     get:
       tags: [Staff]
@@ -1692,6 +1761,7 @@ paths:
         '200': { description: Массив log }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/delivery/addr:
     get:
       tags: [Menu]
@@ -1703,7 +1773,9 @@ paths:
         - in: query
           name: q
           schema: { type: string }
-      responses: { '200': { description: Массив suggestions } }
+      responses:
+        '200': { description: Массив suggestions }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/admin/weekpromo:
     put:
@@ -1732,6 +1804,7 @@ paths:
         '200': { description: Акция обновлена }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/promos/{id}/toggle:
     post:
       tags: [Promos]
@@ -1749,6 +1822,7 @@ paths:
         '200': { description: 'Операция выполнена успешно (ok: true)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/promos/{id}:
     delete:
       tags: [Promos]
@@ -1766,6 +1840,7 @@ paths:
         '200': { description: 'Операция выполнена успешно (ok: true)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/me/free-delivery:
     get:
       tags: [Promos]
@@ -1774,6 +1849,7 @@ paths:
       responses:
         '200': { description: Возвращает code; значение может быть null }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/test:
     post:
       tags: [Push]
@@ -1783,6 +1859,7 @@ paths:
         '200': { description: Передача на устройство подтверждена; внутренний smoke-запрос возвращает ok=false и skipped=smoke-test без отправки }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '503': { description: Нет подтверждённой доставки Web Push/FCM }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/fcm:
     post:
       tags: [Push]
@@ -1802,6 +1879,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/subs:
     get:
       tags: [Push]
@@ -1813,6 +1891,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/send:
     post:
       tags: [Push]
@@ -1835,6 +1914,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/send-hours-update:
     post:
       tags: [Push]
@@ -1846,6 +1926,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/unsubscribe:
     post:
       tags: [Push]
@@ -1880,6 +1961,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/del:
     post:
       tags: [Push]
@@ -1898,6 +1980,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/stats/orders:
     get:
       tags: [Admin]
@@ -1914,6 +1997,7 @@ paths:
         '200': { description: 'Статистика today, week и days' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/admin/bonuses:
     get:
       tags: [Admin]
@@ -1924,6 +2008,7 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     put:
       tags: [Admin]
       summary: Сохранить настройки бонусов
@@ -1947,6 +2032,7 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/bonus/install:
     post:
       tags: [Auth]
@@ -1965,6 +2051,7 @@ paths:
                   code: { type: string, nullable: true, description: "Промокод доставки, если выдан" }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/tg/webhook:
     post:
       tags: [System]
@@ -1990,6 +2077,7 @@ paths:
         '403': { description: Неверный webhook secret }
         '503': { description: Webhook secret не настроен }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/tg/diag:
     get:
       tags: [Admin]
@@ -2000,3 +2088,5 @@ paths:
         '200': { description: OK }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+        '500': { $ref: '#/components/responses/InternalServerError' }
