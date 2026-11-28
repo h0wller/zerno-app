@@ -178,6 +178,27 @@ function benchmarkRouteEquivalentLookup() {
       history
     });
 
+    const loadBatchedHistory = (ids) => {
+      const grouped = new Map(ids.map(id => [id, []]));
+      for (let offset = 0; offset < ids.length; offset += 500) {
+        const batch = ids.slice(offset, offset + 500);
+        if (!batch.length) continue;
+        const placeholders = batch.map(() => '?').join(',');
+        const rows = database.prepare(`
+          SELECT cid,ts,a,by
+          FROM (
+            SELECT cid,ts,a,by,
+              ROW_NUMBER() OVER (PARTITION BY cid ORDER BY id DESC) AS history_rank
+            FROM history
+            WHERE cid IN (${placeholders})
+          )
+          WHERE history_rank <= 10
+          ORDER BY cid ASC,history_rank ASC
+        `).all(...batch);
+        for (const row of rows) grouped.get(row.cid).push({ ts: row.ts, a: row.a, by: row.by });
+      }
+      return grouped;
+    };
     const legacyRoute = () => {
       const all = allCustomers.all();
       const matches = all.filter(customer => ph10(customer.phone) === targetDigits);
@@ -185,30 +206,27 @@ function benchmarkRouteEquivalentLookup() {
         customer, historyForCustomer.all(customer.id)
       ));
     };
+    const scanWithBatchedHistory = () => {
+      const matches = allCustomers.all().filter(customer => ph10(customer.phone) === targetDigits);
+      const grouped = loadBatchedHistory(matches.map(customer => customer.id));
+      return matches.map(customer => serializeCustomer(customer, grouped.get(customer.id)));
+    };
     const optimizedCandidate = () => {
       const matches = exactIndexed.all(targetDigits);
-      const ids = matches.map(customer => customer.id);
-      const grouped = new Map(ids.map(id => [id, []]));
-      if (ids.length) {
-        const placeholders = ids.map(() => '?').join(',');
-        const rows = database.prepare(
-          `SELECT cid,ts,a,by FROM history WHERE cid IN (${placeholders}) ORDER BY cid ASC,id DESC`
-        ).all(...ids);
-        for (const row of rows) {
-          const history = grouped.get(row.cid);
-          if (history.length < 10) history.push({ ts: row.ts, a: row.a, by: row.by });
-        }
-      }
+      const grouped = loadBatchedHistory(matches.map(customer => customer.id));
       return matches.map(customer => serializeCustomer(customer, grouped.get(customer.id)));
     };
 
     const expected = legacyRoute();
+    const batchOnly = scanWithBatchedHistory();
     const actual = optimizedCandidate();
+    assert.deepEqual(batchOnly, expected, 'batched history must preserve the complete cust() response');
     assert.deepEqual(actual, expected, 'indexed exact-phone route must preserve complete cust() response');
     assert.equal(expected.length, targetFormats.length, 'all canonical duplicates must be preserved');
     assert.ok(expected.every(customer => customer.history.length === 10), 'history remains capped at ten newest rows');
 
     const legacyTiming = measure(legacyRoute, 30);
+    const batchOnlyTiming = measure(scanWithBatchedHistory, 30);
     const candidateTiming = measure(optimizedCandidate, 100);
     const legacyHistoryQueries = expected.length;
     const optimizedHistoryQueries = expected.length ? 1 : 0;
@@ -221,9 +239,11 @@ function benchmarkRouteEquivalentLookup() {
       candidate_customer_lookup: 'indexed SQLite ph10(phone)',
       legacy_history_queries: legacyHistoryQueries,
       candidate_history_queries: optimizedHistoryQueries,
-      legacy_full_route: legacyTiming,
+      legacy_full_route_n_plus_1: legacyTiming,
+      full_scan_with_batched_history: batchOnlyTiming,
       indexed_and_batched_candidate: candidateTiming,
-      p50_speedup: Number((legacyTiming.p50_ms / candidateTiming.p50_ms).toFixed(2)),
+      history_batch_p50_speedup: Number((legacyTiming.p50_ms / batchOnlyTiming.p50_ms).toFixed(2)),
+      combined_p50_speedup: Number((legacyTiming.p50_ms / candidateTiming.p50_ms).toFixed(2)),
       equivalence: 'deepStrictEqual complete response objects'
     };
   } finally {
