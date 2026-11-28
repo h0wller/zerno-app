@@ -41,3 +41,30 @@ test('OpenAPI documents Telegram registration and pending-profile activation con
     assert.ok(activation.responses[status], 'tg-link/request must document HTTP ' + status);
   }
 });
+
+
+test('OpenAPI documents conditional consent for Telegram phone linking', () => {
+  const openapi = document.toJS();
+  const operation = openapi.paths['/api/auth/tg-link'].post;
+  const consent = operation.requestBody.content['application/json'].schema.properties.consent;
+
+  assert.ok(consent, 'tg-link must document consent when phone is supplied');
+  assert.match(consent.description || '', /when phone is supplied/i);
+  assert.deepEqual(consent.oneOf, [
+    { type: 'boolean', enum: [true] },
+    { type: 'integer', enum: [1] },
+  ]);
+  assert.ok(
+    operation.requestBody.content['application/json'].schema.oneOf.some(
+      branch => branch.not?.required?.includes('phone')
+    ),
+    'consent must remain optional when no phone is supplied',
+  );
+  assert.ok(
+    operation.requestBody.content['application/json'].schema.oneOf.some(
+      branch => branch.required?.includes('phone') && branch.required?.includes('consent')
+    ),
+    'consent must be required whenever phone is supplied',
+  );
+  assert.ok(operation.responses['409'], 'Telegram link conflicts must remain documented');
+});
