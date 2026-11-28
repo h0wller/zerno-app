@@ -36,11 +36,11 @@ function formatPhone(digits) {
 
 function buildDatabase(size) {
   const database = new Database(':memory:');
-  database.function('ph10', { deterministic: true }, ph10);
   database.exec(`CREATE TABLE customers (
     id INTEGER PRIMARY KEY,
     name TEXT,
     phone TEXT NOT NULL,
+    phone10 TEXT,
     stamps INTEGER,
     free INTEGER,
     cups INTEGER,
@@ -61,58 +61,68 @@ function buildDatabase(size) {
 
   const insert = database.prepare(`
     INSERT INTO customers (
-      name, phone, stamps, free, cups, qr, created_at, role, tg, pin,
+      name, phone, phone10, stamps, free, cups, qr, created_at, role, tg, pin,
       verified, welcome, actcode, notify_tg, notify_web, consent, src, qr_done
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertBatch = database.transaction((count) => {
     for (let i = 0; i < count - 1; i += 1) {
+      const phone = formatPhone(String(2_000_000_000 + i));
       insert.run(
-        `Synthetic Customer ${i}`,
-        formatPhone(String(2_000_000_000 + i)),
+        `Synthetic Customer ${i}`, phone, ph10(phone),
         0, 0, 0, `Z-BENCH-${i}`, '2026-01-01T00:00:00.000Z', 'guest',
         null, '', 1, 0, null, 1, 1, '', '', 0
       );
     }
     insert.run(
-      'Synthetic Target', targetPhone, 0, 0, 0, 'Z-BENCH-TARGET',
+      'Synthetic Target', targetPhone, targetDigits, 0, 0, 0, 'Z-BENCH-TARGET',
       '2026-01-01T00:00:00.000Z', 'guest', null, '', 1, 0, null, 1, 1, '', '', 0
     );
   });
   insertBatch(size);
-
-  database.exec('CREATE INDEX idx_bench_customers_phone_ph10 ON customers(ph10(phone))');
+  database.exec('CREATE INDEX idx_bench_customers_phone10 ON customers(phone10)');
   return database;
 }
 
 function verifyLegacyDuplicates() {
   const database = new Database(':memory:');
-  database.function('ph10', { deterministic: true }, ph10);
-  database.exec('CREATE TABLE customers (id INTEGER PRIMARY KEY, phone TEXT NOT NULL)');
-  const formats = [
-    '+7 900 123-45-67',
-    '8 (900) 123-45-67',
-    '7 9001234567',
-    '9001234567'
-  ];
-  const insert = database.prepare('INSERT INTO customers (phone) VALUES (?)');
-  for (const phone of formats) insert.run(phone);
+  try {
+    database.exec('CREATE TABLE customers (id INTEGER PRIMARY KEY, phone TEXT NOT NULL, phone10 TEXT)');
+    database.exec('CREATE INDEX idx_customers_phone10 ON customers(phone10)');
+    const formats = [
+      '+7 900 123-45-67',
+      '8 (900) 123-45-67',
+      '7 9001234567',
+      '9001234567'
+    ];
+    const insert = database.prepare('INSERT INTO customers (phone,phone10) VALUES (?,?)');
+    formats.forEach((phone, index) => insert.run(phone, index < 2 ? ph10(phone) : null));
 
-  const matches = database.prepare('SELECT id FROM customers WHERE ph10(phone)=? ORDER BY id')
-    .all(targetDigits);
-  assert.equal(matches.length, formats.length, 'all canonical duplicates must be returned');
-  database.close();
-  return matches.length;
+    const indexed = database.prepare('SELECT id FROM customers WHERE phone10=? ORDER BY id').all(targetDigits);
+    const legacy = database.prepare('SELECT id,phone FROM customers WHERE phone10 IS NULL')
+      .all().filter(row => ph10(row.phone) === targetDigits);
+    const matches = indexed.concat(legacy).sort((a, b) => a.id - b.id);
+    assert.equal(matches.length, formats.length, 'indexed and legacy rows must all preserve canonical duplicates');
+    const plan = database.prepare('EXPLAIN QUERY PLAN SELECT id FROM customers WHERE phone10=?')
+      .all(targetDigits).map(row => row.detail);
+    assert(plan.some(detail => detail.includes('idx_customers_phone10')), plan.join('; '));
+    return {
+      canonical_duplicates: matches.length,
+      indexed_rows: indexed.length,
+      legacy_null_fallback_rows: legacy.length,
+      query_plan: plan
+    };
+  } finally {
+    database.close();
+  }
 }
-
 
 function benchmarkRouteEquivalentLookup() {
   const database = new Database(':memory:');
-  database.function('ph10', { deterministic: true }, ph10);
   try {
     database.exec(`
       CREATE TABLE customers (
-        id TEXT PRIMARY KEY, name TEXT, phone TEXT NOT NULL,
+        id TEXT PRIMARY KEY, name TEXT, phone TEXT NOT NULL, phone10 TEXT,
         stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
         qr TEXT, role TEXT DEFAULT 'guest', verified INTEGER DEFAULT 1,
         welcome INTEGER DEFAULT 0, tg TEXT, notify_tg INTEGER DEFAULT 1,
@@ -124,8 +134,8 @@ function benchmarkRouteEquivalentLookup() {
     `);
     const insertCustomer = database.prepare(`
       INSERT INTO customers
-        (id,name,phone,stamps,free,cups,qr,role,verified,welcome,tg,notify_tg,notify_web)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+        (id,name,phone,phone10,stamps,free,cups,qr,role,verified,welcome,tg,notify_tg,notify_web)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `);
     const insertHistory = database.prepare(
       'INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)'
@@ -142,7 +152,7 @@ function benchmarkRouteEquivalentLookup() {
           ? targetFormats[index]
           : formatPhone(String(2_100_000_000 + index));
         insertCustomer.run(
-          id, `Synthetic Customer ${index}`, phone,
+          id, `Synthetic Customer ${index}`, phone, ph10(phone),
           index % 10, 0, index % 20, `QR-${index}`, 'guest', 1, 0, null, 1, 1
         );
         const historyCount = index < targetFormats.length ? 14 : 2;
@@ -152,11 +162,11 @@ function benchmarkRouteEquivalentLookup() {
       }
     });
     seed();
-    database.exec('CREATE INDEX idx_route_bench_customer_ph10 ON customers(ph10(phone))');
+    database.exec('CREATE INDEX idx_route_bench_customer_phone10 ON customers(phone10)');
 
-    const allCustomers = database.prepare('SELECT * FROM customers');
+    const allCustomers = database.prepare('SELECT * FROM customers ORDER BY rowid');
     const exactIndexed = database.prepare(
-      'SELECT * FROM customers WHERE ph10(phone)=? ORDER BY rowid'
+      'SELECT * FROM customers WHERE phone10=? ORDER BY rowid'
     );
     const historyForCustomer = database.prepare(
       'SELECT ts,a,by FROM history WHERE cid=? ORDER BY id DESC LIMIT 10'
@@ -200,8 +210,7 @@ function benchmarkRouteEquivalentLookup() {
       return grouped;
     };
     const legacyRoute = () => {
-      const all = allCustomers.all();
-      const matches = all.filter(customer => ph10(customer.phone) === targetDigits);
+      const matches = allCustomers.all().filter(customer => ph10(customer.phone) === targetDigits);
       return matches.map(customer => serializeCustomer(
         customer, historyForCustomer.all(customer.id)
       ));
@@ -230,13 +239,16 @@ function benchmarkRouteEquivalentLookup() {
     const candidateTiming = measure(optimizedCandidate, 100);
     const legacyHistoryQueries = expected.length;
     const optimizedHistoryQueries = expected.length ? 1 : 0;
+    const queryPlan = database.prepare('EXPLAIN QUERY PLAN SELECT * FROM customers WHERE phone10=? ORDER BY rowid')
+      .all(targetDigits).map(row => row.detail);
+    assert(queryPlan.some(detail => detail.includes('idx_route_bench_customer_phone10')), queryPlan.join('; '));
     return {
       customer_rows: 10_000,
       exact_phone_matches: expected.length,
       history_rows_seeded_per_match: 14,
       history_rows_returned_per_match: 10,
       legacy_customer_scan: 'SELECT * + JavaScript ph10 filter',
-      candidate_customer_lookup: 'indexed SQLite ph10(phone)',
+      candidate_customer_lookup: 'indexed SQLite phone10 column',
       legacy_history_queries: legacyHistoryQueries,
       candidate_history_queries: optimizedHistoryQueries,
       legacy_full_route_n_plus_1: legacyTiming,
@@ -244,6 +256,7 @@ function benchmarkRouteEquivalentLookup() {
       indexed_and_batched_candidate: candidateTiming,
       history_batch_p50_speedup: Number((legacyTiming.p50_ms / batchOnlyTiming.p50_ms).toFixed(2)),
       combined_p50_speedup: Number((legacyTiming.p50_ms / candidateTiming.p50_ms).toFixed(2)),
+      candidate_query_plan: queryPlan,
       equivalence: 'deepStrictEqual complete response objects'
     };
   } finally {
@@ -256,18 +269,18 @@ for (const size of sizes) {
   const database = buildDatabase(size);
   try {
     const scan = database.prepare('SELECT * FROM customers');
-    const indexed = database.prepare('SELECT * FROM customers WHERE ph10(phone)=? ORDER BY id');
+    const indexed = database.prepare('SELECT * FROM customers WHERE phone10=? ORDER BY id');
     const expected = scan.all().filter(row => ph10(row.phone) === targetDigits).map(row => row.id);
     const actual = indexed.all(targetDigits).map(row => row.id);
     assert.deepEqual(actual, expected, `indexed lookup must match full scan at ${size} rows`);
     assert.equal(actual.length, 1, 'the synthetic target must be unique');
 
-    const queryPlan = database.prepare('EXPLAIN QUERY PLAN SELECT * FROM customers WHERE ph10(phone)=? ORDER BY id')
+    const queryPlan = database.prepare('EXPLAIN QUERY PLAN SELECT * FROM customers WHERE phone10=? ORDER BY id')
       .all(targetDigits)
       .map(row => row.detail);
     assert(
-      queryPlan.some(detail => detail.includes('idx_bench_customers_phone_ph10')),
-      'SQLite must use the expression index'
+      queryPlan.some(detail => detail.includes('idx_bench_customers_phone10')),
+      'SQLite must use the canonical phone index'
     );
 
     const reps = repetitions.get(size);
@@ -293,8 +306,8 @@ for (const size of sizes) {
 const legacyDuplicateMatches = verifyLegacyDuplicates();
 console.log(JSON.stringify({
   benchmark: 'F-005 staff customer exact-phone lookup',
-  note: 'Synthetic in-memory SQLite microbenchmark; excludes Express, cust() history serialization, network and production storage. The deterministic ph10() UDF is a prototype index only and would need registration on every production connection.',
-  legacy_duplicate_matches: legacyDuplicateMatches,
+  note: 'Synthetic in-memory SQLite benchmark; excludes Express, application startup migration, HTTP, production storage and live customer data. Canonical digits are persisted in phone10; legacy/external rows with NULL phone10 are checked by the fallback path.',
+  legacy_duplicate_verification: legacyDuplicateMatches,
   route_equivalent_lookup: benchmarkRouteEquivalentLookup(),
   results
 }, null, 2));
