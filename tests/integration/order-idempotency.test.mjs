@@ -512,7 +512,7 @@ test('individual delay rejects a historical regular order even when addressed by
   const order = created.json.order;
   db.prepare('UPDATE orders SET created=? WHERE id=?').run('2026-09-12T15:25:16.744Z', order.id);
 
-  const dispatcherToken = await registerVerified('Historical Delay Dispatcher', '+7 900 200-03-12');
+  const dispatcherToken = await registerVerified('Hist Delay Staff', '+7 900 200-03-12');
   await activateStaff(dispatcherToken, 'integration-order-verification-dispatch-2026');
 
   const response = await request('/orders/' + order.id + '/delay', {
