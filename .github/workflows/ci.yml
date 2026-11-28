@@ -31,6 +31,8 @@ jobs:
         run: npm run benchmark:staff-customers
       - name: Run API contract guard
         run: npm run audit:api-contract
+      - name: Validate OpenAPI specification
+        run: npm run validate:openapi
       - name: Run Contract Smoke Tests
         run: npm run smoke
 
