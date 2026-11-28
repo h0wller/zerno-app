@@ -1501,7 +1501,7 @@ paths:
                 code:
                   type: string
                   minLength: 16
-                  pattern: '^\\s*[A-Za-z0-9_-]{16,64}\\s*
+                  pattern: '^\s*[A-Za-z0-9_-]{16,64}\s*$'
                   description: 'After trim(), 16–64 ASCII letters, digits, underscores or hyphens'
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
