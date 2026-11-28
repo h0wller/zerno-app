@@ -26,7 +26,7 @@ test('Telegram returnTo contracts describe the server safe-relative-path restric
 
     const description = schema.description || openapi.paths[path].post.description || '';
     assert.match(description, /trim/i, `${path} must document server-side trimming`);
-    assert.match(description, /protocol-relative|starts with \\/\\/|leading double slash/i,
+    assert.match(description, /protocol-relative|starts with \/\/|leading double slash/i,
       `${path} must document rejection of protocol-relative URLs`);
     assert.match(description, /backslash/i, `${path} must document backslash rejection`);
     assert.match(description, /control characters/i, `${path} must document control-character rejection`);
