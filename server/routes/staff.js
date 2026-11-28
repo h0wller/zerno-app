@@ -22,20 +22,26 @@ staffRouter.get('/api/staff/customers', staffGuard, (req, res) => {
   const d10 = digits.slice(-10);
   const t = raw.toLowerCase();
 
-  const all = db.prepare('SELECT * FROM customers').all();
-
-  // A complete phone query is an identity lookup: prioritize its canonical
-  // 10-digit match instead of mixing it with name substring results and the
-  // generic five-result cap. Return every exact duplicate so the cashier can
-  // stop on ambiguity rather than selecting an unrelated profile.
+  // A complete phone query is an identity lookup: use the indexed canonical
+  // digits first, then inspect only NULL phone10 rows written by legacy or
+  // external SQLite clients. Keep all canonical duplicates and original row order.
   const normalizedPhone = ph10(raw);
   if (normalizedPhone.length === 10) {
-    const exactPhones = all.filter(customer => ph10(customer.phone) === normalizedPhone);
+    const indexed = db.prepare(
+      'SELECT rowid AS __rowid, * FROM customers WHERE phone10=?'
+    ).all(normalizedPhone);
+    const legacy = db.prepare(
+      'SELECT rowid AS __rowid, * FROM customers WHERE phone10 IS NULL'
+    ).all().filter(customer => ph10(customer.phone) === normalizedPhone);
+    const exactPhones = indexed.concat(legacy).sort((a, b) => a.__rowid - b.__rowid);
     if (exactPhones.length) {
       return res.json({ customers: custMany(exactPhones) });
     }
   }
 
+  // Generic name/partial phone search intentionally keeps the existing
+  // all-customer semantics and five-result cap.
+  const all = db.prepare('SELECT * FROM customers').all();
   const matches = all.filter(c => {
     if (t && c.name && String(c.name).toLowerCase().includes(t)) return true;
     if (d10.length >= 3) {
