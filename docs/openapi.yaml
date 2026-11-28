@@ -1494,7 +1494,16 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [code], properties: { code: { type: string } } }
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  minLength: 16
+                  maxLength: 64
+                  pattern: '^[A-Za-z0-9_-]{16,64}$'
+                  description: 'After trim(), 16–64 ASCII letters, digits, underscores or hyphens'
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Возвращает customer' }
