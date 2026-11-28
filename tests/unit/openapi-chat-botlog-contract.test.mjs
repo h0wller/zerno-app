@@ -11,10 +11,10 @@ test('POST /api/chat/botlog documents authorized first-write thread creation', (
   const operation = openapi.paths?.['/api/chat/botlog']?.post;
   assert.ok(operation, 'chat botlog operation must be documented');
 
-  assert.match(operation.description || '', /automatically creates? (the )?metadata|metadata.*creates?/i);
+  assert.match(operation.description || '', /автоматически создаёт метаданные/i);
   assert.match(
     operation.responses?.['200']?.description || '',
-    /metadata.*created or updated/i,
+    /метаданные треда созданы или обновлены/i,
     'HTTP 200 must describe the first-write metadata upsert',
   );
   assert.equal(
