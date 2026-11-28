@@ -11,6 +11,11 @@ import { staffGuard } from '../middleware/auth.js';
 
 export const staffRouter = express.Router();
 
+const CUSTOMER_SEARCH_COLUMNS = [
+  'id', 'name', 'phone', 'stamps', 'free', 'cups', 'qr',
+  'role', 'verified', 'welcome', 'tg', 'notify_tg', 'notify_web'
+].join(',');
+
 
 /* ── ПОИСК ГОСТЯ ──
    Берём ВСЕХ гостей, фильтруем по имени / 10 последним цифрам телефона.
@@ -28,10 +33,10 @@ staffRouter.get('/api/staff/customers', staffGuard, (req, res) => {
   const normalizedPhone = ph10(raw);
   if (normalizedPhone.length === 10) {
     const indexed = db.prepare(
-      'SELECT rowid AS __rowid, * FROM customers WHERE phone10=?'
+      `SELECT rowid AS __rowid, ${CUSTOMER_SEARCH_COLUMNS} FROM customers WHERE phone10=?`
     ).all(normalizedPhone);
     const legacy = db.prepare(
-      'SELECT rowid AS __rowid, * FROM customers WHERE phone10 IS NULL'
+      `SELECT rowid AS __rowid, ${CUSTOMER_SEARCH_COLUMNS} FROM customers WHERE phone10 IS NULL`
     ).all().filter(customer => ph10(customer.phone) === normalizedPhone);
     const exactPhones = indexed.concat(legacy).sort((a, b) => a.__rowid - b.__rowid);
     if (exactPhones.length) {
@@ -41,7 +46,7 @@ staffRouter.get('/api/staff/customers', staffGuard, (req, res) => {
 
   // Generic name/partial phone search intentionally keeps the existing
   // all-customer semantics and five-result cap.
-  const all = db.prepare('SELECT * FROM customers').all();
+  const all = db.prepare(`SELECT ${CUSTOMER_SEARCH_COLUMNS} FROM customers`).all();
   const matches = all.filter(c => {
     if (t && c.name && String(c.name).toLowerCase().includes(t)) return true;
     if (d10.length >= 3) {
