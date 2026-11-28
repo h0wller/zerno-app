@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { getDeliveryDays } from '../../server/domain/delivery-hours.js';
+import { selectDelayAllOrders } from '../../server/domain/order-delay.js';
 
-test('delay-all selection excludes historical regular orders and future preorders', () => {
+test('delay-all excludes historical regular orders and future preorders', () => {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE orders(
     id TEXT, no INTEGER, status TEXT, is_preorder INTEGER,
@@ -20,16 +21,7 @@ test('delay-all selection excludes historical regular orders and future preorder
   insert.run('today-preorder', 64, 'new', 1, today, '2026-11-27T12:00:00.000Z');
   insert.run('future-preorder', 65, 'new', 1, tomorrow, '2026-11-27T12:00:00.000Z');
 
-  const rows = db.prepare(`
-    SELECT id FROM orders
-    WHERE status IN ('new','accept','cook','way')
-      AND (
-        (is_preorder=0 AND created>=?)
-        OR (is_preorder=1 AND preorder_date=?)
-      )
-    ORDER BY no
-  `).all(start, today);
-
+  const rows = selectDelayAllOrders(db, today, start);
   assert.deepEqual(rows.map(row => row.id), ['regular', 'today-preorder']);
   db.close();
 });
