@@ -68,3 +68,22 @@ test('OpenAPI documents conditional consent for Telegram phone linking', () => {
   );
   assert.ok(operation.responses['409'], 'Telegram link conflicts must remain documented');
 });
+
+
+test('Telegram phone-link conditional branches declare their own required properties', () => {
+  const openapi = document.toJS();
+  const schema = openapi.paths['/api/auth/tg-link'].post.requestBody.content['application/json'].schema;
+  const withoutPhone = schema.oneOf.find(branch => branch.not?.required?.includes('phone'));
+  const withPhone = schema.oneOf.find(
+    branch => branch.required?.includes('phone') && branch.required?.includes('consent')
+  );
+
+  assert.ok(withoutPhone?.not?.properties?.phone, 'the no-phone branch must define phone inside its negated schema');
+  assert.equal(withoutPhone.not.properties.phone.type, 'string');
+  assert.equal(withPhone?.properties?.phone?.type, 'string', 'the phone branch must define its required phone property');
+  assert.deepEqual(
+    withPhone?.properties?.consent?.oneOf,
+    schema.properties.consent.oneOf,
+    'the phone branch must enforce the same accepted consent values',
+  );
+});
