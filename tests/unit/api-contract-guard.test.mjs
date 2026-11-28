@@ -181,7 +181,12 @@ test('audit sentinels accept resolved contracts and pin remaining F-003 baseline
     },
   };
   paths['/api/promos'] = {
+    get: {
+      security: [{ BearerAuth: [] }],
+      'x-authorization': { guard: 'adminGuard', roles: ['admin'] },
+    },
     post: {
+      'x-authorization': { guard: 'adminGuard', roles: ['admin'] },
       security: [{ BearerAuth: [] }],
       requestBody: {
         required: true,
@@ -211,7 +216,9 @@ test('audit sentinels accept resolved contracts and pin remaining F-003 baseline
   };
   const pushSub = { type: 'object', required: ['endpoint'], properties: { endpoint: { type: 'string' } } };
   paths['/api/push/subscribe'] = { post: jsonBody({ properties: { sub: pushSub } }) };
-  paths['/api/stats'] = { get: { security: [{ BearerAuth: [] }] } };
+  paths['/api/stats'] = { get: { security: [{ BearerAuth: [] }], 'x-authorization': { guard: 'adminGuard', roles: ['admin'] } } };
+  paths['/api/staff/customers'] = { get: { security: [{ BearerAuth: [] }], 'x-authorization': { guard: 'staffGuard', roles: ['cashier', 'admin'] } } };
+  paths['/api/chat/list'] = { get: { security: [{ BearerAuth: [] }], 'x-authorization': { guard: 'chatGuard', roles: ['cashier', 'admin', 'dispatch'], brandScope: { cashier: ['coffee'], dispatch: ['delivery'], admin: ['coffee', 'delivery'] } } } };
 
   const sources = {
     'server/domain/customers.js': "uid('u'); const qr = 'Z-' + crypto.randomBytes(3).toString('hex').toUpperCase()",
@@ -262,6 +269,10 @@ test('audit sentinels accept resolved contracts and pin remaining F-003 baseline
   invalidPromoInfoOpenapi.paths['/api/promo/info'].get.responses['404'] = {};
   const invalidPromoInfoResult = checkAuditSentinels({ openapi: invalidPromoInfoOpenapi, sources });
   assert.ok(invalidPromoInfoResult.diagnostics.some((item) => item.invariant === 'C-11'));
+  const invalidRoleAuthorizationOpenapi = structuredClone(openapi);
+  invalidRoleAuthorizationOpenapi.paths['/api/chat/list'].get['x-authorization'].brandScope.dispatch = ['coffee'];
+  const invalidRoleAuthorizationResult = checkAuditSentinels({ openapi: invalidRoleAuthorizationOpenapi, sources });
+  assert.ok(invalidRoleAuthorizationResult.diagnostics.some((item) => item.invariant === 'C-17'));
 });
 
 test('audit sentinel drift reports file, method/path, expected and actual values', () => {
