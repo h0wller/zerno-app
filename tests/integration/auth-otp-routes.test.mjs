@@ -101,6 +101,20 @@ async function waitForTelegramMessage(predicate, timeoutMs = 3000) {
 }
 
 before(async () => {
+  // Start from a legacy customer schema to prove startup migration backfills phone10.
+  const legacyDb = new Database(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE customers(
+      id TEXT PRIMARY KEY, name TEXT, phone TEXT UNIQUE,
+      stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
+      qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest'
+    );
+  `);
+  legacyDb.prepare(
+    'INSERT INTO customers(id,name,phone,created_at,role) VALUES(?,?,?,?,?)'
+  ).run('legacy-phone10-backfill', 'Legacy Phone Index', '8 999 555-12-34', '2026-10-01T00:00:00.000Z', 'guest');
+  legacyDb.close();
+
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
     env: {
@@ -126,6 +140,11 @@ before(async () => {
   server.on('error', error => { output += `\nSpawn error: ${error.stack || error.message}`; });
   await waitForServer();
   inspectDb = new Database(dbPath);
+  assert.equal(
+    inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get('legacy-phone10-backfill')?.phone10,
+    '9995551234',
+    'startup migration must canonicalize pre-existing customer rows'
+  );
 });
 
 after(async () => {
@@ -1053,12 +1072,48 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
   assert.equal(guest.status, 200, JSON.stringify(guest.json));
   const id = guest.json.customer.id;
 
+  const columns = inspectDb.prepare('PRAGMA table_info(customers)').all().map(column => column.name);
+  assert.ok(columns.includes('phone10'), 'customers must persist the canonical phone digits');
+  assert.equal(inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get(id)?.phone10, '9118543045');
+
+  const phoneIndex = inspectDb.prepare('PRAGMA index_list(customers)').all()
+    .find(index => index.name === 'idx_customers_phone10');
+  assert.ok(phoneIndex, 'canonical customer phone must have a dedicated index');
+  const queryPlan = inspectDb.prepare('EXPLAIN QUERY PLAN SELECT id FROM customers WHERE phone10=?')
+    .all('9118543045').map(row => row.detail);
+  assert.ok(queryPlan.some(detail => detail.includes('idx_customers_phone10')), queryPlan.join('; '));
+
+  // Legacy/external SQLite writes may not populate phone10. The exact lookup
+  // must still canonicalize those rows and return every ambiguous duplicate.
+  inspectDb.prepare('INSERT INTO customers(id,name,phone) VALUES(?,?,?)')
+    .run('phone-search-legacy-a', 'Legacy Anna A', '8 911 854-30-45');
+  inspectDb.prepare('INSERT INTO customers(id,name,phone,phone10) VALUES(?,?,?,?)')
+    .run('phone-search-legacy-b', 'Legacy Anna B', '+7 900 000-00-99', '9000000099');
+  inspectDb.prepare('UPDATE customers SET phone=? WHERE id=?')
+    .run('9118543045', 'phone-search-legacy-b');
+  assert.equal(
+    inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get('phone-search-legacy-b')?.phone10,
+    null,
+    'phone updates must invalidate the cached canonical digits'
+  );
+
+  const insertHistory = inspectDb.prepare('INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)');
+  for (let index = 0; index < 12; index += 1) {
+    insertHistory.run(id, '2026-11-28T10:00:' + String(index).padStart(2, '0') + '.000Z', 'Phone Search History ' + index, 'Cashier');
+  }
+
   for (const query of ['9118543045', '+7 911 854-30-45', '8 911 854-30-45']) {
     const response = await fetch(base + '/api/staff/customers?search=' + encodeURIComponent(query), {
       headers: { authorization: 'Bearer ' + admin.json.token }
     });
     assert.equal(response.status, 200, query);
     const result = await response.json();
-    assert.deepEqual(result.customers.map(customer => customer.id), [id], query);
+    assert.deepEqual(result.customers.map(customer => customer.id), [id, 'phone-search-legacy-a', 'phone-search-legacy-b'], query);
+    assert.equal(result.customers[0].history.length, 10, query);
+    assert.deepEqual(
+      result.customers[0].history.map(entry => entry.a),
+      Array.from({ length: 10 }, (_, offset) => 'Phone Search History ' + (11 - offset)),
+      query
+    );
   }
 });
