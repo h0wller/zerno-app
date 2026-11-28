@@ -481,3 +481,44 @@ test('staff role can place staff orders even when its own guest phone profile is
   assert.equal(result.status, 200, JSON.stringify(result.json));
   assert.equal(result.json.order.by_staff, 1);
 });
+
+
+test('individual delay requires the opaque order id and never falls back to a public order number', async () => {
+  const customerToken = await register('Delay Route Guest', '+7 900 200-03-01');
+  const created = await request('/orders', {
+    method: 'POST', token: customerToken, body: orderBody('delay-route-order-001'),
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.json));
+  const order = created.json.order;
+
+  const dispatcherToken = await registerVerified('Delay Route Dispatcher', '+7 900 200-03-02');
+  await activateStaff(dispatcherToken, 'integration-order-verification-dispatch-2026');
+
+  const byPublicNumber = await request('/orders/' + order.no + '/delay', {
+    method: 'POST', token: dispatcherToken, body: { min: 30 },
+  });
+
+  assert.equal(byPublicNumber.status, 404, JSON.stringify(byPublicNumber.json));
+  assert.equal(db.prepare('SELECT eta FROM orders WHERE id=?').get(order.id).eta, '');
+});
+
+
+test('individual delay rejects a historical regular order even when addressed by internal id', async () => {
+  const customerToken = await register('Historical Delay Guest', '+7 900 200-03-11');
+  const created = await request('/orders', {
+    method: 'POST', token: customerToken, body: orderBody('historical-delay-order-001'),
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.json));
+  const order = created.json.order;
+  db.prepare('UPDATE orders SET created=? WHERE id=?').run('2026-09-12T15:25:16.744Z', order.id);
+
+  const dispatcherToken = await registerVerified('Hist Delay Staff', '+7 900 200-03-12');
+  await activateStaff(dispatcherToken, 'integration-order-verification-dispatch-2026');
+
+  const response = await request('/orders/' + order.id + '/delay', {
+    method: 'POST', token: dispatcherToken, body: { min: 30 },
+  });
+
+  assert.equal(response.status, 409, JSON.stringify(response.json));
+  assert.equal(db.prepare('SELECT eta FROM orders WHERE id=?').get(order.id).eta, '');
+});
