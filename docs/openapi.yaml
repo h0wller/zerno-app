@@ -1481,6 +1481,8 @@ paths:
                   type: string
                   description: Exact FCM registration token to remove for the current user.
       responses:
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Операция выполнена успешно (ok: true)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/me/notify:
