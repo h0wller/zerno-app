@@ -101,6 +101,20 @@ async function waitForTelegramMessage(predicate, timeoutMs = 3000) {
 }
 
 before(async () => {
+  // Start from a legacy customer schema to prove startup migration backfills phone10.
+  const legacyDb = new Database(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE customers(
+      id TEXT PRIMARY KEY, name TEXT, phone TEXT UNIQUE,
+      stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
+      qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest'
+    );
+  `);
+  legacyDb.prepare(
+    'INSERT INTO customers(id,name,phone,created_at,role) VALUES(?,?,?,?,?)'
+  ).run('legacy-phone10-backfill', 'Legacy Phone Index', '8 999 555-12-34', '2026-10-01T00:00:00.000Z', 'guest');
+  legacyDb.close();
+
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
     env: {
@@ -126,6 +140,11 @@ before(async () => {
   server.on('error', error => { output += `\nSpawn error: ${error.stack || error.message}`; });
   await waitForServer();
   inspectDb = new Database(dbPath);
+  assert.equal(
+    inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get('legacy-phone10-backfill')?.phone10,
+    '9995551234',
+    'startup migration must canonicalize pre-existing customer rows'
+  );
 });
 
 after(async () => {
