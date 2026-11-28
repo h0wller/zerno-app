@@ -18,7 +18,7 @@ import {
   isWeekdayLunchDiscountActive,
 } from '../domain/delivery-hours.js';
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
-import { getKaliningradDayStartIso, selectDelayAllOrders } from '../domain/order-delay.js';
+import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 
 
@@ -607,6 +607,11 @@ ordersRouter.post('/api/orders/:id/delay', dispatchGuard, (req, res) => {
   // are display identifiers and must never be used as a fallback lookup key.
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o) return res.status(404).json({ error: 'Заказ не найден' });
+  const today = getDeliveryDays(new Date(), 1)[0]?.date;
+  const dayStart = getKaliningradDayStartIso(today);
+  if (!isDelayEligibleOrder(o, today, dayStart)) {
+    return res.status(409).json({ error: 'Заказ больше не доступен для изменения времени доставки' });
+  }
   db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
   sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));
   logEv(req.user.name, `заказ #${o.no} задержка +${min} мин`);
