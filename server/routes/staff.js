@@ -1,6 +1,6 @@
 import express from 'express';
 import { db } from '../db/connection.js';
-import { cust, addHist, logEv } from '../domain/helpers.js';
+import { cust, custMany, addHist, logEv } from '../domain/helpers.js';
 import { createCustomer } from '../domain/customers.js';
 import { grant, redeem } from '../domain/loyalty.js';
 import { grantBonus, QR_SOURCE } from '../domain/bonuses.js';
@@ -32,7 +32,7 @@ staffRouter.get('/api/staff/customers', staffGuard, (req, res) => {
   if (normalizedPhone.length === 10) {
     const exactPhones = all.filter(customer => ph10(customer.phone) === normalizedPhone);
     if (exactPhones.length) {
-      return res.json({ customers: exactPhones.map(cust) });
+      return res.json({ customers: custMany(exactPhones) });
     }
   }
 
@@ -45,7 +45,7 @@ staffRouter.get('/api/staff/customers', staffGuard, (req, res) => {
     return false;
   }).slice(0, 5);
 
-  res.json({ customers: matches.map(cust) });
+  res.json({ customers: custMany(matches) });
 });
 
 // Карточка кассира перечитывает конкретный профиль по ID, а не использует
