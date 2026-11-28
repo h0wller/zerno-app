@@ -489,6 +489,17 @@ paths:
                 phone: { type: string, description: "Номер; привязка по нему возможна только после подтверждения в боте" }
                 name: { type: string }
                 pin: { type: string }
+                consent:
+                  description: 'Required when phone is supplied; accepts numeric 1 or boolean true'
+                  oneOf:
+                    - type: boolean
+                      enum: [true]
+                    - type: integer
+                      enum: [1]
+              oneOf:
+                - not:
+                    required: [phone]
+                - required: [phone, consent]
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
