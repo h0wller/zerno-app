@@ -424,6 +424,14 @@ test('chat rate-limit retention prunes expired rows and storage cardinality has 
 
 
 test('authorized anonymous botlog can seed an empty thread before the guest first message', async () => {
+  // The preceding storage-cap test intentionally fills this table; isolate this scenario.
+  const db = new Database(dbPath);
+  try {
+    db.prepare('DELETE FROM chat_rate_limits').run();
+  } finally {
+    db.close();
+  }
+
   const key = 'anon-' + randomBytes(32).toString('hex') + ':c';
   const chatToken = randomBytes(32).toString('hex');
 
