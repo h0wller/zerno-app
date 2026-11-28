@@ -1152,7 +1152,7 @@ test('Telegram phone linking requires explicit consent and accepts true or numer
   const acceptedTrue = await api('/api/auth/tg-link', { initData, phone, consent: true });
   assert.equal(acceptedTrue.status, 200, JSON.stringify(acceptedTrue.json));
   assert.equal(acceptedTrue.json.needBotConfirm, true);
-  assert.match(acceptedTrue.json.tgUrl || '', /^https:\\/\\/t\\.me\\//);
+  assert.match(acceptedTrue.json.tgUrl || '', /^https:\/\/t\.me\//);
 
   const numericOne = await api('/api/auth/tg-link', {
     initData: signTelegramInitData(74002),
