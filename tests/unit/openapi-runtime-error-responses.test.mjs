@@ -157,14 +157,7 @@ test('OpenAPI activate-guest code and lockout response match the runtime contrac
   assert.equal(code.type, 'string');
   assert.equal(code.minLength, 4);
   assert.equal(code.maxLength, 4);
-  assert.equal(code.pattern, '^[0-9]{4}
-  assert.doesNotMatch(
-    operation.responses['429'].description || '',
-    /Retry-After/i,
-    'activate-guest lockout does not set a Retry-After response header'
-  );
-});
-);
+  assert.equal(code.pattern, '^[0-9]{4}$');
   assert.doesNotMatch(
     operation.responses['429'].description || '',
     /Retry-After/i,
