@@ -164,3 +164,16 @@ test('OpenAPI activate-guest code and lockout response match the runtime contrac
     'activate-guest lockout does not set a Retry-After response header'
   );
 });
+
+test('OpenAPI documents the device-scoped push unsubscribe validation response', () => {
+  const operation = openapi.paths['/api/push/unsubscribe'].post;
+  const schema = operation.requestBody.content['application/json'].schema;
+  assert.equal(schema.properties.endpoint.type, 'string');
+  assert.equal(schema.properties.token.type, 'string');
+  assert.ok(operation.responses['400'], 'unsubscribe must document HTTP 400 when both identifiers are empty');
+  assert.ok(
+    operation.responses['400'].description?.includes('endpoint')
+      && operation.responses['400'].description?.includes('FCM token'),
+    'unsubscribe HTTP 400 must explain that one device identifier is required'
+  );
+});
