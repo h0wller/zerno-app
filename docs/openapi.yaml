@@ -1738,7 +1738,10 @@ paths:
     post:
       tags: [Push]
       summary: Отвязать Web Push endpoint и/или FCM token текущего устройства
-      description: Требуется endpoint или token. Удаляются только переданные регистрации этого пользователя; пустой запрос возвращает 400 и не затрагивает другие устройства.
+      description: >-
+        После trim удаляет только переданный endpoint и/или FCM token текущего пользователя.
+        Если оба значения отсутствуют или пусты после trim, возвращает HTTP 400 без удаления
+        регистраций; остальные устройства пользователя не затрагиваются.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -1747,16 +1750,19 @@ paths:
             schema:
               type: object
               properties:
-                endpoint: { type: string, minLength: 1 }
-                token: { type: string, minLength: 1 }
-              anyOf:
-                - required: [endpoint]
-                - required: [token]
+                endpoint:
+                  type: string
+                  description: Web Push endpoint этого устройства; нормализуется через trim.
+                token:
+                  type: string
+                  description: FCM token этого устройства; нормализуется через trim.
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Устройство отвязано (ok: true)' }
         '400':
-          description: Нужно передать endpoint или token
+          description: >-
+            Требуется непустой после trim endpoint или FCM token.
+            Если оба значения отсутствуют или пусты, регистрации не изменяются.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
