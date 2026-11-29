@@ -122,7 +122,7 @@ SMS.ru остаётся подготовленным будущим платны
 | `POST /api/promo/redeem` | Активировать кофейный промокод, начисляющий штампы или бесплатный кофе | userGuard; delivery-коды отклоняются с 400 и применяются в корзине доставки |
 | `GET /api/promo/info` | Проверить delivery-промокод для корзины доставки | Публичный; возвращает только активные коды с scope=delivery |
 | `GET /api/me/free-delivery` | Получить персональный одноразовый код бесплатной доставки; JSON `{ code: string | null }` | userGuard |
-| `GET /api/promos` | Список промокодов | adminGuard |
+| `GET /api/promos` | Список промокодов; JSON `{ promos: Promo[] }` (включая `scope` и nullable `owner`) | adminGuard |
 | `POST /api/promos` | Создать промокод; JSON `{ ok: true }` | adminGuard |
 | `POST /api/promos/:id/toggle` | Включить или выключить промокод; JSON `{ ok: true }` | adminGuard |
 | `DELETE /api/promos/:id` | Удалить промокод; JSON `{ ok: true }` | adminGuard |
