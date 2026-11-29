@@ -7,6 +7,49 @@ import { restoreOrderItems } from './core/order-reorder.js';
   var trackPollTimer = null;
   var activeTrackOrder = null;
 
+  // Layer 3: order-tracking owns the layout of its item/modifier/price rows.
+  // Keep the text column shrinkable and the amount in a dedicated no-wrap column.
+  function installOrderTrackingStyles() {
+    var styleId = "orderTrackingLayoutStyles";
+    if (document.getElementById(styleId)) return;
+
+    var style = document.createElement("style");
+    style.id = styleId;
+    style.textContent = `
+      #orderTrackModal .ot-item-row {
+        align-items: flex-start;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      #orderTrackModal .ot-item-row > span {
+        flex: 1 1 0%;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+      }
+
+      #orderTrackModal .ot-item-row > b {
+        flex: 0 0 auto;
+        margin-left: auto;
+        white-space: nowrap;
+        line-height: 1.4;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #orderTrackModal .ot-item-modifier {
+        display: block;
+        margin-top: 3px;
+        color: var(--soft, #586470);
+        font-size: 11.5px;
+        line-height: 1.35;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  installOrderTrackingStyles();
+
   function statusStepIndex(status, isPickup) {
     if (status === "cancel") return -1;
     if (status === "done") return 3;
