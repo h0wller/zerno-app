@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { parseDocument } from 'yaml';
+import { fmtPhone } from '../../server/utils/phone.js';
 import {
   RegisterSchema,
   LoginSchema,
@@ -59,4 +60,13 @@ test('first-time PIN setup OpenAPI request preserves the Zod PIN format', () => 
   assertDocumentedStringConstraints('/api/auth/setup-pin', SetupPinSchema, {
     pin: ['pattern'],
   });
+});
+
+test('Customer response phone schema accepts the server formatted representation', () => {
+  const phone = fmtPhone('89000000001');
+  const phoneSchema = openapi.components?.schemas?.Customer?.properties?.phone;
+  assert.equal(typeof phoneSchema?.type, 'string');
+  if (phoneSchema?.pattern) {
+    assert.match(phone, new RegExp(phoneSchema.pattern));
+  }
 });
