@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { ph10 } from '../server/utils/phone.js';
+import { findCustomerPhoneMatches } from '../server/domain/customer-phone-lookup.js';
 
 const sizes = [1_882, 10_000, 100_000];
 const targetPhone = '+7 900 123-45-67';
@@ -264,6 +265,88 @@ function benchmarkRouteEquivalentLookup() {
   }
 }
 
+function benchmarkStaffCreateReuseLookup() {
+  const targetPhone = '+7 900 123-45-67';
+  const targetDigits = ph10(targetPhone);
+  const sizes = [1_882, 10_000, 100_000];
+  const repetitions = new Map([[1_882, 75], [10_000, 40], [100_000, 20]]);
+  const results = [];
+
+  for (const size of sizes) {
+    const database = new Database(':memory:');
+    try {
+      database.exec(`
+        CREATE TABLE customers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          phone10 TEXT,
+          pin TEXT NOT NULL DEFAULT '',
+          verified INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+      const insert = database.prepare(
+        'INSERT INTO customers (id,name,phone,phone10,pin,verified) VALUES (?,?,?,?,?,?)'
+      );
+      const seed = database.transaction(() => {
+        insert.run('target-indexed-first', 'Indexed first', targetPhone, targetDigits, 'pin-hash-1', 1);
+        insert.run('target-legacy', 'Legacy duplicate', '8 (900) 123-45-67', null, '', 0);
+        insert.run('target-indexed-third', 'Indexed third', '7 9001234567', targetDigits, 'pin-hash-3', 1);
+        for (let index = 0; index < size - 3; index += 1) {
+          const phone = formatPhone(String(2_200_000_000 + index));
+          insert.run(
+            `customer-${index}`,
+            `Synthetic Customer ${index}`,
+            phone,
+            ph10(phone),
+            '',
+            1
+          );
+        }
+      });
+      seed();
+      database.exec('CREATE INDEX idx_staff_create_phone10 ON customers(phone10)');
+
+      const fullTable = database.prepare('SELECT * FROM customers');
+      const fullScan = () => fullTable.all()
+        .filter(customer => ph10(customer.phone) === targetDigits);
+      const indexedWithLegacyFallback = () => findCustomerPhoneMatches(database, targetDigits);
+
+      const expected = fullScan();
+      const actual = indexedWithLegacyFallback();
+      assert.deepEqual(actual, expected, 'indexed lookup must preserve all complete customer rows and row order');
+      assert.equal(actual.length, 3, 'indexed and legacy duplicates must all be reported to the ambiguity guard');
+
+      const reps = repetitions.get(size);
+      const legacyTiming = measure(fullScan, reps);
+      const candidateTiming = measure(indexedWithLegacyFallback, reps);
+      const indexedPlan = database.prepare(
+        'EXPLAIN QUERY PLAN SELECT rowid,* FROM customers WHERE phone10=?'
+      ).all(targetDigits).map(row => row.detail);
+      const legacyPlan = database.prepare(
+        'EXPLAIN QUERY PLAN SELECT rowid,* FROM customers WHERE phone10 IS NULL'
+      ).all().map(row => row.detail);
+      assert(indexedPlan.some(detail => detail.includes('idx_staff_create_phone10')), indexedPlan.join('; '));
+      assert(legacyPlan.some(detail => detail.includes('idx_staff_create_phone10')), legacyPlan.join('; '));
+
+      results.push({
+        rows: size,
+        repetitions: reps,
+        exact_phone_matches: expected.length,
+        legacy_full_table_scan: legacyTiming,
+        indexed_phone10_plus_null_fallback: candidateTiming,
+        p50_speedup: Number((legacyTiming.p50_ms / candidateTiming.p50_ms).toFixed(1)),
+        indexed_query_plan: indexedPlan,
+        legacy_fallback_query_plan: legacyPlan,
+        equivalence: 'deepStrictEqual complete customer rows and row order'
+      });
+    } finally {
+      database.close();
+    }
+  }
+  return results;
+}
+
 const results = [];
 for (const size of sizes) {
   const database = buildDatabase(size);
@@ -309,5 +392,6 @@ console.log(JSON.stringify({
   note: 'Synthetic in-memory SQLite benchmark; excludes Express, application startup migration, HTTP, production storage and live customer data. Canonical digits are persisted in phone10; legacy/external rows with NULL phone10 are checked by the fallback path.',
   legacy_duplicate_verification: legacyDuplicateMatches,
   route_equivalent_lookup: benchmarkRouteEquivalentLookup(),
+  staff_create_reuse_lookup: benchmarkStaffCreateReuseLookup(),
   results
 }, null, 2));

@@ -2,6 +2,7 @@ import express from 'express';
 import { db } from '../db/connection.js';
 import { cust, custMany, addHist, logEv } from '../domain/helpers.js';
 import { createCustomer } from '../domain/customers.js';
+import { findCustomerPhoneMatches } from '../domain/customer-phone-lookup.js';
 import { grant, redeem } from '../domain/loyalty.js';
 import { grantBonus, QR_SOURCE } from '../domain/bonuses.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
@@ -85,8 +86,7 @@ staffRouter.post('/api/staff/customers', staffGuard, (req, res) => {
   let outcome;
   try {
     outcome = db.transaction(() => {
-      const matches = db.prepare('SELECT * FROM customers').all()
-        .filter(customer => ph10(customer.phone) === phoneDigits);
+      const matches = findCustomerPhoneMatches(db, phoneDigits);
 
       if (matches.length > 1) {
         return { conflict: true };
