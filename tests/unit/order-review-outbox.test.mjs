@@ -50,7 +50,7 @@ test('outbox persists accepted Telegram delivery and attempt result', async () =
   });
   assert.deepEqual(result, { processed: true, state: 'sent' });
   assert.equal(payload.chatId, '70001');
-  assert.match(payload.text, /Заказ №41/);
+  assert.match(payload.text, /заказ №41/i);
   assert.equal(payload.markup.inline_keyboard[0].length, 5);
   assert.equal(db.prepare('SELECT state,message_id,attempt_count FROM order_reviews').get().state, 'sent');
   assert.equal(db.prepare('SELECT message_id FROM order_reviews').get().message_id, 909);

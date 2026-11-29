@@ -18,8 +18,8 @@ function setup() {
       customer_id TEXT NOT NULL, telegram_id TEXT, brand TEXT NOT NULL,
       callback_token TEXT UNIQUE, rating INTEGER, comment TEXT, state TEXT NOT NULL,
       is_valid INTEGER NOT NULL DEFAULT 1, is_counted INTEGER NOT NULL DEFAULT 1,
-      expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      rating_at TEXT, completed_at TEXT
+      expires_at INTEGER NOT NULL, lease_until INTEGER, next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, rating_at TEXT, completed_at TEXT
     );
   `);
   db.prepare('INSERT INTO customers(id,tg,notify_tg,role) VALUES(?,?,?,?)')
@@ -96,16 +96,16 @@ test('expired review links cannot be rated', () => {
 test('comment can only be submitted after explicit opt-in, and can be skipped', () => {
   const db = setup();
   createOrderReviewRequest(db, order(), { now, token: '2'.repeat(24) });
-  db.prepare("UPDATE order_reviews SET state='sent', rating=5, rating_at=? WHERE order_id='order-1'")
-    .run(now.toISOString());
+  db.prepare("UPDATE order_reviews SET state='sent' WHERE order_id='order-1'").run();
+  assert.equal(applyOrderReviewRating(db, '2'.repeat(24), '70001', 5, now).status, 'accepted');
 
   assert.equal(beginOrderReviewComment(db, '2'.repeat(24), '70001', now).status, 'accepted');
   assert.equal(saveOrderReviewComment(db, '70001', 'Отлично!', now).status, 'saved');
   assert.equal(db.prepare('SELECT comment,state FROM order_reviews WHERE order_id=?').get('order-1').comment, 'Отлично!');
 
   createOrderReviewRequest(db, order({ id: 'order-2', no: 42 }), { now, token: '3'.repeat(24) });
-  db.prepare("UPDATE order_reviews SET state='sent', rating=4, rating_at=? WHERE order_id='order-2'")
-    .run(now.toISOString());
+  db.prepare("UPDATE order_reviews SET state='sent' WHERE order_id='order-2'").run();
+  assert.equal(applyOrderReviewRating(db, '3'.repeat(24), '70001', 4, now).status, 'accepted');
   assert.equal(beginOrderReviewComment(db, '3'.repeat(24), '70001', now).status, 'accepted');
   assert.equal(skipOrderReviewComment(db, '3'.repeat(24), '70001', now).status, 'skipped');
   db.close();
