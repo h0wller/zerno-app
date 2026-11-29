@@ -24,9 +24,8 @@ function beep() {
   } catch (e) {}
 }
 
-function orderCard(o) {
-  // Отменённые и выполненные заказы терминальны в диспетчерской ленте.
-  // Предзаказы остаются видимыми после выполнения, но не предлагают повторно менять статус.
+function orderCard(o, includeDate = false) {
+  // Терминальные статусы — только для чтения; они доступны через историю, а не активную очередь.
   var next = o.status === 'cancel' || o.status === 'done' ? []
     : o.status === 'new' ? ['accept', 'done']
     : o.status === 'accept' ? ['cook', 'done']
@@ -61,10 +60,14 @@ function orderCard(o) {
   var addrString = o.method === 'pickup'
     ? '🛍 Самовывоз, Советская 38А'
     : '🚗 ' + esc(o.place) + ', ' + esc(o.addr);
+  var createdAt = new Date(o.created);
+  var createdLabel = includeDate
+    ? createdAt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Kaliningrad' }) + ' · ' + createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kaliningrad' })
+    : createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
   return '<div class="orderCard" data-oid="' + o.id + '">' +
     '<div class="ocHead"><b>#' + o.no + '</b> ' + preBadge + '<span class="ocStatus st-' + o.status + '">' + orderLabel(o.status) + '</span>' +
-      '<span class="ocTime">' + new Date(o.created).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + '</span></div>' +
+      '<span class="ocTime">' + createdLabel + '</span></div>' +
     '<div class="ocWho">' + esc(o.name) + ' · ' + esc(o.phone) + '</div>' +
     '<div class="ocAddr">' + addrString + '<br>' + slotDisplay + ' · 💳 ' + (o.pay === 'cash' ? 'наличные' : 'карта при получении') + '</div>' +
     '<div class="ocItems">' + items + (gifts ? '<br>' + gifts : '') + '</div>' +
@@ -90,9 +93,8 @@ async function renderOrders(silent) {
   try {
     const r = await api('/orders');
     if (revision !== ordersRenderRevision) return;
-    // F2.5.6: предзаказы всегда остаются в работе диспетчера — не скрываем их,
-    // даже если статус уже «done» (ручная смена статуса доступна в карточке).
-    const list = (r.orders || []).filter(o => o.is_preorder || o.status !== 'done');
+    // Терминальные заказы отображаются только в истории, включая предзаказы.
+    const list = (r.orders || []).filter(o => o.status !== 'done' && o.status !== 'cancel');
     const maxNo = list.length ? list[0].no : 0;
     if (!silent && lastOrderNo && maxNo > lastOrderNo) { toast(`Новый заказ #${maxNo}!`, '🍕'); beep(); }
     if (maxNo) lastOrderNo = maxNo;
@@ -120,6 +122,112 @@ document.addEventListener('click', async function (e) {
 }, true);
 
 $('#ordersRefresh').onclick = () => renderOrders();
+
+
+/* ── История заказов диспетчера: запрос только после явного поиска ── */
+(function () {
+  const dialog = document.getElementById('ordersHistoryModal');
+  const openButton = document.getElementById('ordersHistoryOpen');
+  const closeButton = document.getElementById('ordersHistoryClose');
+  const form = document.getElementById('ordersHistoryForm');
+  const numberInput = document.getElementById('ordersHistoryNo');
+  const dateInput = document.getElementById('ordersHistoryDate');
+  const status = document.getElementById('ordersHistoryStatus');
+  const results = document.getElementById('ordersHistoryResults');
+  const submitButton = document.getElementById('ordersHistorySubmit');
+  const moreButton = document.getElementById('ordersHistoryMore');
+  if (!dialog || !openButton || !form || !results || !status) return;
+
+  let searchParams = null;
+  let beforeNo = null;
+  let requestRevision = 0;
+  let loading = false;
+
+  function resetHistory() {
+    requestRevision += 1;
+    loading = false;
+    searchParams = null;
+    beforeNo = null;
+    form.reset();
+    results.innerHTML = '';
+    status.textContent = 'Введите номер заказа или дату оформления. Архив загрузится только после поиска.';
+    moreButton.hidden = true;
+    moreButton.disabled = false;
+    submitButton.disabled = false;
+  }
+
+  async function loadHistory(reset) {
+    if (!searchParams || loading) return;
+    loading = true;
+    const revision = requestRevision;
+    submitButton.disabled = true;
+    moreButton.disabled = true;
+    if (reset) {
+      results.innerHTML = '';
+      beforeNo = null;
+      status.textContent = 'Ищем заказы…';
+    }
+    const params = new URLSearchParams(searchParams);
+    if (!reset && beforeNo !== null) params.set('beforeNo', String(beforeNo));
+    try {
+      const response = await api('/orders/history?' + params.toString());
+      if (revision !== requestRevision || !dialog.open) return;
+      const orders = Array.isArray(response.orders) ? response.orders : [];
+      if (orders.length) {
+        results.insertAdjacentHTML('beforeend', orders.map(order => orderCard(order, true)).join(''));
+        beforeNo = Number(orders[orders.length - 1].no);
+      }
+      const hasMore = Boolean(response.hasMore && Number.isSafeInteger(beforeNo) && beforeNo > 0);
+      moreButton.hidden = !hasMore;
+      status.textContent = orders.length
+        ? (hasMore ? 'Показано заказов: ' + results.querySelectorAll('.orderCard').length + '. Можно загрузить следующие.' : 'Найдено заказов: ' + results.querySelectorAll('.orderCard').length)
+        : (reset ? 'По этому запросу завершённых заказов не найдено.' : 'Больше заказов нет.');
+    } catch (error) {
+      if (revision === requestRevision && dialog.open) {
+        status.textContent = 'Не удалось загрузить историю: ' + (error.message || 'ошибка запроса');
+        moreButton.hidden = true;
+      }
+    } finally {
+      if (revision === requestRevision) {
+        loading = false;
+        submitButton.disabled = false;
+        moreButton.disabled = false;
+      }
+    }
+  }
+
+  openButton.addEventListener('click', () => {
+    resetHistory();
+    dialog.showModal();
+    numberInput.focus();
+  });
+  closeButton.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', resetHistory);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const no = numberInput.value.trim();
+    const date = dateInput.value.trim();
+    if (Boolean(no) === Boolean(date)) {
+      status.textContent = no ? 'Заполните только одно поле: номер заказа или дата.' : 'Введите номер заказа или выберите дату.';
+      return;
+    }
+    if (no && !/^[1-9]\d*$/.test(no)) {
+      status.textContent = 'Номер заказа должен быть положительным целым числом.';
+      numberInput.focus();
+      return;
+    }
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      status.textContent = 'Выберите корректную дату.';
+      dateInput.focus();
+      return;
+    }
+    requestRevision += 1;
+    searchParams = no ? { no } : { date };
+    beforeNo = null;
+    loadHistory(true);
+  });
+  moreButton.addEventListener('click', () => loadHistory(false));
+})();
 
 /* ── Активация гостей ── */
 window.loadPending = async function () {
