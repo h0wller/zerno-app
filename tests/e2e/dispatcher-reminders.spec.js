@@ -35,6 +35,8 @@ async function openDispatcher(page, viewport) {
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
+    localStorage.setItem('zt_user', 'dispatch-reminder-e2e-token');
+    localStorage.setItem('zt_role', 'dispatch');
     if (!localStorage.getItem('zt_dispatch_reminder_prefs')) {
       localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
         sound: false, visual: true, volume: 0.2, intensity: 2,
@@ -44,24 +46,29 @@ async function openDispatcher(page, viewport) {
   });
   let orders = [
     order('late-new', 801, 'new', 4),
-    order('late-cook', 802, 'cook', 60),
+    order('late-cook', 802, 'cook', 90),
     order('normal-way', 803, 'way', 8),
     order('future-preorder', 804, 'new', 120, { is_preorder: 1, slot: futureSlot() }),
     order('done-order', 805, 'done', 90),
   ];
+  await page.route('**/api/me', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ customer: {
+      id: 'dispatch-reminder-e2e', name: 'Dispatcher',
+      phone: '+7 900 000-00-00', role: 'dispatch',
+      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
+    } }),
+  }));
   await page.route('**/api/orders', async route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ orders }),
   }));
   await page.goto('/?brand=delivery');
-  await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.renderOrders === 'function');
-  await page.evaluate(() => {
-    window.setUser('dispatch-reminder-e2e-token', {
-      id: 'dispatch-reminder-e2e', name: 'Dispatcher',
-      phone: '+7 900 000-00-00', role: 'dispatch',
-      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    });
-    window.setMode('orders');
-  });
+  await page.waitForFunction(() =>
+    window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function'
+  );
+  await page.evaluate(() => window.setMode('orders'));
   await expect(page.locator('#dispatchAttentionBar')).toBeVisible();
   await expect(page.locator('#ordersList .orderCard')).toHaveCount(4);
   return {
@@ -91,15 +98,12 @@ test('dispatcher sound and visual settings persist without repeated polling aler
   await expect(page.locator('#dispatchAttentionCount')).toHaveText('—');
   await expect(page.locator('#dispatchAttentionDetail')).toContainText('Визуальные сигналы выключены');
   await page.reload();
-  await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.renderOrders === 'function');
-  await page.evaluate(() => {
-    window.setUser('dispatch-reminder-e2e-token', {
-      id: 'dispatch-reminder-e2e', name: 'Dispatcher',
-      phone: '+7 900 000-00-00', role: 'dispatch',
-      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    });
-    window.setMode('orders');
-  });
+  await page.waitForFunction(() =>
+    window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function'
+  );
+  await page.evaluate(() => window.setMode('orders'));
   await expect(page.locator('#dispatchSoundToggle')).toHaveText('Звук включён');
   await expect(page.locator('#dispatchVisualAlerts')).not.toBeChecked();
 
@@ -108,7 +112,7 @@ test('dispatcher sound and visual settings persist without repeated polling aler
   await testInfo.attach('dispatcher-reminders-desktop-after', { body: await page.screenshot(), contentType: 'image/png' });
   await fixture.setOrders([
     order('late-new', 801, 'new', 6),
-    order('late-cook', 802, 'cook', 60),
+    order('late-cook', 802, 'cook', 90),
     order('normal-way', 803, 'way', 8),
     order('future-preorder', 804, 'new', 120, { is_preorder: 1, slot: futureSlot() }),
     order('new-order-after-poll', 806, 'new', 0),
@@ -153,6 +157,8 @@ test('new-order tone waits for the first user gesture when autoplay is blocked',
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
+    localStorage.setItem('zt_user', 'dispatch-audio-e2e-token');
+    localStorage.setItem('zt_role', 'dispatch');
     localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
       sound: true, visual: true, volume: 0.25, intensity: 2,
     }));
@@ -180,20 +186,25 @@ test('new-order tone waits for the first user gesture when autoplay is blocked',
     }
     window.AudioContext = FakeAudioContext;
   });
-  let orders = [order('audio-baseline', 910, 'new', 0)];
+  let orders = [order('audio-baseline', 910, 'new', 10)];
+  await page.route('**/api/me', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ customer: {
+      id: 'dispatch-audio-e2e', name: 'Dispatcher',
+      phone: '+7 900 000-00-00', role: 'dispatch',
+      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
+    } }),
+  }));
   await page.route('**/api/orders', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ orders }),
   }));
   await page.goto('/?brand=delivery');
-  await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.renderOrders === 'function');
-  await page.evaluate(() => {
-    window.setUser('dispatch-audio-e2e-token', {
-      id: 'dispatch-audio-e2e', name: 'Dispatcher',
-      phone: '+7 900 000-00-00', role: 'dispatch',
-      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    });
-    window.setMode('orders');
-  });
+  await page.waitForFunction(() =>
+    window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function'
+  );
+  await page.evaluate(() => window.setMode('orders'));
   orders = [...orders, order('audio-new-order', 911, 'new', 0)];
   await page.evaluate(() => window.renderOrders());
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(0);

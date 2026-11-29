@@ -341,7 +341,7 @@ async function renderOrders(silent) {
     processNewOrderSignals(list);
     processOverdueSignals(list);
     renderDispatchAttention(list);
-    $('#ordersList').innerHTML = list.map(orderCard).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
+    $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
   } catch (e) {
     if (revision === ordersRenderRevision && !silent) toast(e.message, '⚠️');
   }

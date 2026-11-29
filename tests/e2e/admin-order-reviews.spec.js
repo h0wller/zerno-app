@@ -21,9 +21,18 @@ async function openOwnerDashboard(page, viewport, brand = 'delivery') {
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
+    localStorage.setItem('zt_user', 'owner-reviews-e2e-token');
+    localStorage.setItem('zt_role', 'admin');
     sessionStorage.setItem('splashDone', '1');
   });
   let call = 0;
+  await page.route('**/api/me', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ customer: {
+      id: 'owner-reviews-e2e', name: 'Owner', phone: '+7 900 000-00-00',
+      role: 'admin', cups: 0, stamps: 0, free: 0, history: [], verified: 1,
+    } }),
+  }));
   await page.route('**/api/admin/reviews**', async route => {
     const url = new URL(route.request().url());
     call += 1;
@@ -61,16 +70,16 @@ async function openOwnerDashboard(page, viewport, brand = 'delivery') {
     });
   });
   await page.goto('/?brand=' + brand);
-  await page.waitForFunction(() => typeof window.setUser === 'function');
-  await page.evaluate(() => {
-    window.setUser('owner-reviews-e2e-token', {
-      id: 'owner-reviews-e2e', name: 'Owner', phone: '+7 900 000-00-00',
-      role: 'admin', cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    });
-    document.documentElement.setAttribute('data-staff-role', 'admin');
-    window.setMode('admin');
-    document.getElementById('dashToggle').click();
-  });
+  await page.waitForFunction(() =>
+    window.me?.role === 'admin' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.setMode === 'function'
+  );
+  await page.evaluate(() => window.setMode('admin'));
+  await expect(page.locator('#dashToggle')).toBeVisible();
+  await page.locator('#dashToggle').click();
+  await expect(page.locator('#dashModal')).toHaveClass(/show/);
+  await expect(page.locator('#dashReviewsTab')).toBeVisible();
   await page.locator('#dashReviewsTab').click();
   await expect(page.locator('#dashReviews')).toBeVisible();
   return { getCallCount: () => call };
