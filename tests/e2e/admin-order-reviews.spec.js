@@ -88,7 +88,7 @@ test('owner reviews support negative filter, long comment, empty state and order
   await expect(page.getByRole('dialog', { name: 'Отзыв и заказ' })).toBeVisible();
   await expect(page.locator('#dashReviewDetailContent')).toContainText('Пицца');
   const detailText = await page.locator('#dashReviewDetailContent').textContent();
-  expect(detailText.replace(/\\s/g, '')).toContain('1800');
+  expect(detailText.replace(/\s/g, '')).toContain('1800');
   await page.locator('#dashReviewDetailClose').click();
   await testInfo.attach('owner-reviews-mobile-after', {
     body: await page.screenshot(), contentType: 'image/png',

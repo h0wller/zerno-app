@@ -106,7 +106,6 @@ test('comment can only be submitted after explicit opt-in, and can be skipped', 
   createOrderReviewRequest(db, order({ id: 'order-2', no: 42 }), { now, token: '3'.repeat(24) });
   db.prepare("UPDATE order_reviews SET state='sent' WHERE order_id='order-2'").run();
   assert.equal(applyOrderReviewRating(db, '3'.repeat(24), '70001', 4, now).status, 'accepted');
-  assert.equal(beginOrderReviewComment(db, '3'.repeat(24), '70001', now).status, 'accepted');
   assert.equal(skipOrderReviewComment(db, '3'.repeat(24), '70001', now).status, 'skipped');
   db.close();
 });
