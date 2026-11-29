@@ -66,13 +66,12 @@ jobs:
           NODE
         env:
           PRODUCTION_URL: ${{ inputs.production_url }}
-      - name: Upload screenshot baseline
+      - name: Upload screenshot baseline and HTML report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: visual-ux-baseline-${{ github.run_id }}
           path: |
             artifacts/visual-audit/
-            test-results/
             playwright-report/
           retention-days: 30
