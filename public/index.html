@@ -365,6 +365,17 @@ html[data-staff-role] body .menu-head .menu-controls-row {
     min-width:0 !important;
     max-width:none !important;
   }
+  /* Narrow phones: use a condensed face so the heading fits before the 176px role track. */
+  @media (max-width:350px) {
+    html[data-staff-role] body .menu-head .menu-title-group > h1 {
+      font-family:"Golos Text",system-ui,sans-serif !important;
+      font-size:16px !important;
+      line-height:1.15 !important;
+      letter-spacing:-0.02em !important;
+      max-width:100% !important;
+      white-space:nowrap !important;
+    }
+  }
   html[data-staff-role] body .menu-head .menu-title-group > .upd {
     display:inline-flex !important;
     flex:0 1 auto !important;
