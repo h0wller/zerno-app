@@ -108,6 +108,23 @@ components:
       required: [ok]
       properties:
         ok: { type: boolean, enum: [true] }
+    
+    Promo:
+      type: object
+      description: Raw promo row returned to the admin promo list
+      required: [id, code, kind, value, active, expires, maxuses, uses, created, scope, owner]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        kind: { type: string, description: stamp, free, freeship, percent, money or other configured promo kind }
+        value: { type: number }
+        active: { type: integer, enum: [0, 1] }
+        expires: { type: string, nullable: true, format: date-time }
+        maxuses: { type: number }
+        uses: { type: number }
+        created: { type: string, format: date-time }
+        scope: { type: string, enum: [coffee, delivery] }
+        owner: { type: string, nullable: true, description: Customer ID for a personal promo code }
 
     TelegramUser:
       type: object
@@ -1522,7 +1539,17 @@ paths:
         guard: adminGuard
         roles: [admin]
       responses:
-        '200': { description: OK }
+        '200':
+          description: Полный список промокодов с их статусом, ограничениями и владельцем
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [promos]
+                properties:
+                  promos:
+                    type: array
+                    items: { $ref: '#/components/schemas/Promo' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
