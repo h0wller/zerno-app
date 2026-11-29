@@ -113,7 +113,7 @@ jobs:
           }
           NODE
       - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
       - name: Set deterministic bonus test clock
         if: matrix.group == 'Bonuses'
         run: |
@@ -323,18 +323,20 @@ jobs:
       - name: Checkout exact pre-change base
         uses: actions/checkout@v7
         with:
-          ref: \${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: Setup Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: 'npm'
+      - name: Normalize dependency lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install dependencies
         run: npm ci
       - name: Build base client bundle
         run: npm run build:client
       - name: Install Playwright Chromium
-        run: npx playwright install chromium
+        run: npx playwright install --with-deps chromium
       - name: Create isolated pre-change capture spec
         run: |
           mkdir -p artifacts/dispatcher-feedback-before
@@ -446,7 +448,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: dispatcher-feedback-before-\${{ github.run_id }}
+          name: dispatcher-feedback-before-${{ github.run_id }}
           path: artifacts/dispatcher-feedback-before/
           if-no-files-found: error
           retention-days: 30

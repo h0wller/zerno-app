@@ -35,9 +35,11 @@ async function openDispatcher(page, viewport) {
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
-    localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
-      sound: false, visual: true, volume: 0.2, intensity: 2,
-    }));
+    if (!localStorage.getItem('zt_dispatch_reminder_prefs')) {
+      localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
+        sound: false, visual: true, volume: 0.2, intensity: 2,
+      }));
+    }
     sessionStorage.setItem('splashDone', '1');
   });
   let orders = [
@@ -111,7 +113,7 @@ test('dispatcher sound and visual settings persist without repeated polling aler
     order('future-preorder', 804, 'new', 120, { is_preorder: 1, slot: futureSlot() }),
     order('new-order-after-poll', 806, 'new', 0),
   ]);
-  await page.evaluate(() => window.renderOrders());
+  await page.evaluate(() => window.renderOrders(true));
   await expect(page.locator('#toasts')).toContainText('Новый заказ #806');
 });
 

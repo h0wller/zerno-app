@@ -163,7 +163,7 @@ test('only a new successful done transition creates one eligible order review re
     method: 'POST', token: dispatcherToken, body: { status: 'done' },
   });
   assert.equal(first.status, 200, JSON.stringify(first.json));
-  const review = await waitForReview('review-order-done', ['queued', 'retry', 'uncertain']);
+  const review = await waitForReview('review-order-done', ['queued', 'sending', 'retry', 'uncertain']);
   assert.equal(review.customer_id, 'review-customer');
   assert.equal(review.telegram_id, '70001');
   assert.equal(review.order_no, 701);
@@ -228,6 +228,15 @@ test('review callbacks reject another Telegram user and accept one rating plus o
 });
 
 test('review list and order details are admin-only', async () => {
+  const reviewRow = db.prepare('SELECT id FROM order_reviews WHERE order_id=?').get('review-order-done');
+  db.prepare('UPDATE order_reviews SET rating_at=? WHERE id=?')
+    .run('2026-11-28T22:30:00.000Z', reviewRow.id);
+  const kaliningradDay = await request('/admin/reviews?from=2026-11-29&to=2026-11-29', {
+    token: 'review-admin-session',
+  });
+  assert.equal(kaliningradDay.status, 200);
+  assert.equal(kaliningradDay.json.reviews.length, 1, '00:30 on 29 Nov in Kaliningrad belongs to the selected date');
+
   const guest = await request('/admin/reviews', { token: 'review-customer-session' });
   const dispatcher = await request('/admin/reviews', { token: 'review-dispatcher-session' });
   const admin = await request('/admin/reviews', { token: 'review-admin-session' });

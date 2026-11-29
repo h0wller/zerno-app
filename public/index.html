@@ -1906,7 +1906,6 @@ html[data-brand="delivery"] {
   <link rel="stylesheet" href="/app/ui/theme/160-13-dashboard-bento.css?v=675" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/app/ui/theme/160-14-auth-modal.css?v=675" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/app/ui/theme/160-15-mobile-support-toolbar.css?v=675" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/dispatch-reviews.css?v=675" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/app/ui/theme/170-profile-button.css?v=675" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/app/ui/brand-tokens.css?v=675" media="print" onload="this.media='all'" />
   <script>
@@ -4750,9 +4749,9 @@ html body #tickerTrack .tickerGroup > span {
               <p>Если нужно уточнить адрес или детали, откройте «Чаты гостей». Отменяйте заказ только после подтверждения отмены.</p>
             </div>
           </details>
-          <section id="dispatchAttentionBar" aria-label="Своевременность статусов заказов" aria-live="polite">
+          <section id="dispatchAttentionBar" aria-label="Своевременность статусов заказов">
             <div class="dispatchAttentionSummary">
-              <b><span id="dispatchAttentionCount" data-level="normal">0</span> требуют внимания</b>
+              <b><span id="dispatchAttentionCount" data-level="normal" role="status" aria-live="polite">0</span> требуют внимания</b>
               <span id="dispatchAttentionDetail">Время этапа рассчитывается по последнему изменению статуса</span>
             </div>
             <details id="dispatchAttentionSettings">

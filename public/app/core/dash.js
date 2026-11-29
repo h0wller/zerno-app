@@ -149,6 +149,7 @@ function setDashTab(tab) {
   dashTab = tab === "delivery" ? "delivery" : (tab === "reviews" && isOwner ? "reviews" : "coffee");
   const reviewsTab = $("#dashReviewsTab");
   if (reviewsTab) reviewsTab.hidden = !isOwner;
+  $("#dashTabs")?.classList.toggle("dashTabsWithReviews", isOwner);
   document.querySelectorAll("#dashTabs [data-dtab]").forEach((button) => {
     const active = button.dataset.dtab === dashTab;
     button.classList.toggle("on", active);

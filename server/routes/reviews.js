@@ -39,13 +39,15 @@ function buildFilters(query) {
 
   const clauses = ['r.rating IS NOT NULL'];
   const params = [];
+  // Date inputs represent calendar days in the shop's Europe/Kaliningrad timezone (UTC+02:00).
+  // Convert those local boundaries to UTC before comparing ISO timestamps.
   if (from) {
     clauses.push('r.rating_at >= ?');
-    params.push(from + 'T00:00:00.000Z');
+    params.push(new Date(from + 'T00:00:00.000+02:00').toISOString());
   }
   if (to) {
     clauses.push('r.rating_at <= ?');
-    params.push(to + 'T23:59:59.999Z');
+    params.push(new Date(to + 'T23:59:59.999+02:00').toISOString());
   }
   if (rating === 'negative') {
     clauses.push('r.rating IN (1,2)');
@@ -99,7 +101,7 @@ reviewsRouter.get('/api/admin/reviews', adminGuard, (req, res) => {
   const limitValue = Number(req.query.limit || PAGE_SIZE);
   const limit = Number.isInteger(limitValue) ? Math.max(1, Math.min(MAX_PAGE_SIZE, limitValue)) : PAGE_SIZE;
   const rows = db.prepare(`
-    SELECT r.id, r.order_id, r.order_no, r.customer_id, r.brand, r.rating,
+    SELECT r.id, r.order_id, r.order_no, r.brand, r.rating,
       r.comment, r.rating_at, r.state, r.is_valid, r.is_counted,
       o.created AS order_created, o.status AS order_status, o.total AS order_total,
       o.method AS order_method
@@ -131,7 +133,7 @@ reviewsRouter.get('/api/admin/reviews', adminGuard, (req, res) => {
 
 reviewsRouter.get('/api/admin/reviews/:id', adminGuard, (req, res) => {
   const row = db.prepare(`
-    SELECT r.id, r.order_id, r.order_no, r.customer_id, r.brand, r.rating,
+    SELECT r.id, r.order_id, r.order_no, r.brand, r.rating,
       r.comment, r.rating_at, r.state, r.is_valid, r.is_counted,
       r.created_at, r.updated_at, r.completed_at,
       o.created AS order_created, o.status AS order_status,

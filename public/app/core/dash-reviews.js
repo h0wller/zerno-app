@@ -1,4 +1,14 @@
 /* public/app/core/dash-reviews.js — owner-only order feedback pane. */
+
+(function attachOrderReviewStylesheet() {
+  if (document.getElementById('dashReviewsStyles')) return;
+  const link = document.createElement('link');
+  link.id = 'dashReviewsStyles';
+  link.rel = 'stylesheet';
+  link.href = '/app/ui/dash-reviews.css';
+  document.head.appendChild(link);
+})();
+
 const reviewHost = document.getElementById('dashReviews');
 const reviewFrom = document.getElementById('dashReviewFrom');
 const reviewTo = document.getElementById('dashReviewTo');

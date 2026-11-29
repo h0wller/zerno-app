@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | `order-tracking.js` | Модалка `#orderTrackModal`, state-specific delivery/pickup/cancel state, items/modifiers/gifts/fees/discounts/eta; перерисовка только при изменении данных | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
 | `core/order-reorder.js` | Чистое восстановление позиций заказа: выбранные варианты, модификаторы и ключи корзины; общий helper для deep link и tracking | `restoreOrderItems` (ESM export) |
-| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal` (поиск и постраничная история терминальных заказов), `#dispatchAttentionBar` (счётчик срочности, звуковые настройки и возраст этапов), обработчики статусов/задержек; «Активация гостей» (`loadPending`); инжект redeems в дашборд | `window.renderOrders`, `window.loadPending` |
+| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal` (поиск и постраничная история терминальных заказов), `#dispatchAttentionBar` (счётчик срочности, звуковые настройки и возраст этапов), подключение `ui/dispatch-orders.css`, обработчики статусов/задержек; «Активация гостей» (`loadPending`); инжект redeems в дашборд | `window.renderOrders`, `window.loadPending` |
 | `core/order-reminder-policy.js` | Чистая браузерная политика возраста этапов и временного исключения будущих предзаказов; используется только владельцем очереди `orders.js` | `getOrderReminderState`, `ORDER_REMINDER_THRESHOLDS_MS` |
 | `live.js` | Fallback polling заказов (15 с) и профиля (45 с), быстрый refresh по `zpush`, pageshow/visibilitychange/focus | — |
 
@@ -145,7 +145,7 @@
 | `core/promo.js` | `#promoModal`: CRUD кодов, недельная акция и пицца месяца | `window.closePromo`, `window.loadWeekPromo` |
 | `core/dash.js` | `#dashModal` и `#dashCoffee`: вкладки брендов, Bento-отчёт кофейни за календарный месяц (списания по напиткам и дням, кассовых начислений штампов), подписчики пушей | `window.loadSubs`, `window.closeDash` |
 | `core/dash-orders.js` | вкладка «Пятница» в `#dashModal`: Bento-плитки заказов, график 14 дней, топ-5 позиций и блок «свои» | `window.loadOrdersStats` |
-| `core/dash-reviews.js` | вкладка «Отзывы» в `#dashModal`: фильтры периода/оценки/бренда, агрегаты, список отзывов, курсорная пагинация и диалог деталей заказа; API требует adminGuard | `window.loadOrderReviews` |
+| `core/dash-reviews.js` | вкладка «Отзывы» в `#dashModal`: подключение `ui/dash-reviews.css`, фильтры периода/оценки/бренда, агрегаты, список отзывов, курсорная пагинация и диалог деталей заказа; API требует adminGuard | `window.loadOrderReviews` |
 
 ## 13. CSS по слоям (подробнее — docs/css-architecture.md)
 

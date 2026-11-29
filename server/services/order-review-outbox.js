@@ -51,6 +51,7 @@ function claimNext(database, nowMs) {
     const row = database.prepare(`
       SELECT * FROM order_reviews
       WHERE state IN ('queued','retry','uncertain')
+        AND rating IS NULL
         AND next_attempt_at<=? AND expires_at>?
         AND callback_token IS NOT NULL AND telegram_id IS NOT NULL
       ORDER BY next_attempt_at ASC, created_at ASC
@@ -100,6 +101,17 @@ export async function processOrderReviewOutboxOnce(options = {}) {
   if (Number(customer.notify_tg) === 0) {
     markSkipped(database, row, 'skipped_disabled', nowIso);
     return { processed: true, state: 'skipped_disabled' };
+  }
+
+  const current = database.prepare('SELECT state, rating FROM order_reviews WHERE id=?').get(row.id);
+  if (!current || current.state !== 'sending' || current.rating !== null) {
+    const status = current?.state || 'missing';
+    database.prepare(`
+      UPDATE order_review_attempts SET status='skipped', finished_at=?,
+        error_code='REVIEW_ALREADY_PROCESSED', error_message='Review state changed before the external send'
+      WHERE id=? AND status='started'
+    `).run(new Date().toISOString(), row.attemptId);
+    return { processed: true, state: status };
   }
 
   const message = reviewMessage(row);

@@ -2,6 +2,16 @@
 
 import { getOrderReminderState } from './core/order-reminder-policy.js';
 
+(function attachDispatchStylesheet() {
+  if (document.getElementById('dispatchOrdersStyles')) return;
+  const link = document.createElement('link');
+  link.id = 'dispatchOrdersStyles';
+  link.rel = 'stylesheet';
+  link.href = '/app/ui/dispatch-orders.css';
+  document.head.appendChild(link);
+})();
+
+
 const DISPATCH_PREFS_KEY = 'zt_dispatch_reminder_prefs';
 const DISPATCH_KNOWN_KEY = 'zt_dispatch_known_order_ids';
 const DISPATCH_ALERTED_KEY = 'zt_dispatch_alerted_stages';
@@ -10,6 +20,13 @@ let dispatchPrefs = loadDispatchPrefs();
 let audioContext = null;
 let pendingDispatchTone = null;
 let dispatchBaselineReady = false;
+const dispatchKnownOrderIds = new Set(readStoredIds(DISPATCH_KNOWN_KEY));
+const dispatchAlertedStageIds = new Set(readStoredIds(DISPATCH_ALERTED_KEY));
+
+function rememberDispatchId(set, id) {
+  set.add(String(id));
+  while (set.size > 500) set.delete(set.values().next().value);
+}
 
 function loadDispatchPrefs() {
   try {
@@ -47,8 +64,14 @@ function syncDispatchControls() {
   if (intensity) intensity.value = String(dispatchPrefs.intensity);
 }
 
+function isDispatchScreenActive() {
+  return window.mode === 'orders' &&
+    window.me &&
+    ['cashier', 'dispatch', 'admin'].includes(String(window.me.role || ''));
+}
+
 async function unlockDispatchAudio(flushPending = true) {
-  if (!dispatchPrefs.sound) return false;
+  if (!dispatchPrefs.sound || !isDispatchScreenActive()) return false;
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtor) return false;
   try {
@@ -123,38 +146,45 @@ function writeStoredIds(key, value) {
 
 function processNewOrderSignals(list) {
   const currentIds = list.map(order => String(order.id));
-  const storedIds = readStoredIds(DISPATCH_KNOWN_KEY);
+  let fresh;
+
   if (!dispatchBaselineReady) {
     dispatchBaselineReady = true;
-    if (!storedIds.length) {
-      writeStoredIds(DISPATCH_KNOWN_KEY, currentIds);
-      return;
-    }
+    // On a first visit with empty storage, announce only recent orders;
+    // older active orders form the baseline rather than a backlog alert burst.
+    fresh = dispatchKnownOrderIds.size
+      ? list.filter(order => !dispatchKnownOrderIds.has(String(order.id)))
+      : list.filter(order => {
+          const createdAt = Date.parse(order.created || '');
+          const age = Date.now() - createdAt;
+          return Number.isFinite(createdAt) && age >= 0 && age <= 120_000;
+        });
+  } else {
+    fresh = list.filter(order => !dispatchKnownOrderIds.has(String(order.id)));
   }
-  const known = new Set(storedIds);
-  const fresh = list.filter(order => !known.has(String(order.id)));
+
+  currentIds.forEach(id => rememberDispatchId(dispatchKnownOrderIds, id));
   if (fresh.length) {
-    writeStoredIds(DISPATCH_KNOWN_KEY, [...storedIds, ...currentIds]);
+    writeStoredIds(DISPATCH_KNOWN_KEY, [...dispatchKnownOrderIds]);
     toast(fresh.length === 1 ? 'Новый заказ #' + fresh[0].no : 'Новых заказов: ' + fresh.length, '🍕');
     scheduleDispatchTone('new');
   } else if (currentIds.length) {
-    writeStoredIds(DISPATCH_KNOWN_KEY, [...storedIds, ...currentIds]);
+    writeStoredIds(DISPATCH_KNOWN_KEY, [...dispatchKnownOrderIds]);
   }
 }
 
 function processOverdueSignals(list) {
   if (!dispatchPrefs.sound) return;
-  const alerted = new Set(readStoredIds(DISPATCH_ALERTED_KEY));
   let sounded = false;
   for (const order of list) {
     const state = getOrderReminderState(order, Date.now(), dispatchPrefs.intensity);
     if (!state || !['overdue', 'critical'].includes(state.level)) continue;
     const key = String(order.id) + ':' + order.status;
-    if (alerted.has(key)) continue;
+    if (dispatchAlertedStageIds.has(key)) continue;
     if (!sounded && scheduleDispatchTone('reminder')) sounded = true;
-    if (sounded) alerted.add(key);
+    if (sounded) rememberDispatchId(dispatchAlertedStageIds, key);
   }
-  if (alerted.size) writeStoredIds(DISPATCH_ALERTED_KEY, [...alerted]);
+  if (dispatchAlertedStageIds.size) writeStoredIds(DISPATCH_ALERTED_KEY, [...dispatchAlertedStageIds]);
 }
 
 function renderDispatchAttention(list) {
@@ -279,7 +309,7 @@ function orderCard(o, includeDate = false) {
     '<div class="ocHead"><b>#' + o.no + '</b> ' + preBadge + '<span class="ocStatus st-' + o.status + '">' + orderLabel(o.status) + '</span>' +
       '<span class="ocTime">' + createdLabel + '</span></div>' +
     (ageText ? '<div class="ocStageAge">◷ ' + esc(ageText) + '</div>' : '') +
-    (urgencyText ? '<div class="ocUrgency" role="status">' + esc(urgencyText) + '</div>' : '') +
+    (urgencyText ? '<div class="ocUrgency">' + esc(urgencyText) + '</div>' : '') +
     '<div class="ocWho">' + esc(o.name) + ' · ' + esc(o.phone) + '</div>' +
     '<div class="ocAddr">' + addrString + '<br>' + slotDisplay + ' · 💳 ' + (o.pay === 'cash' ? 'наличные' : 'карта при получении') + '</div>' +
     '<div class="ocItems">' + items + (gifts ? '<br>' + gifts : '') + '</div>' +
@@ -306,8 +336,9 @@ async function renderOrders(silent) {
     const r = await api('/orders');
     if (revision !== ordersRenderRevision) return;
     const list = (r.orders || []).filter(o => o.status !== 'done' && o.status !== 'cancel');
-    if (!dispatchBaselineReady) processNewOrderSignals(list);
-    else if (!silent) processNewOrderSignals(list);
+    // live.js passes silent=true for polling changes. New IDs still need a cue;
+    // status updates keep the same ID and therefore stay quiet.
+    processNewOrderSignals(list);
     processOverdueSignals(list);
     renderDispatchAttention(list);
     $('#ordersList').innerHTML = list.map(orderCard).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';

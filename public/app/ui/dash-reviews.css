@@ -1,23 +1,3 @@
-/* Component styles for the dispatcher attention bar and owner order reviews. */
-#dispatchAttentionBar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink)}
-#dispatchAttentionBar .dispatchAttentionSummary{display:flex;align-items:center;gap:9px;min-width:0;flex:1 1 220px}
-#dispatchAttentionCount{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 8px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-weight:800;font-variant-numeric:tabular-nums}
-#dispatchAttentionCount[data-level="overdue"]{border:2px solid #c78a22;background:#fff5df;color:#704700}
-#dispatchAttentionCount[data-level="critical"]{border:2px solid #bf4a42;background:#fff0ee;color:#8b211d}
-#dispatchAttentionDetail{font-size:12px;color:var(--soft);line-height:1.4}
-#dispatchAttentionSettings{flex:0 1 auto}
-#dispatchAttentionSettings summary{cursor:pointer;min-height:34px;display:flex;align-items:center;padding:0 8px;font-size:12px;font-weight:700}
-#dispatchAttentionSettings .dispatchSettingsBody{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px}
-#dispatchAttentionSettings button,#dispatchAttentionSettings select{min-height:34px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);padding:5px 9px;font:inherit;font-size:12px}
-#dispatchAttentionSettings label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--soft)}
-#dispatchAttentionSettings input[type="range"]{width:90px;min-height:30px;accent-color:var(--esp)}
-#ordersList .orderCard[data-reminder-level="soon"]{border-inline-start:3px solid #c78a22}
-#ordersList .orderCard[data-reminder-level="overdue"]{border:1px solid #c78a22;border-inline-start:5px solid #b97b12;background:#fff9ed}
-#ordersList .orderCard[data-reminder-level="critical"]{border:1px solid #bf4a42;border-inline-start:5px solid #ad3028;background:#fff4f2}
-.ocStageAge{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
-.ocUrgency{display:inline-flex;align-items:center;gap:4px;margin:6px 0 0;padding:3px 7px;border-radius:7px;border:1px solid var(--line);font-size:11px;font-weight:700}
-.orderCard[data-reminder-level="overdue"] .ocUrgency{border-color:#c78a22;color:#704700;background:#fff5df}
-.orderCard[data-reminder-level="critical"] .ocUrgency{border-color:#bf4a42;color:#8b211d;background:#fff0ee}
 #dashReviews{min-width:0}
 #dashReviewsToolbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;gap:9px;margin:12px 0}
 #dashReviewsToolbar label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--soft)}
@@ -32,7 +12,7 @@
 .dashReviewRow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .dashReviewRow h4{margin:0;font-size:13px}
 .dashReviewMeta{margin-top:4px;font-size:11px;color:var(--soft)}
-.dashReviewStars{color:#946300;letter-spacing:1px;font-weight:800;font-variant-numeric:tabular-nums}
+.dashReviewStars{color:var(--status-alert);letter-spacing:1px;font-weight:800;font-variant-numeric:tabular-nums}
 .dashReviewComment{margin-top:8px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
 .dashReviewNoComment{margin-top:8px;font-size:12px;color:var(--soft);font-style:italic}
 .dashReviewRow button{min-height:36px;white-space:nowrap}
@@ -56,13 +36,12 @@
   #dashReviewDetailPanel{padding:14px}
 }
 @media(max-width:420px){
-  #dispatchAttentionBar{align-items:flex-start;padding:9px;gap:6px}
-  #dispatchAttentionSettings{width:100%}
-  #dispatchAttentionSettings .dispatchSettingsBody{align-items:flex-start}
-  #dispatchAttentionDetail{font-size:11px}
   #dashReviewSummary{grid-template-columns:1fr 1fr}
   #dashReviewSummary .dashReviewMetric:last-child{grid-column:1/-1}
 }
-@media(prefers-reduced-motion:reduce){
-  #ordersList .orderCard[data-reminder-level]{transition:none}
-}
+
+#dashTabs.dashTabsWithReviews{grid-template-columns:repeat(3,minmax(0,1fr))}
+#dashTabs.dashTabsWithReviews button{min-width:0;padding-inline:6px;font-size:12px}
+.dashReviewDistribution{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.dashReviewDistributionItem{display:inline-flex;gap:3px;align-items:center;font-size:10px;color:var(--soft)}
+.dashReviewDistributionItem b{color:var(--ink);font-variant-numeric:tabular-nums}

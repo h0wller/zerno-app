@@ -2288,9 +2288,11 @@ paths:
       parameters:
         - in: query
           name: from
+          description: Calendar date in Europe/Kaliningrad timezone, inclusive
           schema: { type: string, format: date }
         - in: query
           name: to
+          description: Calendar date in Europe/Kaliningrad timezone, inclusive
           schema: { type: string, format: date }
         - in: query
           name: rating

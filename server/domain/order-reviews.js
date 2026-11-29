@@ -93,7 +93,7 @@ export function applyOrderReviewRating(database, token, telegramId, rating, nowV
   if (!['sent', 'sending', 'retry', 'uncertain'].includes(review.state)) return { status: 'not_ready' };
 
   const result = database.prepare(`
-    UPDATE order_reviews SET rating=?, rating_at=?, state='comment_prompt', updated_at=?
+    UPDATE order_reviews SET rating=?, rating_at=?, state='comment_prompt', lease_until=NULL, next_attempt_at=0, updated_at=?
     WHERE id=? AND rating IS NULL AND state IN ('sent','sending','retry','uncertain') AND expires_at>?
   `).run(rating, now.toISOString(), now.toISOString(), review.id, now.getTime());
   return result.changes ? { status: 'accepted', customerId: review.customer_id } : { status: 'already_rated' };

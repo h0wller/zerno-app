@@ -1,0 +1,30 @@
+/* Component styles for the dispatcher attention bar and owner order reviews. */
+#dispatchAttentionBar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink)}
+#dispatchAttentionBar .dispatchAttentionSummary{display:flex;align-items:center;gap:9px;min-width:0;flex:1 1 220px}
+#dispatchAttentionCount{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 8px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-weight:800;font-variant-numeric:tabular-nums}
+#dispatchAttentionCount[data-level="overdue"]{border:2px solid var(--status-alert);background:var(--tint-alert);color:var(--status-alert)}
+#dispatchAttentionCount[data-level="critical"]{border:2px solid var(--status-danger);background:var(--tint-danger);color:var(--status-danger)}
+#dispatchAttentionDetail{font-size:12px;color:var(--soft);line-height:1.4}
+#dispatchAttentionSettings{flex:0 1 auto}
+#dispatchAttentionSettings summary{cursor:pointer;min-height:34px;display:flex;align-items:center;padding:0 8px;font-size:12px;font-weight:700}
+#dispatchAttentionSettings .dispatchSettingsBody{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:8px}
+#dispatchAttentionSettings button,#dispatchAttentionSettings select{min-height:34px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);padding:5px 9px;font:inherit;font-size:12px}
+#dispatchAttentionSettings label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--soft)}
+#dispatchAttentionSettings input[type="range"]{width:90px;min-height:30px;accent-color:var(--esp)}
+#ordersList .orderCard[data-reminder-level="soon"]{border-inline-start:3px solid var(--status-alert)}
+#ordersList .orderCard[data-reminder-level="overdue"]{border:1px solid var(--status-alert);border-inline-start:5px solid var(--status-alert);background:var(--tint-alert)}
+#ordersList .orderCard[data-reminder-level="critical"]{border:1px solid var(--status-danger);border-inline-start:5px solid var(--status-danger);background:var(--tint-danger)}
+.ocStageAge{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
+.ocUrgency{display:inline-flex;align-items:center;gap:4px;margin:6px 0 0;padding:3px 7px;border-radius:7px;border:1px solid var(--line);font-size:11px;font-weight:700}
+.orderCard[data-reminder-level="overdue"] .ocUrgency{border-color:var(--status-alert);color:var(--status-alert);background:var(--tint-alert)}
+.orderCard[data-reminder-level="critical"] .ocUrgency{border-color:var(--status-danger);color:var(--status-danger);background:var(--tint-danger)}
+
+@media(max-width:420px){
+  #dispatchAttentionBar{align-items:flex-start;padding:9px;gap:6px}
+  #dispatchAttentionSettings{width:100%}
+  #dispatchAttentionSettings .dispatchSettingsBody{align-items:flex-start}
+  #dispatchAttentionDetail{font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){
+  #ordersList .orderCard[data-reminder-level]{transition:none}
+}
