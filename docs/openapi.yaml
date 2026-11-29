@@ -103,6 +103,12 @@ components:
         error: { type: string }
         code:  { type: string }
 
+    PromoMutationResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, enum: [true] }
+
     TelegramUser:
       type: object
       properties:
@@ -1542,7 +1548,11 @@ paths:
                 maxuses: { type: number, default: 0, description: '0 или отсутствие значения — без ограничения количества применений' }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Промокод создан }
+        '200':
+          description: Промокод создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromoMutationResult' }
         '400':
           description: Код короче 3 символов после нормализации
           content:
@@ -1903,7 +1913,11 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '200':
+          description: Операция выполнена успешно
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromoMutationResult' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -1921,7 +1935,11 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '200':
+          description: Операция выполнена успешно
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromoMutationResult' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
