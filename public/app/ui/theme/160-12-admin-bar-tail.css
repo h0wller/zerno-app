@@ -1570,3 +1570,21 @@ html[data-staff-role] body .menu-head .menu-title-group > .upd {
     outline-offset: 2px;
   }
 }
+
+
+/* On 320px phones, keep the menu label legible without intruding into staff role controls. */
+@media (max-width: 350px) {
+  html[data-staff-role] body :is(#menuView,#deliveryView) .menu-head {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  html[data-staff-role] body :is(#menuView,#deliveryView) .menu-head .menu-title-group > h1 {
+    font-family: "Golos Text", system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    max-width: 100%;
+    white-space: nowrap;
+  }
+}
