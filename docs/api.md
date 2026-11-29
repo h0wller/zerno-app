@@ -163,3 +163,5 @@ SMS.ru остаётся подготовленным будущим платны
 - `POST /__test/otp` существует только при `NODE_ENV=test` и не должен считаться публичным API.
 - Краткая таблица не перечисляет все поля и коды ошибок. Для request/response схем используйте `docs/openapi.yaml`; при расхождении проверяйте `server.js` и `server/routes/*.js`.
 - Изменение любого маршрута требует обновить эту таблицу, OpenAPI и соответствующие contract tests в одном PR.
+
+**Unhandled API errors.** Unhandled exceptions from `/api/*` routes return HTTP 500 JSON `{ error: "Внутренняя ошибка сервера" }`. Internal exception messages and stack traces are logged server-side and are not returned to clients. Existing malformed/oversized JSON responses remain HTTP 400/413 with their stable error codes.
