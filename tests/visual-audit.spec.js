@@ -1328,7 +1328,7 @@ for (const brand of ['coffee', 'delivery']) {
       await expect(modal).toHaveClass(/show/);
       const itemRow = modal.locator('.ot-item-row').first();
       const modifier = itemRow.locator('.ot-item-modifier');
-      await expect(modifier).toHaveText(/Дополнительный сыр/);
+      await expect(modifier).toHaveText(/^\+ Дополнительный сыр/);
 
       const geometry = await itemRow.evaluate((row) => {
         const description = row.querySelector(':scope > span');

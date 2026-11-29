@@ -208,7 +208,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
       var itemTotal = ((Number(item.price) || 0) + modifiersSum) * qty;
       var details = (item.opt ? " (" + window.esc(item.opt) + ")" : "") + " × " + qty;
       var modifierHtml = modifiers.map(function (modifier) {
-        return '<small class="ot-item-modifier">＋ ' + window.esc(modifier.name || "Добавка") +
+        return '<small class="ot-item-modifier">+ ' + window.esc(modifier.name || "Добавка") +
           ' · ' + window.fmt(Number(modifier.price) || 0) + "</small>";
       }).join("");
       return '<div class="ot-item-row"><span>' + window.esc(item.name || "Позиция") +
