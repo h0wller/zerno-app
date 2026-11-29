@@ -133,7 +133,7 @@ async function capture(page, meta) {
     file,
     url: page.url(),
     timestamp: new Date().toISOString(),
-    role: 'guest-cold-context',
+    role: meta.role || 'guest-cold-context',
     brand: meta.brand,
     state: meta.state,
     viewport: meta.viewport,
@@ -947,4 +947,268 @@ for (const brand of ['coffee', 'delivery']) {
       );
     });
   }
+}
+
+
+// Supplemental production visual states missing from the original baseline matrix.
+// Cart/checkout and order tracking are delivery-only; this suite never submits an order.
+const DETAIL_CAPTURE_VIEWPORTS = [
+  { id: '390x844', width: 390, height: 844 },
+  { id: '1440x900', width: 1440, height: 900 },
+];
+
+for (const brand of ['coffee', 'delivery']) {
+  for (const viewport of DETAIL_CAPTURE_VIEWPORTS) {
+    test(`visual audit: ${brand} product detail overlay ${viewport.id}`, async ({ page }) => {
+      await prepareColdGuest(page, brand, viewport);
+      await waitForHydratedStorefront(page, brand);
+
+      const grid = brand === 'delivery' ? '#deliveryGrid' : '#grid';
+      const image = page.locator(`${grid} .card .media img[data-zoom]`).first();
+      await expect(image).toBeVisible({ timeout: 15000 });
+      await image.click();
+
+      const overlay = page.locator('#itemZoomOverlay');
+      await expect(overlay).toBeVisible();
+      await expect(overlay.locator('img')).toBeVisible();
+      await page.evaluate(async () => {
+        if (document.fonts?.ready) await document.fonts.ready;
+        const image = document.querySelector('#itemZoomOverlay img');
+        if (image?.decode) await image.decode().catch(() => {});
+      });
+
+      const screenshot = await capture(page, {
+        brand, viewport, state: 'product-detail-open',
+      });
+      const runtime = await page.evaluate(() => {
+        const overlay = document.getElementById('itemZoomOverlay');
+        const rect = overlay?.getBoundingClientRect();
+        return {
+          brand: document.documentElement.dataset.brand || null,
+          staffRole: document.documentElement.getAttribute('data-staff-role'),
+          overlayVisible: !!overlay && getComputedStyle(overlay).display !== 'none',
+          overlayBounds: rect ? {
+            left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+          } : null,
+          viewport: { width: innerWidth, height: innerHeight },
+          documentWidth: document.documentElement.scrollWidth,
+        };
+      });
+
+      expect(runtime.brand).toBe(brand);
+      expect(runtime.staffRole).toBeNull();
+      expect(runtime.overlayVisible).toBe(true);
+      expect(runtime.overlayBounds.left).toBeGreaterThanOrEqual(0);
+      expect(runtime.overlayBounds.top).toBeGreaterThanOrEqual(0);
+      expect(runtime.overlayBounds.right).toBeLessThanOrEqual(viewport.width + 1);
+      expect(runtime.overlayBounds.bottom).toBeLessThanOrEqual(viewport.height + 1);
+      expect(runtime.documentWidth).toBeLessThanOrEqual(viewport.width);
+
+      fs.writeFileSync(
+        path.join(OUT, `product-detail-${brand}-${viewport.id}.json`),
+        JSON.stringify({ screenshot, role: 'guest-cold-context', runtime }, null, 2)
+      );
+    });
+  }
+}
+
+for (const viewport of [
+  { id: '320x740', width: 320, height: 740 },
+  { id: '390x844', width: 390, height: 844 },
+  { id: '1440x900', width: 1440, height: 900 },
+]) {
+  test(`visual audit: delivery checkout form ${viewport.id}`, async ({ page }) => {
+    await page.route('**/api/orders/mine', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ orders: [] }),
+    }));
+
+    await prepareColdGuest(page, 'delivery', viewport);
+    await waitForHydratedStorefront(page, 'delivery');
+    await page.waitForFunction(() =>
+      typeof window.setUser === 'function' &&
+      typeof window.renderCart === 'function' &&
+      typeof window.refreshDeliveryInfo === 'function'
+    );
+    await page.evaluate(async () => {
+      await window.refreshDeliveryInfo();
+      window.setUser('visual-checkout-capture-session', {
+        id: 'visual-checkout-capture-guest',
+        name: 'Тестовый гость',
+        phone: '+7 999 123-45-67',
+        role: 'guest',
+        verified: 1,
+        cups: 0,
+        stamps: 0,
+        free: 0,
+        history: [],
+        qr: 'visual-checkout-capture-guest',
+      });
+    });
+
+    const card = page.locator('#deliveryGrid .card:not(.skeleton-card):not(.stopped)').first();
+    await expect(card).toBeVisible();
+    const option = card.locator('.opts label.opt-btn').first();
+    if (await option.count()) await option.click();
+    await card.locator('[data-add]').click();
+
+    const cartFab = page.locator('#cartFab');
+    await expect(cartFab).toBeVisible({ timeout: 10000 });
+    await cartFab.click();
+    const cartPanel = page.locator('#cartPanel');
+    await expect(cartPanel).toHaveClass(/open/);
+    const checkout = page.locator('.checkoutForm');
+    await expect(checkout).toBeVisible();
+    await expect(page.locator('#checkoutGuestName')).toHaveText('Тестовый гость');
+    await expect(page.locator('#checkoutGuestPhone')).toHaveText('+7 999 123-45-67');
+
+    const place = page.locator('#checkoutPlace');
+    const availablePlace = await place.locator('option').evaluateAll((options) =>
+      options.find((option) => option.value && !option.disabled)?.value || ''
+    );
+    if (availablePlace) {
+      await place.selectOption(availablePlace);
+      await page.locator('#checkoutStreet').fill('Советская');
+      await page.locator('#checkoutHouse').fill('1');
+    }
+    await checkout.scrollIntoViewIfNeeded();
+    await expect(page.locator('#checkoutBtn')).toBeVisible();
+    await page.evaluate(async () => {
+      if (document.fonts?.ready) await document.fonts.ready;
+    });
+
+    const screenshot = await capture(page, {
+      brand: 'delivery',
+      viewport,
+      state: 'checkout-form',
+      role: 'authenticated-guest-fixture',
+    });
+    const runtime = await page.evaluate(() => ({
+      brand: document.documentElement.dataset.brand || null,
+      staffRole: document.documentElement.getAttribute('data-staff-role'),
+      cartOpen: document.getElementById('cartPanel')?.classList.contains('open') ?? false,
+      cartItems: document.querySelectorAll('#cartItems .cartItem').length,
+      checkoutVisible: (() => {
+        const element = document.querySelector('.checkoutForm');
+        if (!element) return false;
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden'
+          && rect.width > 0 && rect.height > 0;
+      })(),
+      submitVisible: (() => {
+        const element = document.getElementById('checkoutBtn');
+        const rect = element?.getBoundingClientRect();
+        return !!rect && rect.width > 0 && rect.height > 0;
+      })(),
+      documentWidth: document.documentElement.scrollWidth,
+      viewport: { width: innerWidth, height: innerHeight },
+    }));
+
+    expect(runtime.brand).toBe('delivery');
+    expect(runtime.staffRole).toBeNull();
+    expect(runtime.cartOpen).toBe(true);
+    expect(runtime.cartItems).toBe(1);
+    expect(runtime.checkoutVisible).toBe(true);
+    expect(runtime.submitVisible).toBe(true);
+    expect(runtime.documentWidth).toBeLessThanOrEqual(viewport.width);
+
+    fs.writeFileSync(
+      path.join(OUT, `delivery-checkout-${viewport.id}.json`),
+      JSON.stringify({
+        screenshot,
+        role: 'authenticated-guest-fixture',
+        submittedOrder: false,
+        runtime,
+      }, null, 2)
+    );
+  });
+}
+
+for (const viewport of [
+  { id: '390x844', width: 390, height: 844 },
+  { id: '1440x900', width: 1440, height: 900 },
+]) {
+  test(`visual audit: delivery order tracking modal ${viewport.id}`, async ({ page }) => {
+    await page.route('**/api/orders/mine', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ orders: [] }),
+    }));
+
+    await prepareColdGuest(page, 'delivery', viewport);
+    await waitForHydratedStorefront(page, 'delivery');
+    await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+
+    await page.evaluate(() => window.openOrderTrackModal({
+      id: 'visual-baseline-order',
+      no: 9001,
+      status: 'way',
+      method: 'delivery',
+      place: 'Янтарный',
+      addr: 'Советская, 12',
+      slot: 'asap',
+      eta: '+20 минут',
+      fee: 200,
+      total: 935,
+      pay: 'cash',
+      gifts: [{ name: 'Соус чесночный', qty: 1 }],
+      items: [{
+        id: 'visual-baseline-pizza',
+        name: 'Маргарита',
+        opt: '35 см, пышное',
+        price: 735,
+        qty: 1,
+        modifiers: [{ id: 'visual-cheese', name: 'Дополнительный сыр', price: 0 }],
+      }],
+    }));
+
+    const modal = page.locator('#orderTrackModal');
+    await expect(modal).toHaveClass(/show/);
+    await expect(modal).toContainText('Заказ #9001');
+    await expect(modal).toContainText('Курьер выехал');
+    await expect(modal).toContainText('+20 минут');
+
+    const screenshot = await capture(page, {
+      brand: 'delivery',
+      viewport,
+      state: 'order-tracking-way',
+      role: 'guest-order-fixture',
+    });
+    const runtime = await page.evaluate(() => {
+      const modal = document.getElementById('orderTrackModal');
+      const rect = modal?.getBoundingClientRect();
+      return {
+        brand: document.documentElement.dataset.brand || null,
+        staffRole: document.documentElement.getAttribute('data-staff-role'),
+        modalVisible: !!modal && modal.classList.contains('show'),
+        modalBounds: rect ? {
+          left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+        } : null,
+        viewport: { width: innerWidth, height: innerHeight },
+        documentWidth: document.documentElement.scrollWidth,
+      };
+    });
+
+    expect(runtime.brand).toBe('delivery');
+    expect(runtime.staffRole).toBeNull();
+    expect(runtime.modalVisible).toBe(true);
+    expect(runtime.modalBounds.left).toBeGreaterThanOrEqual(0);
+    expect(runtime.modalBounds.top).toBeGreaterThanOrEqual(0);
+    expect(runtime.modalBounds.right).toBeLessThanOrEqual(viewport.width + 1);
+    expect(runtime.modalBounds.bottom).toBeLessThanOrEqual(viewport.height + 1);
+    expect(runtime.documentWidth).toBeLessThanOrEqual(viewport.width);
+
+    fs.writeFileSync(
+      path.join(OUT, `delivery-order-tracking-${viewport.id}.json`),
+      JSON.stringify({
+        screenshot,
+        role: 'guest-order-fixture',
+        orderId: 'visual-baseline-order',
+        syntheticOrder: true,
+        runtime,
+      }, null, 2)
+    );
+  });
 }
