@@ -71,14 +71,14 @@ For every screen, capture the first viewport and a full-page/scroll capture wher
 
 | Screen ID | Brand | Screen/state | XS | M | T | D | Priority |
 |---|---|---|---:|---:|---:|---:|---|
-| COF-HOME | Coffee | Cold/hydrated first viewport and header | pending | pending | pending | pending | P0 |
+| COF-HOME | Coffee | Alias of COF-MENU route; header and first viewport scored with menu | same route | same route | same route | same route | — |
 | COF-MENU | Coffee | Catalog, search, category navigation and scroll | pending | pending | pending | pending | P0 |
 | COF-ITEM | Coffee | Product preview, description and composition | pending | baseline | pending | baseline | P1 |
 | COF-PROFILE | Coffee | Customer profile | pending | pending | pending | pending | P1 |
 | COF-BONUS | Coffee | Loyalty stamps, progress, gift and QR entry | pending | pending | pending | pending | P1 |
 | COF-CART | Coffee | Cart / selected items | pending | pending | pending | pending | P1 |
 | COF-CHECKOUT | Coffee | Checkout and validation | pending | pending | pending | pending | P1 |
-| DEL-HOME | Delivery | Cold/hydrated first viewport and header/ticker | pending | pending | pending | pending | P0 |
+| DEL-HOME | Delivery | Alias of DEL-MENU route; header, ticker and first viewport scored with menu | same route | same route | same route | same route | — |
 | DEL-MENU | Delivery | Catalog, search, category rail and scroll | pending | pending | pending | pending | P0 |
 | DEL-ITEM | Delivery | Pizza preview, size/crust variants and nutrition | pending | baseline | pending | baseline | P1 |
 | DEL-CART | Delivery | Cart, quantities, modifiers and totals | baseline | baseline | baseline | baseline | P0 |
@@ -174,10 +174,10 @@ One row per screen and viewport. The eight `COF-MENU` / `DEL-MENU` rows, four `C
 
 | Screen ID | Viewport | Hierarchy | Composition | Typography | Navigation | Actions | Density | Responsive/a11y | Total /10 | Critical finding |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| COF-HOME | XS | — | — | — | — | — | — | — | — | Not assessed |
-| COF-HOME | M | — | — | — | — | — | — | — | — | Not assessed |
-| COF-HOME | T | — | — | — | — | — | — | — | — | Not assessed |
-| COF-HOME | D | — | — | — | — | — | — | — | — | Not assessed |
+| COF-HOME | XS | — | — | — | — | — | — | — | — | Same public route as COF-MENU; no distinct home screen to score |
+| COF-HOME | M | — | — | — | — | — | — | — | — | Same public route as COF-MENU; no distinct home screen to score |
+| COF-HOME | T | — | — | — | — | — | — | — | — | Same public route as COF-MENU; no distinct home screen to score |
+| COF-HOME | D | — | — | — | — | — | — | — | — | Same public route as COF-MENU; no distinct home screen to score |
 | COF-MENU | XS | 8 | 7.5 | 7.5 | 7.5 | 8 | 7.5 | 7.5 | 7.7 | Production image, first card and category rail inspected; search placeholder is compact at 320px but remains usable |
 | COF-MENU | M | 8.5 | 8 | 8 | 8 | 8 | 7.5 | 8 | 8.1 | Production hydrated menu inspected; header/search, cards and fixed dock are clear, no support/search collision |
 | COF-MENU | T | 8.5 | 8 | 8.5 | 8 | 8 | 8 | 8 | 8.2 | Two-column catalog is balanced; fixed dock overlays only the next row at the viewport edge |
@@ -202,10 +202,10 @@ One row per screen and viewport. The eight `COF-MENU` / `DEL-MENU` rows, four `C
 | COF-CHECKOUT | M | — | — | — | — | — | — | — | — | Not assessed |
 | COF-CHECKOUT | T | — | — | — | — | — | — | — | — | Not assessed |
 | COF-CHECKOUT | D | — | — | — | — | — | — | — | — | Not assessed |
-| DEL-HOME | XS | — | — | — | — | — | — | — | — | Not assessed |
-| DEL-HOME | M | — | — | — | — | — | — | — | — | Not assessed |
-| DEL-HOME | T | — | — | — | — | — | — | — | — | Not assessed |
-| DEL-HOME | D | — | — | — | — | — | — | — | — | Not assessed |
+| DEL-HOME | XS | — | — | — | — | — | — | — | — | Same public route as DEL-MENU; no distinct home screen to score |
+| DEL-HOME | M | — | — | — | — | — | — | — | — | Same public route as DEL-MENU; no distinct home screen to score |
+| DEL-HOME | T | — | — | — | — | — | — | — | — | Same public route as DEL-MENU; no distinct home screen to score |
+| DEL-HOME | D | — | — | — | — | — | — | — | — | Same public route as DEL-MENU; no distinct home screen to score |
 | DEL-MENU | XS | 8 | 7.5 | 7.5 | 7 | 7.5 | 7.5 | 7 | 7.5 | First card and option controls are legible; ingredient filters intentionally scroll horizontally; Add action sits below the first viewport at 320px |
 | DEL-MENU | M | 8.5 | 8 | 8 | 8 | 8.5 | 8 | 8 | 8.2 | First pizza card exposes all size/crust choices and Add CTA; support action is in the toolbar and no longer covers the card action |
 | DEL-MENU | T | 8.5 | 8 | 8 | 8 | 8.5 | 8 | 8 | 8.2 | Two-column catalog; first-row options and Add buttons are visible; bottom rail covers only the following row at the fold |
@@ -278,7 +278,7 @@ Do not label a code smell or DOM scrape oddity as a UX defect without user-visib
 
 ## Current baseline verdict
 
-**Partially accepted production baseline.** The hydrated guest menu for both brands is scored at all four agreed viewports; the coffee/delivery product-preview modal is scored at 390×844 and 1440×900; and the delivery cart is scored at 320×740, 390×844, 820×1024 and 1440×900. That gives 16 scored production rows in the 56-row register. Profile/loyalty, checkout, registration, order and staff states still need distinct review; the fixture-driven captures remain supporting evidence only. Issue #164 stays open until the remaining screen inventory is reviewed and the prioritized findings are recorded.
+**Partially accepted production baseline.** The hydrated guest menu for both brands is scored at all four agreed viewports; the coffee/delivery product-preview modal is scored at 390×844 and 1440×900; and the delivery cart is scored at 320×740, 390×844, 820×1024 and 1440×900. That gives 16 scored production rows across 48 distinct screen/viewport states; the eight nominal HOME rows are aliases of the same MENU routes and are not double-counted. Profile/loyalty, checkout, registration, order and staff states still need distinct review; the fixture-driven captures remain supporting evidence only. Issue #164 stays open until the remaining screen inventory is reviewed and the prioritized findings are recorded.
 
 ## Guardrails
 
@@ -309,6 +309,6 @@ These items are tracked separately from the numeric production score register. A
 - [x] Record URL, manifest timestamp, harness SHA, last recorded deployed-app SHA, viewport, scale factor and isolated guest state.
 - [x] Review and score the coffee and delivery product-preview states at 390×844 and 1440×900; all four captures are production guest-cold states from run #46286440684.
 - [x] Review and score the delivery cart at 320×740, 390×844, 820×1024 and 1440×900; all four captures are production guest-cold states with one cart item and no customer fixture.
-- [ ] Review the remaining inventory (profile/loyalty, delivery checkout/order and staff screens) as separate states. Fixture-driven profile, registration, checkout, admin and order screenshots from run #46286440684 are supporting evidence, not authenticated live-user baselines.
+- [ ] Review the remaining distinct inventory (profile/loyalty, delivery checkout/order and staff screens) as separate states. COF-HOME and DEL-HOME are route aliases of the corresponding MENU rows, not independent screens. Fixture-driven profile, registration, checkout, admin and order screenshots from run #46286440684 are supporting evidence, not authenticated live-user baselines.
 - [ ] Publish and prioritize the complete findings ledger; keep unreviewed screen/viewport score rows pending.
 - [ ] Re-capture and visually inspect native iOS/Telegram states only on real clients; that platform acceptance is tracked independently in [issue #231](https://github.com/h0wller/zerno-app/issues/231).
