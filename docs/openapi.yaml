@@ -55,7 +55,7 @@ components:
       properties:
         id:          { type: string, description: 'Идентификатор профиля; сервер генерирует u + 10 hex-символов' }
         name:        { type: string, maxLength: 24 }
-        phone:       { type: string, pattern: '^\\+7\\d{10}$' }
+        phone:       { type: string }
         stamps:      { type: integer, minimum: 0, maximum: 10 }
         free:        { type: integer, minimum: 0 }
         cups:        { type: integer, minimum: 0 }
@@ -306,9 +306,9 @@ paths:
               type: object
               required: [name, phone, consent]
               properties:
-                name:    { type: string, maxLength: 24 }
-                phone:   { type: string }
-                pin:     { type: string, pattern: '^\\d{4}$' }
+                name:    { type: string, minLength: 2, maxLength: 24 }
+                phone:   { type: string, minLength: 10 }
+                pin:     { type: string, pattern: '^\d{4}$' }
                 code:    { type: string, description: Одноразовый SMS OTP при включённом SMS_AUTH_ENABLED }
                 consent:
                   oneOf:
@@ -441,8 +441,8 @@ paths:
               type: object
               required: [phone]
               properties:
-                phone: { type: string }
-                pin: { type: string, pattern: '^\\d{4}$' }
+                phone: { type: string, minLength: 10 }
+                pin: { type: string, pattern: '^\d{4}$' }
                 otp: { type: string, description: Одноразовый код; SMS-сессии действительны только при SMS_AUTH_ENABLED=true }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -473,7 +473,7 @@ paths:
               type: object
               required: [pin]
               properties:
-                pin: { type: string, pattern: '^\\d{4}$' }
+                pin: { type: string, pattern: '^\d{4}$' }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: Возвращает обновлённый customer; токен не выдаётся повторно }
@@ -1628,7 +1628,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [pin], properties: { pin: { type: string, pattern: '^\\d{4}$' } } }
+            schema: { type: object, required: [pin], properties: { pin: { type: string, pattern: '^\d{4}$' } } }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Возвращает customer' }
