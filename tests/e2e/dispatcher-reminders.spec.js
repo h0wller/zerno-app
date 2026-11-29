@@ -97,6 +97,9 @@ test('dispatcher sound and visual settings persist without repeated polling aler
   await page.locator('#dispatchVisualAlerts').uncheck();
   await expect(page.locator('#dispatchAttentionCount')).toHaveText('—');
   await expect(page.locator('#dispatchAttentionDetail')).toContainText('Визуальные сигналы выключены');
+  await expect(page.locator('.orderCard[data-oid="late-new"]')).toHaveAttribute('data-reminder-level', 'normal');
+  await expect(page.locator('.orderCard .ocUrgency')).toHaveCount(0);
+  await expect(page.locator('.orderCard .ocStageAge')).toHaveCount(4);
   await page.reload();
   await page.waitForFunction(() =>
     window.me?.role === 'dispatch' &&

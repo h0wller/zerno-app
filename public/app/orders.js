@@ -20,6 +20,7 @@ let dispatchPrefs = loadDispatchPrefs();
 let audioContext = null;
 let pendingDispatchTone = null;
 let dispatchBaselineReady = false;
+let lastRenderedOrders = null;
 const dispatchKnownOrderIds = new Set(readStoredIds(DISPATCH_KNOWN_KEY));
 const dispatchAlertedStageIds = new Set(readStoredIds(DISPATCH_ALERTED_KEY));
 
@@ -208,6 +209,17 @@ function renderDispatchAttention(list) {
   syncDispatchControls();
 }
 
+function rerenderDispatchVisuals() {
+  if (!Array.isArray(lastRenderedOrders)) return;
+  renderDispatchAttention(lastRenderedOrders);
+  const host = document.getElementById('ordersList');
+  if (host) {
+    host.innerHTML = lastRenderedOrders.map(order => orderCard(order)).join('') ||
+      '<div class="hmini">Заказов за последние 3 дня нет</div>';
+  }
+}
+
+
 (function bindDispatchAttentionControls() {
   const toggle = document.getElementById('dispatchSoundToggle');
   const test = document.getElementById('dispatchSoundTest');
@@ -231,7 +243,11 @@ function renderDispatchAttention(list) {
   }
   if (visual && !visual.dataset.bound) {
     visual.dataset.bound = '1';
-    visual.addEventListener('change', () => { dispatchPrefs.visual = visual.checked; saveDispatchPrefs(); });
+    visual.addEventListener('change', () => {
+      dispatchPrefs.visual = visual.checked;
+      saveDispatchPrefs();
+      rerenderDispatchVisuals();
+    });
   }
   if (volume && !volume.dataset.bound) {
     volume.dataset.bound = '1';
@@ -239,7 +255,12 @@ function renderDispatchAttention(list) {
   }
   if (intensity && !intensity.dataset.bound) {
     intensity.dataset.bound = '1';
-    intensity.addEventListener('change', () => { dispatchPrefs.intensity = Number(intensity.value); saveDispatchPrefs(); });
+    intensity.addEventListener('change', () => {
+      dispatchPrefs.intensity = Number(intensity.value);
+      saveDispatchPrefs();
+      processOverdueSignals(lastRenderedOrders || []);
+      rerenderDispatchVisuals();
+    });
   }
   syncDispatchControls();
 })();
@@ -261,7 +282,8 @@ function orderCard(o, includeDate = false) {
   const ageText = reminder?.level === 'scheduled'
     ? 'Напоминания с начала слота · через ' + formatElapsed(reminder.remainingMs)
     : reminder ? 'На этапе: ' + formatElapsed(reminder.elapsedMs) : '';
-  const urgencyText = reminder?.level === 'scheduled' ? 'Ожидает времени предзаказа'
+  const urgencyText = !dispatchPrefs.visual ? ''
+    : reminder?.level === 'scheduled' ? 'Ожидает времени предзаказа'
     : reminder?.level === 'soon' ? 'Скоро проверить'
     : reminder?.level === 'overdue' ? 'Пора переключить статус'
     : reminder?.level === 'critical' ? 'Требует внимания сейчас' : '';
@@ -336,6 +358,7 @@ async function renderOrders(silent) {
     const r = await api('/orders');
     if (revision !== ordersRenderRevision) return;
     const list = (r.orders || []).filter(o => o.status !== 'done' && o.status !== 'cancel');
+    lastRenderedOrders = list;
     // live.js passes silent=true for polling changes. New IDs still need a cue;
     // status updates keep the same ID and therefore stay quiet.
     processNewOrderSignals(list);
