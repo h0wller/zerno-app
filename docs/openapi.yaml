@@ -1931,7 +1931,18 @@ paths:
       summary: Получить персональный код бесплатной доставки
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Возвращает code; значение может быть null }
+        '200':
+          description: Возвращает персональный код; null, если действующего кода нет
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    nullable: true
+                    description: Действующий персональный код бесплатной доставки или null
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/test:
