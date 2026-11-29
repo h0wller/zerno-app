@@ -964,12 +964,25 @@ for (const brand of ['coffee', 'delivery']) {
       await waitForHydratedStorefront(page, brand);
 
       const grid = brand === 'delivery' ? '#deliveryGrid' : '#grid';
-      const image = page.locator(`${grid} .card .media img[data-zoom]`).first();
+      // Coffee writes data-zoom in its image template. Delivery's owner lazily
+      // patches image.dataset.zoom only when it creates a missing image; existing
+      // server-rendered images are still zoom-click targets via ".media img".
+      const image = page.locator(`${grid} .card .media img`).first();
       await expect(image).toBeVisible({ timeout: 15000 });
+      const imageEvidence = await image.evaluate((element) => ({
+        src: element.currentSrc || element.src || null,
+        zoom: element.getAttribute('data-zoom'),
+        zoomSrc: element.getAttribute('data-zoom-src'),
+        outerHTML: element.outerHTML,
+      }));
       await image.click();
 
       const overlay = page.locator('#itemZoomOverlay');
-      await expect(overlay).toBeVisible();
+      await expect(overlay, JSON.stringify({
+        brand,
+        imageCount: await page.locator(`${grid} .card .media img`).count(),
+        imageEvidence,
+      })).toBeVisible();
       await expect(overlay.locator('img')).toBeVisible();
       await page.evaluate(async () => {
         if (document.fonts?.ready) await document.fonts.ready;
