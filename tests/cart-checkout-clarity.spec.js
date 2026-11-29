@@ -1140,6 +1140,126 @@ test('cart continue-shopping action keeps a 44px minimum hit target on narrow mo
   expect(rect.height).toBeGreaterThanOrEqual(44);
 });
 
+test('checkout house field scrolls fully above the fixed footer at 320px', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install({ time: new Date('2026-11-02T15:00:00.000Z') });
+  await page.addInitScript(() => {
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    localStorage.setItem('zt_cart', JSON.stringify([{
+      key: 'pz-marg_1',
+      id: 'pz-marg',
+      oi: 1,
+      name: 'Маргарита',
+      opt: '35 см, пышное',
+      price: 735,
+      sz: 35,
+      qty: 1
+    }]));
+    localStorage.removeItem('zt_cartpromo');
+    sessionStorage.setItem('splashDone', '1');
+  });
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    let body = { ok: true, items: [], orders: [], pending: [], customers: [], threads: [], messages: [], promos: [] };
+    if (url.pathname === '/api/dmenu') {
+      body = { items: [MENU_ITEM, ...RECOMMENDED_ITEMS], updatedAt: '2026-11-03T10:00:00.000Z' };
+    } else if (url.pathname === '/api/delivery/info') {
+      body = {
+        zones: [{ fee: 200, min: 0, places: ['Янтарный'] }],
+        today: { isOpen: true, canAcceptAsap: true, open: 11, close: 22 },
+        schedule: { open: 11, close: 22 },
+        days: [{ offset: 0, date: '2026-11-02', isOpen: true, open: 11, close: 22 }],
+        busySlots: [],
+        weekPromo: null,
+        pizzaMonth: null
+      };
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(body)
+    });
+  });
+
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() =>
+    Array.isArray(window.DMENU) && window.DMENU.some((item) => item.id === 'pz-marg') &&
+    window.CheckoutValidation && typeof window.CheckoutValidation.flagField === 'function'
+  );
+  await page.evaluate(() => window.refreshDeliveryInfo());
+  await page.evaluate(() => window.setUser('checkout-scroll-token', {
+    id: 'checkout-scroll-guest',
+    name: 'Тестовый гость',
+    phone: '+7 999 123-45-67',
+    role: 'guest',
+    verified: 1,
+    stamps: 0,
+    free: 0
+  }));
+  await page.locator('#cartFab').click();
+  await expect(page.locator('#cartPanel')).toHaveClass(/open/);
+  await expect.poll(() => page.locator('#cartPanel').evaluate((panel) =>
+    Math.abs(new DOMMatrixReadOnly(getComputedStyle(panel).transform).m42)
+  )).toBeLessThanOrEqual(0.5);
+
+  const scrollBody = page.locator('#cartScrollBody');
+  const houseField = page.locator('#checkoutHouse');
+  const initial = await page.evaluate(() => {
+    const body = document.getElementById('cartScrollBody');
+    const field = document.getElementById('checkoutHouse');
+    const footer = document.getElementById('cartFooterBar');
+    body.scrollTop = 0;
+    const bodyRect = body.getBoundingClientRect();
+    const fieldRect = field.getBoundingClientRect();
+    const footerRect = footer.getBoundingClientRect();
+    return {
+      scrollHeight: body.scrollHeight,
+      clientHeight: body.clientHeight,
+      fieldBottom: fieldRect.bottom,
+      footerTop: footerRect.top,
+      bodyTop: bodyRect.top
+    };
+  });
+  expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight);
+  expect(initial.fieldBottom).toBeGreaterThan(initial.footerTop);
+
+  await testInfo.attach('checkout-house-before-validation-320px', {
+    body: await page.screenshot({ fullPage: false }),
+    contentType: 'image/png'
+  });
+  await page.evaluate(() => {
+    window.CheckoutValidation.flagField(document.getElementById('checkoutHouse'));
+  });
+  await expect.poll(() => scrollBody.evaluate((body) => body.scrollTop)).toBeGreaterThan(0);
+  await expect(houseField).toBeFocused();
+
+  const finalGeometry = await page.evaluate(() => {
+    const body = document.getElementById('cartScrollBody');
+    const field = document.getElementById('checkoutHouse');
+    const footer = document.getElementById('cartFooterBar');
+    const bodyRect = body.getBoundingClientRect();
+    const fieldRect = field.getBoundingClientRect();
+    const footerRect = footer.getBoundingClientRect();
+    return {
+      scrollTop: body.scrollTop,
+      fieldTop: fieldRect.top,
+      fieldBottom: fieldRect.bottom,
+      bodyTop: bodyRect.top,
+      bodyBottom: bodyRect.bottom,
+      footerTop: footerRect.top
+    };
+  });
+  expect(finalGeometry.fieldTop).toBeGreaterThanOrEqual(finalGeometry.bodyTop);
+  expect(finalGeometry.fieldBottom).toBeLessThanOrEqual(finalGeometry.bodyBottom - 8);
+  expect(finalGeometry.fieldBottom).toBeLessThanOrEqual(finalGeometry.footerTop - 8);
+  await testInfo.attach('checkout-house-after-validation-320px', {
+    body: await page.screenshot({ fullPage: false }),
+    contentType: 'image/png'
+  });
+});
+
 test('checkout validation scroll respects reduced motion without changing field feedback', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
