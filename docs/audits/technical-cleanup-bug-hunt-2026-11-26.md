@@ -184,3 +184,29 @@ The minimum next benchmark must:
 6. add RED integration coverage before changing code, run it to failure, implement only if the candidate has a repeatable win, then run the complete relevant suites on the new HEAD.
 
 No SQL, schema, endpoint, response or UI change is proposed until this evidence exists.
+
+## Current continuation — 2026-11-29
+
+This register was created against the historical baseline `9e0007ad`. Findings below distinguish that snapshot from the current `pizza` baseline; old line-level/source claims must not be carried forward without rechecking.
+
+**Current `pizza` baseline at this continuation:** `ac24285a94533561c9dc4c647093d406b1fb09b7` (after PR #396).
+
+### Updated disposition
+
+- **F-001 — mobile performance baseline:** still a verification gap. Current routine CI can skip Lighthouse when workflow conditions are not met; the #397 run is not an LCP performance experiment. Historical PR #300/#308 measurements remain tied to their exact earlier heads, not current `pizza`.
+- **F-002 — production/native acceptance:** still a separate acceptance gap. On 2026-11-29 the owner manually verified the existing Telegram-linked admin profile: `/start`, `/bonus`, consistency of visible benefits, and links into both brands. This does not prove a new/guest registration, no-welcome-bonus path, or return to the originating PWA/Safari context. Do not claim full native acceptance.
+- **F-003 — API/OpenAPI schema equivalence:** **partially addressed** by PR #396, merged into `pizza` as `ac24285a94533561c9dc4c647093d406b1fb09b7`. Executable Zod/OpenAPI parity tests now cover selected auth request fields (register, login, setup-pin) and the formatted `Customer.phone` response representation. Full request/response schema parity for every route, errors, content types and webhook payloads remains open.
+- **F-004 — dynamic ownership/dead-code risk:** accepted guardrail; no broad deletion has been performed on the strength of static search alone.
+- **F-005 — staff/customer lookup:** the original pre-normalization source finding is superseded in part. Current `pizza` has a canonical `phone10` index; the exact-phone GET lookup already uses that index plus a NULL legacy fallback. PR #397 isolates the remaining POST create/reuse full-table scan behind `findCustomerPhoneMatches()`, preserving indexed and legacy duplicates, row order, conflict behavior, PIN and bonus semantics. Its initial benchmark (CI run #5479) measured synthetic in-memory SQLite lookup-only p50: 1,882 rows 1.0715→0.0319 ms; 10k 6.2433→0.0363 ms; 100k 70.4866→0.0444 ms. These are not production endpoint latency measurements. PR #397 was then updated to include the current `pizza` base; exact-head CI run #5481 is the merge gate.
+- **Residual F-005 candidate:** generic name/partial-phone search in `GET /api/staff/customers` still loads selected customer columns and filters in JavaScript, then caps the result at five. This is a separate unmeasured path. Preserve substring/name matching and partial-phone semantics; do not replace it with a narrower SQL predicate without a RED equivalence test and a representative query-plan/latency benchmark.
+- **F-006–F-008:** remain accepted business/security invariants. No order idempotency, server-derived pricing, loyalty transaction or authorization-guard rewrite was part of #396 or #397.
+
+### Current follow-up gates
+
+1. Merge #397 only after exact-head CI #5481 passes on its updated base.
+2. Treat F-003 as partial until route-level request/response schema reconciliation is complete.
+3. Measure the generic name/partial-phone GET path separately before proposing another SQL/index change.
+4. Keep production/native claims separate from Chromium and test-server evidence.
+5. No production deployment is implied by either PR.
+
+This continuation does not rewrite the 2026-11-26 baseline evidence above; it records what changed since that snapshot and what remains unverified.
