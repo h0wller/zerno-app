@@ -168,7 +168,7 @@ document.head.appendChild(css);
       if (typeof window.openStaffChat === 'function') window.openStaffChat('delivery');
     };
     var ref = document.getElementById('ordersRefresh');
-    if (top && ref) top.insertBefore(b, ref);
+    if (top && ref && top.contains(ref)) ref.parentNode.insertBefore(b, ref);
   }
 })();
 
