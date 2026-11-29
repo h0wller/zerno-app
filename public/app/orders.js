@@ -25,8 +25,7 @@ function beep() {
 }
 
 function orderCard(o, includeDate = false) {
-  // Отменённые и выполненные заказы терминальны в диспетчерской ленте.
-  // Предзаказы остаются видимыми после выполнения, но не предлагают повторно менять статус.
+  // Терминальные статусы — только для чтения; они доступны через историю, а не активную очередь.
   var next = o.status === 'cancel' || o.status === 'done' ? []
     : o.status === 'new' ? ['accept', 'done']
     : o.status === 'accept' ? ['cook', 'done']
@@ -181,7 +180,7 @@ $('#ordersRefresh').onclick = () => renderOrders();
       const hasMore = Boolean(response.hasMore && Number.isSafeInteger(beforeNo) && beforeNo > 0);
       moreButton.hidden = !hasMore;
       status.textContent = orders.length
-        ? (hasMore ? 'Показаны первые 50 заказов. Можно загрузить следующие.' : 'Найдено заказов: ' + results.querySelectorAll('.orderCard').length)
+        ? (hasMore ? 'Показано заказов: ' + results.querySelectorAll('.orderCard').length + '. Можно загрузить следующие.' : 'Найдено заказов: ' + results.querySelectorAll('.orderCard').length)
         : (reset ? 'По этому запросу завершённых заказов не найдено.' : 'Больше заказов нет.');
     } catch (error) {
       if (revision === requestRevision && dialog.open) {
