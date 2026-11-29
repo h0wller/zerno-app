@@ -102,10 +102,60 @@ async function waitForHydratedStorefront(page, brand) {
 
   await page.evaluate(async () => {
     if (document.fonts?.ready) await document.fonts.ready;
-    const images = [...document.images].filter((img) => img.getBoundingClientRect().width > 0);
+
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const images = [...document.images].filter((img) => {
+      const rect = img.getBoundingClientRect();
+      return rect.width > 0
+        && rect.height > 0
+        && rect.right > 0
+        && rect.left < viewportWidth
+        && rect.bottom > 0
+        && rect.top < viewportHeight;
+    });
+
     await Promise.all(images.map((img) => img.decode().catch(() => {})));
   });
 }
+
+test('visual audit hydration does not wait for offscreen lazy images', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.setContent(`
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <div id="grid">
+      <article class="card"><img id="visible" alt="visible" width="48" height="48"
+        src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' fill='green'/%3E%3C/svg%3E"></article>
+      <article class="card" style="margin-top: 1000px">
+        <img id="offscreen" alt="offscreen" loading="lazy" width="48" height="48"
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' fill='blue'/%3E%3C/svg%3E">
+      </article>
+    </div>
+  `);
+
+  await page.evaluate(() => {
+    window.decodeCalls = { visible: 0, offscreen: 0 };
+    document.querySelector('#visible').decode = () => {
+      window.decodeCalls.visible += 1;
+      return Promise.resolve();
+    };
+    document.querySelector('#offscreen').decode = () => {
+      window.decodeCalls.offscreen += 1;
+      return new Promise(() => {});
+    };
+  });
+
+  const result = await Promise.race([
+    waitForHydratedStorefront(page, 'coffee').then(() => 'ready'),
+    page.waitForTimeout(500).then(() => 'blocked'),
+  ]);
+
+  expect(result).toBe('ready');
+  expect(await page.evaluate(() => window.decodeCalls)).toEqual({
+    visible: 1,
+    offscreen: 0,
+  });
+});
 
 async function waitForHydratedSidebar(page, brand, viewport) {
   const profile = page.locator('#pvProfile');
