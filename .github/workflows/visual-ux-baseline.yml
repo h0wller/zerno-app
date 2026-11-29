@@ -23,7 +23,7 @@ jobs:
   capture:
     name: Production guest screenshots
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout selected source
         uses: actions/checkout@v7
