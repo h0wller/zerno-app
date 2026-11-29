@@ -20,6 +20,7 @@ import {
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
+import { parseOrderHistoryQuery, selectOrderHistory } from '../domain/order-history.js';
 
 
 const ordersRouter = Router();
@@ -547,16 +548,23 @@ ordersRouter.get('/api/orders', dispatchGuard, (req, res) => {
   const st = req.query.status;
   // ?staff=1 — только «свои» (заказы сотрудников), ?staff=0 — только гостевые, без параметра — все.
   const staffSql = req.query.staff === '1' ? ' AND by_staff=1' : req.query.staff === '0' ? ' AND by_staff=0' : '';
-  // F2.5.6: предзаказы всегда остаются в работе диспетчера — не скрываем их из-за
-  // авто-статуса done (иначе карточка исчезает вместе с кнопками смены статуса).
-  // Обычные (не предзаказ) выполненные заказы из ленты убираем.
-  const hideDoneRegular = !st && (!req.query.done || req.query.done === '1');
+  // The default dispatcher queue contains active work only; terminal orders live in history.
+  // done=0 preserves the legacy opt-out and includes terminal orders for explicit callers.
+  const hideTerminal = !st && (!req.query.done || req.query.done === '1');
+  const terminalSql = hideTerminal ? "AND status NOT IN ('done', 'cancel')" : '';
   const rows = st
     ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql} ORDER BY no DESC LIMIT 50`).all(st)
     : db.prepare(
-        `SELECT * FROM orders WHERE created>?${staffSql} ${hideDoneRegular ? "AND NOT (status='done' AND is_preorder=0)" : ''} ORDER BY no DESC LIMIT 50`
+        `SELECT * FROM orders WHERE created>?${staffSql} ${terminalSql} ORDER BY no DESC LIMIT 50`
       ).all(new Date(Date.now() - 3 * 86400000).toISOString());
   res.json({ orders: rows.map(o => ({ ...o, items: JSON.parse(o.items || '[]'), gifts: JSON.parse(o.gifts || '[]') })) });
+});
+
+ordersRouter.get('/api/orders/history', dispatchGuard, (req, res) => {
+  const query = parseOrderHistoryQuery(req.query);
+  if (!query.ok) return res.status(400).json({ error: query.error });
+  const result = selectOrderHistory(db, query);
+  res.json({ orders: result.orders.map(orderFromRow), hasMore: result.hasMore });
 });
 
 ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {

@@ -189,6 +189,8 @@ CREATE TABLE IF NOT EXISTS fcm(
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_orders_cid ON orders(cid);
     CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created);
+    CREATE INDEX IF NOT EXISTS idx_orders_history_created ON orders(created, no DESC) WHERE status IN ('done', 'cancel');
+    CREATE INDEX IF NOT EXISTS idx_orders_history_no ON orders(no DESC) WHERE status IN ('done', 'cancel');
     CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_order_id ON orders(cid, client_order_id) WHERE client_order_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_history_cid ON history(cid);
     CREATE INDEX IF NOT EXISTS idx_chat_key ON chat(key);

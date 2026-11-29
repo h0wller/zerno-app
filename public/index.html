@@ -365,6 +365,21 @@ html[data-staff-role] body .menu-head .menu-controls-row {
     min-width:0 !important;
     max-width:none !important;
   }
+  /* Narrow phones: use a condensed face so the heading fits before the 176px role track. */
+  @media (max-width:350px) {
+    html[data-staff-role] body :is(#menuView,#deliveryView) .menu-head {
+      padding-left:6px !important;
+      padding-right:6px !important;
+    }
+    html[data-staff-role] body .menu-head .menu-title-group > h1 {
+      font-family:"Golos Text",system-ui,sans-serif !important;
+      font-size:16px !important;
+      line-height:1.15 !important;
+      letter-spacing:-0.02em !important;
+      max-width:100% !important;
+      white-space:nowrap !important;
+    }
+  }
   html[data-staff-role] body .menu-head .menu-title-group > .upd {
     display:inline-flex !important;
     flex:0 1 auto !important;
@@ -4714,7 +4729,10 @@ html body #tickerTrack .tickerGroup > span {
         <div class="cashier">
           <div class="cash-top">
             <h2>Заказы <em>доставки</em></h2>
-            <button class="btn ghost" id="ordersRefresh">⟳ Обновить</button>
+            <div class="orders-head-actions">
+              <button class="btn ghost" id="ordersHistoryOpen" type="button">История</button>
+              <button class="btn ghost" id="ordersRefresh" type="button">⟳ Обновить</button>
+            </div>
           </div>
           <details class="staff-guide" id="dispatchGuide">
             <summary>
@@ -4732,6 +4750,31 @@ html body #tickerTrack .tickerGroup > span {
             </div>
           </details>
           <div class="cash-card" id="ordersList"></div>
+          <dialog id="ordersHistoryModal" aria-labelledby="ordersHistoryTitle">
+            <section id="ordersHistoryPanel">
+              <header class="orders-history-head">
+                <div>
+                  <h3 id="ordersHistoryTitle">История заказов</h3>
+                  <p>Поиск по номеру или дате оформления · часовой пояс Калининграда</p>
+                </div>
+                <button id="ordersHistoryClose" type="button" aria-label="Закрыть историю">×</button>
+              </header>
+              <form id="ordersHistoryForm">
+                <label class="orders-history-field" for="ordersHistoryNo">
+                  <span>Номер заказа</span>
+                  <input id="ordersHistoryNo" name="no" type="number" min="1" step="1" inputmode="numeric" placeholder="Например, 64" autocomplete="off">
+                </label>
+                <label class="orders-history-field" for="ordersHistoryDate">
+                  <span>Дата оформления</span>
+                  <input id="ordersHistoryDate" name="date" type="date">
+                </label>
+                <button class="btn fire" id="ordersHistorySubmit" type="submit">Найти</button>
+              </form>
+              <p id="ordersHistoryStatus" role="status" aria-live="polite">Введите номер заказа или дату оформления. Архив загрузится только после поиска.</p>
+              <div id="ordersHistoryResults" aria-live="polite"></div>
+              <button class="btn ghost" id="ordersHistoryMore" type="button" hidden>Показать ещё</button>
+            </section>
+          </dialog>
         </div>
       </div>
     </section>

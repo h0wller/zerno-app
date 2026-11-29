@@ -180,3 +180,52 @@ body.editing .card .stopbadge {
   min-height: 38px;
   cursor: pointer;
 }
+
+
+/* ── История заказов диспетчера ── */
+#ordersView .orders-head-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-left:auto; }
+#ordersHistoryModal {
+  box-sizing:border-box; width:min(720px,calc(100vw - 24px)); max-width:720px;
+  max-height:calc(100dvh - 24px); margin:auto; padding:0; overflow:hidden;
+  border:0; background:transparent; color:var(--ink);
+}
+#ordersHistoryModal::backdrop { background:rgba(15,23,32,.54); backdrop-filter:blur(3px); }
+#ordersHistoryPanel {
+  display:flex; flex-direction:column; min-height:0; max-height:calc(100dvh - 24px);
+  overflow:hidden; border:1.5px solid var(--line); border-radius:20px;
+  background:var(--paper,#fff); box-shadow:var(--sh);
+}
+#ordersHistoryPanel .orders-history-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:18px 18px 12px; }
+#ordersHistoryTitle { margin:0; font-size:19px; line-height:1.2; }
+#ordersHistoryPanel .orders-history-head p { margin:5px 0 0; color:var(--soft); font-size:12px; line-height:1.4; }
+#ordersHistoryClose {
+  flex:0 0 40px; width:40px; height:40px; border:1px solid var(--line);
+  border-radius:12px; background:var(--card-bg,#fff); color:var(--ink); font-size:24px; line-height:1;
+}
+#ordersHistoryForm {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;
+  align-items:end; gap:10px; padding:4px 18px 12px;
+}
+#ordersHistoryForm .orders-history-field { display:grid; min-width:0; gap:5px; color:var(--soft); font-size:12px; font-weight:700; }
+#ordersHistoryForm input {
+  box-sizing:border-box; width:100%; min-width:0; min-height:44px; padding:9px 10px;
+  border:1px solid var(--line); border-radius:10px; background:var(--card-bg,#fff);
+  color:var(--ink); font:inherit; font-size:14px;
+}
+#ordersHistoryForm button { min-height:44px; white-space:nowrap; }
+#ordersHistoryStatus { flex:0 0 auto; margin:0; padding:0 18px 12px; color:var(--soft); font-size:12px; line-height:1.4; }
+#ordersHistoryResults {
+  display:grid; min-height:0; max-height:min(58vh,560px); gap:8px; overflow:auto;
+  overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:0 18px 14px;
+}
+#ordersHistoryResults .orderCard { min-width:0; }
+#ordersHistoryMore { flex:0 0 auto; min-height:44px; margin:0 18px 16px; }
+@media (max-width:560px) {
+  #ordersView .cash-top { flex-wrap:wrap; }
+  #ordersView .orders-head-actions { width:100%; justify-content:flex-start; }
+  #ordersHistoryPanel .orders-history-head { padding:14px 14px 10px; }
+  #ordersHistoryForm { grid-template-columns:minmax(0,1fr); padding:4px 14px 10px; }
+  #ordersHistoryStatus { padding:0 14px 10px; }
+  #ordersHistoryResults { max-height:min(52vh,480px); padding:0 14px 12px; }
+  #ordersHistoryMore { margin:0 14px 14px; }
+}

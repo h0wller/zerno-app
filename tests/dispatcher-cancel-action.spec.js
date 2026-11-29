@@ -67,7 +67,5 @@ test('dispatcher cards render one cancel action for active orders and none for t
   await active.locator('[data-os="cancel"]').click();
   await expect.poll(() => cancelRequests).toBe(1);
 
-  await expect(cancelled).toBeVisible();
-  await expect(cancelled.locator('.ocStatus')).toContainText('Отменён');
-  await expect(cancelled.locator('[data-os]')).toHaveCount(0);
+  await expect(cancelled).toHaveCount(0);
 });

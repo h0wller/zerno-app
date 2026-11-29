@@ -974,7 +974,7 @@ paths:
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
-      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает заказы за последние три дня; при status возвращает до 50 совпадений без ограничения по дате.'
+      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает активные заказы за последние три дня; done/cancel исключены для обычных заказов и предзаказов. При status возвращает до 50 совпадений без ограничения по дате.'
       security: [{ BearerAuth: [] }]
       parameters:
         - in: query
@@ -987,13 +987,58 @@ paths:
           schema: { type: string, enum: ['0', '1'] }
         - in: query
           name: done
-          description: '1 — скрывает выполненные обычные заказы; предзаказы остаются в очереди.'
+          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 — не скрывает.'
           schema: { type: string, enum: ['0', '1'] }
       responses:
         '200': { description: Массив orders }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/orders/history:
+    get:
+      tags: [Orders]
+      summary: История завершённых и отменённых заказов для диспетчера
+      description: >-
+        Доступ: dispatchGuard (cashier, dispatch, admin). Требуется ровно один параметр:
+        no для точного поиска по публичному номеру заказа или date для поиска по дате оформления
+        в часовом поясе Europe/Kaliningrad. Возвращаются только статусы done и cancel.
+        Поиск по дате выдаёт не более 50 заказов за страницу; beforeNo продолжает выдачу,
+        используя номер последнего заказа предыдущей страницы.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: no
+          description: Точный публичный номер заказа; используется отдельно от date.
+          schema: { type: integer, minimum: 1 }
+        - in: query
+          name: date
+          description: Календарная дата оформления в часовом поясе Europe/Kaliningrad; используется отдельно от no.
+          schema: { type: string, format: date }
+        - in: query
+          name: beforeNo
+          description: Курсор следующей страницы; только при поиске по date.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: До 50 терминальных заказов и признак следующей страницы
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders, hasMore]
+                properties:
+                  orders:
+                    type: array
+                    items: { type: object, description: Заказ со статусом done или cancel }
+                  hasMore: { type: boolean }
+        '400':
+          description: Требуется ровно один из параметров no или date; значения должны быть корректными
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/orders/mine:
     get:
