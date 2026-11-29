@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { ph10 } from '../server/utils/phone.js';
+import { findCustomerPhoneMatches } from '../server/domain/customer-phone-lookup.js';
 
 const sizes = [1_882, 10_000, 100_000];
 const targetPhone = '+7 900 123-45-67';
@@ -307,24 +308,9 @@ function benchmarkStaffCreateReuseLookup() {
       database.exec('CREATE INDEX idx_staff_create_phone10 ON customers(phone10)');
 
       const fullTable = database.prepare('SELECT * FROM customers');
-      const indexedRows = database.prepare(
-        'SELECT rowid AS __rowid, * FROM customers WHERE phone10=?'
-      );
-      const legacyRows = database.prepare(
-        'SELECT rowid AS __rowid, * FROM customers WHERE phone10 IS NULL'
-      );
-
       const fullScan = () => fullTable.all()
         .filter(customer => ph10(customer.phone) === targetDigits);
-      const indexedWithLegacyFallback = () => {
-        const indexed = indexedRows.all(targetDigits)
-          .filter(customer => ph10(customer.phone) === targetDigits);
-        const legacy = legacyRows.all()
-          .filter(customer => ph10(customer.phone) === targetDigits);
-        return indexed.concat(legacy)
-          .sort((left, right) => left.__rowid - right.__rowid)
-          .map(({ __rowid, ...customer }) => customer);
-      };
+      const indexedWithLegacyFallback = () => findCustomerPhoneMatches(database, targetDigits);
 
       const expected = fullScan();
       const actual = indexedWithLegacyFallback();
