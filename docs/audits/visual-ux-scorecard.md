@@ -147,11 +147,22 @@ Keep one row per physical screenshot, even when several screenshots belong to on
 | COF-MENU-FULL-D | COF-MENU | d5e1ddc | coffee / guest | 1440×900 | full-page supplemental | Playwright CI test server, run 42185234269; content-visibility override | supporting only | `COFFEE-GUEST-HYDRATED-MENU-D.png` |
 | DEL-MENU-FULL-D | DEL-MENU | d5e1ddc | delivery / guest | 1440×900 | full-page supplemental | Playwright CI test server, run 42185234269; content-visibility override | supporting only | `DELIVERY-GUEST-HYDRATED-MENU-D.png` |
 
+| COF-MENU-PROD-XS | COF-MENU | capture b328900 / last deploy 3797e1c | coffee / isolated guest | 320×740 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/COFFEE-GUEST-HYDRATED-MENU-VIEWPORT-XS.png` |
+| COF-MENU-PROD-M | COF-MENU | capture b328900 / last deploy 3797e1c | coffee / isolated guest | 390×844 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/COFFEE-GUEST-HYDRATED-MENU-VIEWPORT-M.png` |
+| COF-MENU-PROD-T | COF-MENU | capture b328900 / last deploy 3797e1c | coffee / isolated guest | 768×1024 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/COFFEE-GUEST-HYDRATED-MENU-VIEWPORT-T.png` |
+| COF-MENU-PROD-D | COF-MENU | capture b328900 / last deploy 3797e1c | coffee / isolated guest | 1440×900 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/COFFEE-GUEST-HYDRATED-MENU-VIEWPORT-D.png` |
+| DEL-MENU-PROD-XS | DEL-MENU | capture b328900 / last deploy 3797e1c | delivery / isolated guest | 320×740 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/DELIVERY-GUEST-HYDRATED-MENU-VIEWPORT-XS.png` |
+| DEL-MENU-PROD-M | DEL-MENU | capture b328900 / last deploy 3797e1c | delivery / isolated guest | 390×844 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/DELIVERY-GUEST-HYDRATED-MENU-VIEWPORT-M.png` |
+| DEL-MENU-PROD-T | DEL-MENU | capture b328900 / last deploy 3797e1c | delivery / isolated guest | 768×1024 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/DELIVERY-GUEST-HYDRATED-MENU-VIEWPORT-T.png` |
+| DEL-MENU-PROD-D | DEL-MENU | capture b328900 / last deploy 3797e1c | delivery / isolated guest | 1440×900 | hydrated first viewport | Visual UX Baseline #46286440684, production | baseline | `artifacts/visual-audit/DELIVERY-GUEST-HYDRATED-MENU-VIEWPORT-D.png` |
+
+Compact-landscape supplements were also captured at 844×390 and 1024×390 for both brands. Their category capsule is fixed at the bottom; the first product title/description remain above it, while deeper card controls are reached by scrolling. See `tests/menu-header-rail-layout.spec.js` and `tests/mobile-bottom-category-rail.spec.js`. The production screenshots are stored in artifact [run #46286440684](https://github.com/h0wller/zerno-app/actions/runs/46286440684/artifacts/15320352005).
+
 Suggested filename: `<screenshot-id>__<commit-short>__<state>.png`.
 
 ## Score register
 
-One row per screen and viewport. Fill scores only after inspecting the matching screenshot. The register covers all 56 screen/viewport combinations. Rows with inspected screenshots carry provisional scores; all others remain unassessed. Do not substitute CI pass/fail for visual review.
+One row per screen and viewport. The eight `COF-MENU` / `DEL-MENU` rows below are the visually inspected production baseline from run #46286440684; they supersede the earlier supporting/test-server values in the historical section above. Other screen/state rows remain unassessed. Do not substitute CI pass/fail for visual review.
 
 | Screen ID | Viewport | Hierarchy | Composition | Typography | Navigation | Actions | Density | Responsive/a11y | Total /10 | Critical finding |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
@@ -159,10 +170,10 @@ One row per screen and viewport. Fill scores only after inspecting the matching 
 | COF-HOME | M | — | — | — | — | — | — | — | — | Not assessed |
 | COF-HOME | T | — | — | — | — | — | — | — | — | Not assessed |
 | COF-HOME | D | — | — | — | — | — | — | — | — | Not assessed |
-| COF-MENU | XS | 8 | 7 | 8 | 7.5 | 7.5 | 7 | 7 | 7.5 | Ticker is an intended marquee; support/chat crowded the next card in the pre-#167 capture; test media are placeholders |
-| COF-MENU | M | 8 | 7 | 8 | 7.5 | 7 | 7 | 6.5 | 7.4 | Ticker clips horizontally; support/chat FAB crowds second card media |
-| COF-MENU | T | 8.5 | 8 | 8.3 | 8 | 7.5 | 8 | 7.8 | 8.1 | Ticker is an intended looping marquee, not static truncation |
-| COF-MENU | D | 8.5 | 6.5 | 8.2 | 7.5 | 7 | 7 | 7 | 7.5 | Bonus sign-up card visible; quiet area below is not yet confirmed as a defect |
+| COF-MENU | XS | 8 | 7.5 | 7.5 | 7.5 | 8 | 7.5 | 7.5 | 7.7 | Production image, first card and category rail inspected; search placeholder is compact at 320px but remains usable |
+| COF-MENU | M | 8.5 | 8 | 8 | 8 | 8 | 7.5 | 8 | 8.1 | Production hydrated menu inspected; header/search, cards and fixed dock are clear, no support/search collision |
+| COF-MENU | T | 8.5 | 8 | 8.5 | 8 | 8 | 8 | 8 | 8.2 | Two-column catalog is balanced; fixed dock overlays only the next row at the viewport edge |
+| COF-MENU | D | 8.5 | 8 | 8.5 | 8 | 8 | 7.5 | 8 | 8.1 | Three catalog columns plus the separate profile sign-in panel; no confirmed defect in the open whitespace |
 | COF-ITEM | XS | — | — | — | — | — | — | — | — | Not assessed |
 | COF-ITEM | M | — | — | — | — | — | — | — | — | Not assessed |
 | COF-ITEM | T | — | — | — | — | — | — | — | — | Not assessed |
@@ -187,10 +198,10 @@ One row per screen and viewport. Fill scores only after inspecting the matching 
 | DEL-HOME | M | — | — | — | — | — | — | — | — | Not assessed |
 | DEL-HOME | T | — | — | — | — | — | — | — | — | Not assessed |
 | DEL-HOME | D | — | — | — | — | — | — | — | — | Not assessed |
-| DEL-MENU | XS | 8 | 6.5 | 7.5 | 6.5 | 5 | 6.5 | 5 | 6.6 | Support/chat FAB (#chatFab) overlaps Add area; top filter chips are cut off |
-| DEL-MENU | M | 8 | 6.5 | 7.5 | 6.5 | 5 | 6.5 | 5.5 | 6.6 | Support/chat FAB (#chatFab) covered Add in pre-#167 capture; ingredient filters are horizontally scrollable and ticker is an intended marquee |
-| DEL-MENU | T | — | — | — | — | — | — | — | — | Not assessed |
-| DEL-MENU | D | 8.5 | 7.2 | 8 | 7.5 | 8 | 7 | 7.5 | 7.8 | Profile sign-in card visible; desktop ingredient filters clip; category rail and ingredient filters are not duplicates |
+| DEL-MENU | XS | 8 | 7.5 | 7.5 | 7 | 7.5 | 7.5 | 7 | 7.5 | First card and option controls are legible; ingredient filters intentionally scroll horizontally; Add action sits below the first viewport at 320px |
+| DEL-MENU | M | 8.5 | 8 | 8 | 8 | 8.5 | 8 | 8 | 8.2 | First pizza card exposes all size/crust choices and Add CTA; support action is in the toolbar and no longer covers the card action |
+| DEL-MENU | T | 8.5 | 8 | 8 | 8 | 8.5 | 8 | 8 | 8.2 | Two-column catalog; first-row options and Add buttons are visible; bottom rail covers only the following row at the fold |
+| DEL-MENU | D | 8.5 | 8 | 8.5 | 7.5 | 8.5 | 8 | 8 | 8.2 | Three product columns plus profile sign-in panel; ingredient-filter row has a visible horizontal-scroll cue; page width does not overflow |
 | DEL-ITEM | XS | — | — | — | — | — | — | — | — | Not assessed |
 | DEL-ITEM | M | — | — | — | — | — | — | — | — | Not assessed |
 | DEL-ITEM | T | — | — | — | — | — | — | — | — | Not assessed |
@@ -246,9 +257,20 @@ Do not label a code smell or DOM scrape oddity as a UX defect without user-visib
 - A dedicated Playwright capture lane should create deterministic, isolated guest contexts for both brands, capture first paint and hydrated states, emit screenshot metadata and JSON score-register rows, and upload PNGs as a named artifact. Staff capture remains a separate later workflow.
 - No local browser/DevTools access is required from the user when GitHub Actions can run the capture. Do not imply a local interactive browser is attached when it is not.
 
+### Production capture — 2026-11-29
+
+- Workflow: [Visual UX Baseline #46286440684](https://github.com/h0wller/zerno-app/actions/runs/46286440684), `workflow_dispatch`, branch `pizza`, harness SHA `b328900bd5017c26e336b63ad4451816652bbed4`.
+- Production URL: `https://friday.andcoffee.online`; manifest timestamp `2026-11-29T16:55:16Z`; device scale factor 1.
+- Exact Playwright result: **62 passed, 0 failed, 0 flaky** in 1.7 minutes. Capture job and artifact upload both succeeded.
+- Artifact: [visual-ux-baseline-46286440684](https://github.com/h0wller/zerno-app/actions/runs/46286440684/artifacts/15320352005), 30,048,989 bytes, 115 PNG files, 61 manifest records plus `manifest.json`. The run checked out the merged test harness; the latest recorded successful deployment remains run #46276073864 at app SHA `3797e1cb805bb4052a97fcfd95c71101b06c8719`. PR #406 only changed the test helper, so it did not require a production deployment.
+- The eight hydrated menu first-viewport PNGs at 320×740, 390×844, 768×1024 and 1440×900 were opened and visually reviewed for both brands. These eight rows are now the production baseline scores above. Cold first-viewport frames and extended viewports (including 844×390 / 1024×390) were also captured; full-page captures with a `content-visibility` override are supplemental and were not scored as first-viewport evidence.
+- Findings: at standard portrait/tablet viewports the delivery first-card size/crust choices and Add action are visible at 390px and 768px; at 320px the first card's Add action falls below the initial viewport and requires a short scroll. The ingredient subfilter row is a horizontal scroller with an explicit edge cue, not document overflow. The support launcher remains in the search toolbar and does not obscure the product CTA. Coffee has no cart/Add controls by design. At 1440px the production grid correctly shows three columns; four columns are expected at 1600px+ and are covered by the desktop grid tests.
+- Compact landscape is deliberately denser: `160-11-canonical-grid-menu.css` reduces the media slot to 20px and keeps the first title/description above the fixed category capsule. Deeper card controls are reached by scrolling; the bottom-rail tests check the last card/CTA can clear the occupied rail. This is not being filed as an unintended overlap.
+- Other captured states are supporting evidence, not clean live-user production states: coffee loyalty/profile and delivery checkout use synthetic customer fixtures; registration/pending activation use mocked responses; admin search/promo screens mock staff APIs; order tracking uses a synthetic order and never submits an order. Do not assign these rows a production guest score from this run.
+
 ## Current baseline verdict
 
-**No numeric baseline score is assigned yet.** The current evidence collection includes successful CI runs and preliminary production scrapes, but not a fully isolated, pixel-inspected production screenshot set covering the agreed viewports and states. Numeric scores will be entered only after that screenshot set is available and inspected.
+**Partially accepted production baseline.** The hydrated guest menu for both brands has now been captured and visually inspected at the four agreed viewports; those eight production rows have numeric scores. The full 56-row screen/viewport register is not complete: detail, profile/loyalty, cart/checkout, registration, order and staff states still need distinct review, and fixture-driven states in this capture remain supporting evidence. Issue #164 stays open until the remaining screen inventory is reviewed and the prioritized findings are recorded.
 
 ## Guardrails
 
@@ -274,9 +296,9 @@ These items are tracked separately from the numeric production score register. A
 
 ### Still required for issue #164
 
-- [ ] Run the manual [Visual UX Baseline workflow](https://github.com/h0wller/zerno-app/actions/workflows/visual-ux-baseline.yml) on `pizza` with the default production URL `https://friday.andcoffee.online`. The workflow is `workflow_dispatch` only.
-- [ ] Retrieve and inspect every required production PNG for coffee and delivery, cold and hydrated, at 320×740, 390×844, 768×1024 and 1440×900. Include the relevant item, cart, checkout, profile/loyalty and order states.
-- [ ] Record exact production URL/build, capture time, viewport, scale factor, role/auth state and screenshot IDs; inspect the actual PNG pixels before changing any score.
-- [ ] Keep all numeric production scores pending until that evidence is inspected. Test-server scores and Chromium device emulation remain supporting/preliminary evidence, not a production baseline.
+- [x] Run the manual [Visual UX Baseline workflow](https://github.com/h0wller/zerno-app/actions/runs/46286440684) on `pizza` after merge #406.
+- [x] Capture and inspect the hydrated coffee and delivery menu first viewport at 320×740, 390×844, 768×1024 and 1440×900; record the eight screenshot IDs and production scores above.
+- [x] Record URL, manifest timestamp, harness SHA, last recorded deployed-app SHA, viewport, scale factor and isolated guest state.
+- [ ] Review the remaining inventory (item detail, profile/loyalty, delivery cart/checkout/order and staff screens) as separate states. Fixture-driven profile, registration, checkout, admin and order screenshots from run #46286440684 are supporting evidence, not authenticated live-user baselines.
+- [ ] Publish and prioritize the complete findings ledger; keep unreviewed screen/viewport score rows pending.
 - [ ] Re-capture and visually inspect native iOS/Telegram states only on real clients; that platform acceptance is tracked independently in [issue #231](https://github.com/h0wller/zerno-app/issues/231).
-
