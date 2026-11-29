@@ -1137,6 +1137,9 @@ for (const viewport of [
     }
     await checkout.scrollIntoViewIfNeeded();
     await expect(page.locator('#checkoutBtn')).toBeVisible();
+    // A just-added item emits a short-lived toast. Let the owner dismiss it
+    // naturally so the checkout frame records the stable form, not feedback UI.
+    await expect(page.locator('#toasts .toast')).toHaveCount(0, { timeout: 9000 });
     await page.evaluate(async () => {
       if (document.fonts?.ready) await document.fonts.ready;
     });
@@ -1214,7 +1217,7 @@ for (const viewport of [
       slot: 'asap',
       eta: '+20 минут',
       fee: 200,
-      total: 935,
+      total: 985,
       pay: 'cash',
       gifts: [{ name: 'Соус чесночный', qty: 1 }],
       items: [{
@@ -1223,7 +1226,7 @@ for (const viewport of [
         opt: '35 см, пышное',
         price: 735,
         qty: 1,
-        modifiers: [{ id: 'visual-cheese', name: 'Дополнительный сыр', price: 0 }],
+        modifiers: [{ id: 'visual-cheese', name: 'Дополнительный сыр', price: 50 }],
       }],
     }));
 
@@ -1232,6 +1235,9 @@ for (const viewport of [
     await expect(modal).toContainText('Заказ #9001');
     await expect(modal).toContainText('Курьер выехал');
     await expect(modal).toContainText('+20 минут');
+    await expect(modal).toContainText('Дополнительный сыр');
+    await expect(modal).toContainText('50 ₽');
+    await expect(modal).toContainText('985 ₽');
 
     const screenshot = await capture(page, {
       brand: 'delivery',
