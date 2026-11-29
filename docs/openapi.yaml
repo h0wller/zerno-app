@@ -2273,3 +2273,150 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/admin/reviews:
+    get:
+      tags: [Admin]
+      summary: Список отзывов по выполненным заказам
+      description: >-
+        Только adminGuard. Возвращает отзывы, фильтры и статистику. Сводная
+        оценка учитывает только is_valid=1 и is_counted=1; неподходящие для
+        статистики записи при этом остаются видимыми владельцу.
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: to
+          schema: { type: string, format: date }
+        - in: query
+          name: rating
+          description: '1–5 — точная оценка; negative — оценки 1 или 2.'
+          schema: { type: string, enum: ['1','2','3','4','5',negative] }
+        - in: query
+          name: brand
+          schema: { type: string, enum: [coffee, delivery] }
+        - in: query
+          name: beforeAt
+          description: Timestamp предыдущей страницы из nextCursor
+          schema: { type: string, format: date-time }
+        - in: query
+          name: beforeId
+          description: ID предыдущей записи из nextCursor
+          schema: { type: string }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 25 }
+      responses:
+        '200':
+          description: Список отзывов, агрегаты и курсор следующей страницы
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reviews, summary, hasMore, nextCursor]
+                properties:
+                  reviews:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, order_id, order_no, customer_id, brand, rating, rating_at, state, is_valid, is_counted, hasComment]
+                      properties:
+                        id: { type: string }
+                        order_id: { type: string }
+                        order_no: { type: integer }
+                        customer_id: { type: string }
+                        brand: { type: string, enum: [coffee, delivery] }
+                        rating: { type: integer, minimum: 1, maximum: 5 }
+                        comment: { type: string, nullable: true }
+                        rating_at: { type: string, format: date-time }
+                        state: { type: string }
+                        is_valid: { type: integer, enum: [0, 1] }
+                        is_counted: { type: integer, enum: [0, 1] }
+                        hasComment: { type: boolean }
+                        order_created: { type: string, nullable: true, format: date-time }
+                        order_status: { type: string, nullable: true }
+                        order_total: { type: integer, nullable: true }
+                        order_method: { type: string, nullable: true }
+                  summary:
+                    type: object
+                    required: [total, average, distribution, counted]
+                    properties:
+                      total: { type: integer }
+                      average: { type: number, nullable: true }
+                      distribution:
+                        type: object
+                        properties:
+                          '1': { type: integer }
+                          '2': { type: integer }
+                          '3': { type: integer }
+                          '4': { type: integer }
+                          '5': { type: integer }
+                      counted: { type: integer }
+                  hasMore: { type: boolean }
+                  nextCursor:
+                    type: object
+                    nullable: true
+                    properties:
+                      beforeAt: { type: string, format: date-time }
+                      beforeId: { type: string }
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/admin/reviews/{id}:
+    get:
+      tags: [Admin]
+      summary: Детали отзыва и связанного заказа
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Отзыв и безопасная проекция связанного заказа
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [review, order]
+                properties:
+                  review:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      order_id: { type: string }
+                      order_no: { type: integer }
+                      rating: { type: integer, minimum: 1, maximum: 5 }
+                      comment: { type: string, nullable: true }
+                      rating_at: { type: string, format: date-time }
+                      state: { type: string }
+                      is_valid: { type: integer, enum: [0, 1] }
+                      is_counted: { type: integer, enum: [0, 1] }
+                  order:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      no: { type: integer }
+                      created: { type: string, nullable: true, format: date-time }
+                      status: { type: string, nullable: true }
+                      method: { type: string, nullable: true }
+                      place: { type: string, nullable: true }
+                      address: { type: string, nullable: true }
+                      slot: { type: string, nullable: true }
+                      total: { type: integer, nullable: true }
+                      items: { type: array, items: { type: object, additionalProperties: true } }
+                      comment: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Отзыв не найден }
+        '500': { $ref: '#/components/responses/InternalServerError' }

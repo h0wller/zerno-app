@@ -32,6 +32,8 @@ import chatRouter from './server/routes/chat.js';
 import { createTgRouter } from './server/routes/tg.js';
 import pushRouter from './server/routes/push.js';
 import statsRouter from './server/routes/stats.js';
+import reviewsRouter from './server/routes/reviews.js';
+import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
 import { menuImageForResponse, menuImageSrcsetForResponse } from './server/utils/menu-image.js';
 
@@ -223,6 +225,7 @@ app.use(chatRouter);
 app.use(createTgRouter({ appKb }));
 app.use(pushRouter);
 app.use(statsRouter);
+app.use(reviewsRouter);
 
 // Liveness: preserve the existing contract while the process is alive.
 app.get('/api/health', (req, res) => res.json({ ok: true }));
@@ -469,6 +472,7 @@ const server = app.listen(PORT, HOST, async () => {
   try {
     await migrateBase64ImagesToWebP();
     startupState = 'ready';
+    startOrderReviewOutbox();
   } catch (err) {
     startupState = 'failed';
     console.error('[startup] API readiness blocked by migration failure');
@@ -477,6 +481,7 @@ const server = app.listen(PORT, HOST, async () => {
 });
 
 process.on('SIGTERM', () => {
+  stopOrderReviewOutbox();
   console.log('[srv] SIGTERM, корректно закрываюсь…');
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 3000);

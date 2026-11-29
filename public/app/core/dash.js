@@ -145,7 +145,10 @@ async function loadCoffeeStats(force = false) {
 }
 
 function setDashTab(tab) {
-  dashTab = tab === "delivery" ? "delivery" : "coffee";
+  const isOwner = document.documentElement.getAttribute("data-staff-role") === "admin";
+  dashTab = tab === "delivery" ? "delivery" : (tab === "reviews" && isOwner ? "reviews" : "coffee");
+  const reviewsTab = $("#dashReviewsTab");
+  if (reviewsTab) reviewsTab.hidden = !isOwner;
   document.querySelectorAll("#dashTabs [data-dtab]").forEach((button) => {
     const active = button.dataset.dtab === dashTab;
     button.classList.toggle("on", active);
@@ -156,6 +159,8 @@ function setDashTab(tab) {
   });
   if (dashTab === "coffee") {
     loadCoffeeStats();
+  } else if (dashTab === "reviews") {
+    if (typeof window.loadOrderReviews === "function") window.loadOrderReviews();
   } else if (window.ztBus) {
     window.ztBus.emit("dash:tab", "delivery");
   }
@@ -180,6 +185,8 @@ $("#dashToggle").onclick = async () => {
   syncOverlay();
   window.loadSubs();
   const initialTab = typeof window.brand !== "undefined" && window.brand === "delivery" ? "delivery" : "coffee";
+  const reviewsTab = $("#dashReviewsTab");
+  if (reviewsTab) reviewsTab.hidden = document.documentElement.getAttribute("data-staff-role") !== "admin";
   setDashTab(initialTab);
 };
 
@@ -191,6 +198,8 @@ if (window.ztBus) {
       Date.now() - coffeeLoadedAt > COFFEE_REFRESH_MS
     ) {
       loadCoffeeStats(true);
+    } else if ($("#dashModal").classList.contains("show") && dashTab === "reviews" && typeof window.loadOrderReviews === "function") {
+      window.loadOrderReviews(true);
     }
   });
 }

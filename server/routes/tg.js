@@ -14,6 +14,85 @@ import { createCustomer } from '../domain/customers.js';
 import { linkTelegram, findUniqueTelegramCustomer } from '../domain/telegram-link.js';
 import { nowISO } from '../utils/id-time.js';
 import { botIntent } from '../utils/bot-nlu.js';
+import {
+  applyOrderReviewRating,
+  beginOrderReviewComment,
+  skipOrderReviewComment,
+  saveOrderReviewComment,
+} from '../domain/order-reviews.js';
+
+function getUniqueCustomerByTelegram(telegramId) {
+  const result = findUniqueTelegramCustomer(db, telegramId);
+  if (!result.ok) {
+    console.error('[telegram] Duplicate Telegram ID detected; refusing ambiguous customer lookup.');
+    return null;
+  }
+  return result.customer;
+}
+
+function telegramBenefitsMessage(customer) {
+  let freeDeliveryCode = null;
+  let deliveryStatus = 'known';
+  try {
+    freeDeliveryCode = findFreeDeliveryCode(customer.id);
+  } catch (error) {
+    deliveryStatus = 'unknown';
+    console.error('[telegram] Failed to read personal delivery benefit status:', error.message);
+  }
+  return formatTelegramBenefitsMessage({ customer, freeDeliveryCode, deliveryStatus });
+}
+
+function welcomeKeyboard(c) {
+  const rows = [
+    [{ text: '☕ Кофейня — меню и штампы', web_app: { url: APP_URL + '/?src=tg&brand=coffee' } }],
+    [{ text: '🍕 Пятница — доставка',     web_app: { url: APP_URL + '/?src=tg&brand=delivery' } }],
+  ];
+  if (c) {
+    rows.push([
+      { text: '📦 Мои заказы',    web_app: { url: APP_URL + '/?src=tg&brand=delivery&tab=orders' } },
+      { text: '💬 Задать вопрос', callback_data: 'support_choose' },
+    ]);
+  } else {
+    rows.push([{ text: '🔗 Привязать номер', callback_data: 'link_phone' }]);
+  }
+  return { inline_keyboard: rows };
+}
+
+async function answerCallback(cbId, text = '') {
+  if (!cbId || !TG_TOKEN) return;
+  const body = { callback_query_id: cbId };
+  if (text) {
+    body.text = String(text).slice(0, 180);
+    body.show_alert = true;
+  }
+  await fetch(`https://api.telegram.org/bot${TG_TOKEN}/answerCallbackQuery`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+ server/routes/tg.js — module-08: Telegram bot webhook. */
+
+import { Router } from 'express';
+import { db } from '../db/connection.js';
+import { tgSend, escapeTelegramHtml, TG_TOKEN, TG_WEBHOOK_SECRET, APP_URL } from '../services/telegram.js';
+import { fmtPhone, ph10 } from '../utils/phone.js';
+import { otpStore, consumeOtp } from '../utils/otp.js';
+import { grantWelcome } from '../domain/loyalty.js';
+import { grantBonusDetailed, findFreeDeliveryCode, QR_SOURCE } from '../domain/bonuses.js';
+import { formatWelcomeBonusMessage } from '../domain/welcome-bonus-message.js';
+import { formatTelegramBenefitsMessage } from '../domain/telegram-benefits-message.js';
+import { cust, addHist, issueToken } from '../domain/helpers.js';
+import { createCustomer } from '../domain/customers.js';
+import { linkTelegram, findUniqueTelegramCustomer } from '../domain/telegram-link.js';
+import { nowISO } from '../utils/id-time.js';
+import { botIntent } from '../utils/bot-nlu.js';
+import {
+  applyOrderReviewRating,
+  beginOrderReviewComment,
+  skipOrderReviewComment,
+  saveOrderReviewComment,
+} from '../domain/order-reviews.js';
 
 function getUniqueCustomerByTelegram(telegramId) {
   const result = findUniqueTelegramCustomer(db, telegramId);
@@ -137,6 +216,84 @@ export function createTgRouter({ appKb }) {
     }
   }
 
+  async function handleOrderReviewCallback(callback, data, chatId) {
+    if (!data.startsWith('orv:') && !data.startsWith('orc:') && !data.startsWith('ors:')) return false;
+    const senderId = String(callback.from?.id || '');
+    const privateChat = callback.message?.chat?.type === 'private' &&
+      senderId && senderId === chatId;
+    if (!privateChat) {
+      await answerCallback(callback.id, 'Оценить заказ может только получатель этого сообщения.');
+      return true;
+    }
+
+    const ratingMatch = /^orv:([a-f0-9]{24}):([1-5])$/.exec(data);
+    if (ratingMatch) {
+      const [, token, value] = ratingMatch;
+      const result = applyOrderReviewRating(db, token, senderId, Number(value), new Date());
+      const feedback = {
+        forbidden: 'Эта оценка предназначена другому получателю.',
+        expired: 'Срок действия оценки истёк.',
+        already_rated: 'Оценка этого заказа уже сохранена. Спасибо!',
+        not_ready: 'Этот опрос больше недоступен.',
+        not_found: 'Опрос не найден или уже недоступен.',
+        invalid_rating: 'Выберите оценку от 1 до 5.',
+      };
+      if (result.status !== 'accepted') {
+        await answerCallback(callback.id, feedback[result.status] || 'Не удалось сохранить оценку.');
+        return true;
+      }
+
+      await answerCallback(callback.id, 'Спасибо за оценку!');
+      await tgSend(chatId,
+        'Спасибо за оценку! Хотите рассказать подробнее, что понравилось или что можно улучшить?',
+        {
+          inline_keyboard: [
+            [{ text: 'Написать комментарий', callback_data: 'orc:' + token }],
+            [{ text: 'Пропустить', callback_data: 'ors:' + token }],
+          ],
+        }
+      );
+      return true;
+    }
+
+    const commentMatch = /^orc:([a-f0-9]{24})$/.exec(data);
+    if (commentMatch) {
+      const result = beginOrderReviewComment(db, commentMatch[1], senderId, new Date());
+      const feedback = {
+        forbidden: 'Это действие доступно только получателю заказа.',
+        expired: 'Срок действия отзыва истёк.',
+        not_found: 'Опрос не найден.',
+        closed: 'Этот шаг уже завершён.',
+      };
+      if (result.status !== 'accepted') {
+        await answerCallback(callback.id, feedback[result.status] || 'Не удалось открыть поле комментария.');
+        return true;
+      }
+      await answerCallback(callback.id, 'Напишите сообщение в ответ этому боту.');
+      await tgSend(chatId, 'Напишите одним сообщением, что понравилось или что можно улучшить. Комментарий необязателен.');
+      return true;
+    }
+
+    const skipMatch = /^ors:([a-f0-9]{24})$/.exec(data);
+    if (skipMatch) {
+      const result = skipOrderReviewComment(db, skipMatch[1], senderId, new Date());
+      const feedback = {
+        forbidden: 'Это действие доступно только получателю заказа.',
+        expired: 'Срок действия отзыва истёк.',
+        not_found: 'Опрос не найден.',
+        closed: 'Этот шаг уже завершён.',
+      };
+      if (result.status !== 'skipped') {
+        await answerCallback(callback.id, feedback[result.status] || 'Не удалось завершить опрос.');
+        return true;
+      }
+      await answerCallback(callback.id, 'Спасибо! Оценка сохранена.');
+      await tgSend(chatId, 'Спасибо! Будем рады видеть вас снова.');
+      return true;
+    }
+    return false;
+  }
+
   async function sendOrdersInfo(targetChatId) {
     const c = getUniqueCustomerByTelegram(targetChatId);
     if (!c) {
@@ -166,7 +323,9 @@ export function createTgRouter({ appKb }) {
       var _kind = u.callback_query ? 'callback' : (u.message ? (u.message.contact ? 'contact' : 'message') : 'other');
       var _body = u.callback_query ? (u.callback_query.data || '') : (u.message ? (u.message.text || (u.message.contact ? 'phone' : '')) : '');
       // В логах не пишем номера телефонов: маскируем всё, что похоже на телефон.
-      const _safeBody = JSON.stringify(_body).replace(/\+?\d[\d\s()-]{8,}\d/g, '[phone]').slice(0, 200);
+      const _safeBody = JSON.stringify(_body)
+        .replace(/orv:[a-f0-9]{24}:[1-5]|orc:[a-f0-9]{24}|ors:[a-f0-9]{24}/g, '[order-review-callback]')
+        .replace(/\+?\d[\d\s()-]{8,}\d/g, '[phone]').slice(0, 200);
       console.log('[tg] in  kind=' + _kind + '  body=' + _safeBody + '  from=' + (u.message ? u.message.chat.id : (u.callback_query ? u.callback_query.from.id : '?')));
     } catch (e) {}
 
@@ -175,8 +334,9 @@ export function createTgRouter({ appKb }) {
       const cb = u.callback_query;
       const chatId = String(cb.message?.chat?.id || cb.from?.id || '');
       const data = String(cb.data || '');
-      await answerCallback(cb.id);
       if (!chatId) return;
+      if (await handleOrderReviewCallback(cb, data, chatId)) return;
+      await answerCallback(cb.id);
 
       if (data === 'bonus') {
         await sendBonusInfo(chatId);
@@ -219,6 +379,16 @@ export function createTgRouter({ appKb }) {
     if (!u.message) return;
     const chatId = String(u.message.chat.id);
     const text = String(u.message.text || '').trim();
+
+    const senderId = String(u.message.from?.id || '');
+    const privateMessage = String(u.message.chat?.type || '') === 'private' && senderId === chatId;
+    if (privateMessage && text && !text.startsWith('/')) {
+      const savedReview = saveOrderReviewComment(db, senderId, text, new Date());
+      if (savedReview.status === 'saved') {
+        await tgSend(chatId, 'Спасибо за отзыв! Мы передали его команде «Пятницы».');
+        return;
+      }
+    }
 
     if (text === 'link_phone' || text === 'bonus' || text === 'orders' ||
         text === 'support_choose' || text === 'support_delivery' || text === 'support_coffee') {

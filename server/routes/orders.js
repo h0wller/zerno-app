@@ -21,6 +21,7 @@ import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 import { parseOrderHistoryQuery, selectOrderHistory } from '../domain/order-history.js';
+import { createOrderReviewRequest } from '../domain/order-reviews.js';
 
 
 const ordersRouter = Router();
@@ -570,12 +571,29 @@ ordersRouter.get('/api/orders/history', dispatchGuard, (req, res) => {
 ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   const s = String(req.body.status || '');
   if (!ORDER_STATUS[s]) return res.status(400).json({ error: 'Неизвестный статус' });
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
-  if (!o) return res.status(404).json({ error: 'Заказ не найден' });
-  if (!canTransitionOrderStatus(o.status, s, o.method)) {
-    return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
-  }
-  db.prepare('UPDATE orders SET status=?, updated=? WHERE id=?').run(s, nowISO(), o.id);
+
+  const transition = db.transaction(() => {
+    const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+    if (!order) return { status: 404 };
+    if (!canTransitionOrderStatus(order.status, s, order.method)) return { status: 409 };
+
+    const updatedAt = nowISO();
+    const update = db.prepare(
+      'UPDATE orders SET status=?, updated=? WHERE id=? AND status=?'
+    ).run(s, updatedAt, order.id, order.status);
+    if (!update.changes) return { status: 409 };
+
+    const updatedOrder = { ...order, status: s, updated: updatedAt };
+    const review = s === 'done'
+      ? createOrderReviewRequest(db, updatedOrder, { now: new Date(updatedAt) })
+      : null;
+    return { status: 200, order: updatedOrder, review };
+  }).immediate();
+
+  if (transition.status === 404) return res.status(404).json({ error: 'Заказ не найден' });
+  if (transition.status === 409) return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
+
+  const o = transition.order;
   const isDone = s === 'done';
   const base = (typeof APP_URL !== 'undefined' && APP_URL) || (typeof WEBAPP_URL !== 'undefined' && WEBAPP_URL) || 'https://friday.andcoffee.online';
   const doneKb = {
@@ -588,9 +606,18 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   const msgTitle = isDone ? '' : ('🍕 Заказ #' + o.no);
   const statusLine = ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + o.addr : '');
   const msgHtml = isDone
-    ? ('🏁 <b>Заказ #' + o.no + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕\nБудем рады вашему отзыву или новому заказу 👇')
+    ? ('🏁 <b>Заказ #' + o.no + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
+      (transition.review?.state === 'queued'
+        ? '\n\nОтдельно пришлём короткий запрос оценки в Telegram.'
+        : '\nБудем рады вашему отзыву или новому заказу 👇'))
     : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(o.addr) : ''));
-  sendPush(o.cid, { title: msgTitle, text: telegramHtmlToPlainText(msgHtml || statusLine), html: msgHtml || statusLine }, kb);
+
+  sendPush(o.cid, {
+    title: msgTitle,
+    text: telegramHtmlToPlainText(msgHtml || statusLine),
+    html: msgHtml || statusLine,
+    skipTelegram: isDone && transition.review?.state === 'queued',
+  }, kb);
   logEv(req.user.name, `заказ #${o.no} → ${s}`);
   res.json({ ok: true });
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getOrderReminderState, ORDER_REMINDER_THRESHOLDS_MS } from '../../server/domain/order-reminders.js';
+import { getOrderReminderState, ORDER_REMINDER_THRESHOLDS_MS } from '../../public/app/core/order-reminder-policy.js';
 
 const NOW = new Date('2026-11-29T12:00:00.000Z');
 
@@ -33,8 +33,8 @@ test('status-specific thresholds escalate gradually without changing the order',
 
 test('each operational stage has its own threshold', () => {
   assert.equal(getOrderReminderState(order({ status: 'accept', updated: '2026-11-29T11:54:00.000Z' }), NOW).level, 'overdue');
-  assert.equal(getOrderReminderState(order({ status: 'cook', updated: '2026-11-29T11:30:00.000Z' }), NOW).level, 'soon');
-  assert.equal(getOrderReminderState(order({ status: 'way', updated: '2026-11-29T11:20:00.000Z' }), NOW).level, 'soon');
+  assert.equal(getOrderReminderState(order({ status: 'cook', updated: '2026-11-29T11:40:00.000Z' }), NOW).level, 'soon');
+  assert.equal(getOrderReminderState(order({ status: 'way', updated: '2026-11-29T11:24:00.000Z' }), NOW).level, 'soon');
 });
 
 test('future preorders do not become overdue before the start of their slot', () => {

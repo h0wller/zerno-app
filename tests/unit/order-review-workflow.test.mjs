@@ -32,7 +32,7 @@ const now = new Date('2026-11-29T12:00:00.000Z');
 function order(overrides = {}) {
   return {
     id: 'order-1', no: 41, cid: 'customer-1', status: 'done',
-    by_staff: 0, items: '[{"id":"pizza","qty":1}]', total: 1000,
+    by_staff: 0, items: '[{"id":"pizza","name":"Пицца","qty":1}]', total: 1000,
     ...overrides,
   };
 }
@@ -108,5 +108,14 @@ test('comment can only be submitted after explicit opt-in, and can be skipped', 
     .run(now.toISOString());
   assert.equal(beginOrderReviewComment(db, '3'.repeat(24), '70001', now).status, 'accepted');
   assert.equal(skipOrderReviewComment(db, '3'.repeat(24), '70001', now).status, 'skipped');
+  db.close();
+});
+
+test('a customer can rate a message delivered before the server recorded an uncertain response', () => {
+  const db = setup();
+  createOrderReviewRequest(db, order(), { now, token: '4'.repeat(24) });
+  db.prepare("UPDATE order_reviews SET state='uncertain' WHERE order_id='order-1'").run();
+  assert.equal(applyOrderReviewRating(db, '4'.repeat(24), '70001', 5, now).status, 'accepted');
+  assert.equal(db.prepare('SELECT rating,state FROM order_reviews WHERE order_id=?').get('order-1').state, 'comment_prompt');
   db.close();
 });

@@ -137,3 +137,11 @@
 - просмотр CI screenshots/report, если сценарий их прикладывает
 
 Не ослаблять assertions для сокрытия layout regressions. Визуальное изменение принимается только после сравнения screenshot states и review фактического responsive поведения.
+
+
+### Диспетчерские напоминания и отзывы заказов
+
+- `orders.js` остаётся единственным владельцем очереди `#ordersList` и панели `#dispatchAttentionBar`; компонентные стили загружаются scoped-файлом `dispatch-reviews.css`, а не из critical CSS.
+- Таймерная политика клиентского представления находится в `core/order-reminder-policy.js`, серверный доменный аналог — `server/domain/order-reminders.js`; пороги и правила предзаказа должны оставаться синхронными.
+- `core/dash-reviews.js` владеет только pane `#dashReviews` и диалогом заказа внутри общего `#dashModal`; `core/dash.js` владеет переключением вкладок.
+- Срочность обозначается текстом/значком и контуром карточки, без мигания. Проверять safe-area, overflow, клавиатурный фокус и hit-targets в dispatcher и dashboard на mobile/desktop.
