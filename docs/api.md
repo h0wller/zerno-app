@@ -123,9 +123,9 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/promo/info` | Проверить delivery-промокод для корзины доставки | Публичный; возвращает только активные коды с scope=delivery |
 | `GET /api/me/free-delivery` | Получить персональный одноразовый код бесплатной доставки; JSON `{ code: string | null }` | userGuard |
 | `GET /api/promos` | Список промокодов | adminGuard |
-| `POST /api/promos` | Создать промокод | adminGuard |
-| `POST /api/promos/:id/toggle` | Включить или выключить промокод | adminGuard |
-| `DELETE /api/promos/:id` | Удалить промокод | adminGuard |
+| `POST /api/promos` | Создать промокод; JSON `{ ok: true }` | adminGuard |
+| `POST /api/promos/:id/toggle` | Включить или выключить промокод; JSON `{ ok: true }` | adminGuard |
+| `DELETE /api/promos/:id` | Удалить промокод; JSON `{ ok: true }` | adminGuard |
 | `GET /api/admin/bonuses` | Настройки бонусов регистрации, QR и установки | adminGuard |
 | `PUT /api/admin/bonuses` | Сохранить настройки бонусов | adminGuard |
 | `POST /api/bonus/install` | Однократное начисление бонуса установки | userGuard |
