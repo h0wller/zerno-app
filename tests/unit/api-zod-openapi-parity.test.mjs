@@ -6,6 +6,7 @@ import { parseDocument } from 'yaml';
 import {
   RegisterSchema,
   LoginSchema,
+  SetupPinSchema,
 } from '../../server/middleware/validate.js';
 
 const openapi = parseDocument(
@@ -50,6 +51,12 @@ test('registration OpenAPI request preserves Zod string constraints', () => {
 test('login OpenAPI request preserves Zod string constraints', () => {
   assertDocumentedStringConstraints('/api/auth/login', LoginSchema, {
     phone: ['minLength'],
+    pin: ['pattern'],
+  });
+});
+
+test('first-time PIN setup OpenAPI request preserves the Zod PIN format', () => {
+  assertDocumentedStringConstraints('/api/auth/setup-pin', SetupPinSchema, {
     pin: ['pattern'],
   });
 });
