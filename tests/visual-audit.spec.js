@@ -1281,3 +1281,87 @@ for (const viewport of [
     );
   });
 }
+
+
+// Guard the live order-tracking item layout: the modifier belongs below the
+// item title/options and must never collide with its amount at desktop widths.
+for (const brand of ['coffee', 'delivery']) {
+  for (const viewport of [
+    { id: '390x844', width: 390, height: 844 },
+    { id: '1440x900', width: 1440, height: 900 },
+  ]) {
+    test(`visual audit: ${brand} tracking modifier row geometry ${viewport.id}`, async ({ page }) => {
+      await page.route('**/api/orders/mine', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ orders: [] }),
+      }));
+
+      await prepareColdGuest(page, brand, viewport);
+      await waitForHydratedStorefront(page, brand);
+      await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+
+      const isPickup = brand === 'coffee';
+      await page.evaluate(({ isPickup }) => window.openOrderTrackModal({
+        id: 'visual-tracking-row-order',
+        no: isPickup ? 9101 : 9102,
+        status: isPickup ? 'cook' : 'way',
+        method: isPickup ? 'pickup' : 'delivery',
+        place: isPickup ? '' : 'Янтарный',
+        addr: isPickup ? '' : 'Советская, 12',
+        slot: 'asap',
+        eta: '+20 минут',
+        fee: isPickup ? 0 : 200,
+        total: isPickup ? 785 : 985,
+        pay: 'cash',
+        items: [{
+          id: 'visual-tracking-row-item',
+          name: 'Маргарита',
+          opt: '35 см, пышное',
+          price: 735,
+          qty: 1,
+          modifiers: [{ id: 'visual-tracking-row-extra', name: 'Дополнительный сыр', price: 50 }],
+        }],
+      }), { isPickup });
+
+      const modal = page.locator('#orderTrackModal');
+      await expect(modal).toHaveClass(/show/);
+      const itemRow = modal.locator('.ot-item-row').first();
+      const modifier = itemRow.locator('.ot-item-modifier');
+      await expect(modifier).toHaveText(/Дополнительный сыр/);
+
+      const geometry = await itemRow.evaluate((row) => {
+        const description = row.querySelector(':scope > span');
+        const amount = row.querySelector(':scope > b');
+        const modifierElement = row.querySelector('.ot-item-modifier');
+        const descriptionRect = description.getBoundingClientRect();
+        const amountRect = amount.getBoundingClientRect();
+        return {
+          modifierDisplay: getComputedStyle(modifierElement).display,
+          descriptionWidth: description.clientWidth,
+          descriptionScrollWidth: description.scrollWidth,
+          descriptionRight: descriptionRect.right,
+          amountLeft: amountRect.left,
+          horizontalGap: amountRect.left - descriptionRect.right,
+        };
+      });
+
+      // A modifier is its own second line; the price keeps a dedicated column.
+      expect(geometry.modifierDisplay).toBe('block');
+      expect(geometry.descriptionWidth).toBeGreaterThan(0);
+      expect(geometry.descriptionScrollWidth).toBeLessThanOrEqual(geometry.descriptionWidth);
+      expect(geometry.horizontalGap).toBeGreaterThanOrEqual(8);
+
+      const screenshot = await capture(page, {
+        brand,
+        viewport,
+        state: 'order-tracking-modifier-row',
+        role: 'guest-order-fixture',
+      });
+      fs.writeFileSync(
+        path.join(OUT, `tracking-modifier-row-${brand}-${viewport.id}.json`),
+        JSON.stringify({ screenshot, role: 'guest-order-fixture', geometry }, null, 2)
+      );
+    });
+  }
+}
