@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { findCustomerPhoneMatches } from '../../server/domain/customers.js';
+import { findCustomerPhoneMatches } from '../../server/domain/customer-phone-lookup.js';
 
 function createDatabase() {
   const database = new Database(':memory:');
