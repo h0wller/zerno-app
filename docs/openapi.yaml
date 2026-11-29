@@ -116,7 +116,7 @@ components:
       properties:
         id: { type: string }
         code: { type: string }
-        kind: { type: string, description: stamp, free, freeship, percent, money or other configured promo kind }
+        kind: { type: string, description: 'Promo kind as stored in the database; includes stamp, free, freeship, percent and money' }
         value: { type: number }
         active: { type: integer, enum: [0, 1] }
         expires: { type: string, nullable: true, format: date-time }
