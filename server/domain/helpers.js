@@ -7,15 +7,57 @@ export const item = r => ({ id: r.id, cat: r.cat, e: r.e, name: r.name, desc: r.
   comp: JSON.parse(r.comp || '[]'), vol: r.vol, price: r.price, tag: r.tag,
   coffee: r.coffee, on: r.is_on, img: r.img, section: r.section || 'coffee', opts: JSON.parse(r.opts || '[]') });
 
-export const cust = c => ({
+const customerView = (c, history) => ({
   id: c.id, name: c.name, phone: c.phone, stamps: c.stamps, free: c.free,
   cups: c.cups, qr: c.qr, role: c.role || 'guest',
   verified: c.verified ? 1 : 0, welcome: c.welcome ? 1 : 0,
   tg: c.tg ? 1 : 0,
   notify_tg: c.notify_tg !== 0 ? 1 : 0,
   notify_web: c.notify_web !== 0 ? 1 : 0,
-  history: db.prepare('SELECT ts,a,by FROM history WHERE cid=? ORDER BY id DESC LIMIT 10').all(c.id)
+  history
 });
+
+export const cust = c => customerView(
+  c,
+  db.prepare('SELECT ts,a,by FROM history WHERE cid=? ORDER BY id DESC LIMIT 10').all(c.id)
+);
+
+// Batch histories for search result sets. A window rank preserves the exact
+// "10 newest rows per customer" contract without loading older history rows.
+export const custMany = customers => {
+  if (!customers.length) return [];
+
+  const histories = new Map();
+  const batchSize = 500; // Stay below SQLite's conservative 999 bind-parameter limit.
+
+  for (let offset = 0; offset < customers.length; offset += batchSize) {
+    const batch = customers.slice(offset, offset + batchSize);
+    const ids = batch.map(customer => customer.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT cid, ts, a, by
+      FROM (
+        SELECT cid, ts, a, by,
+          ROW_NUMBER() OVER (PARTITION BY cid ORDER BY id DESC) AS history_rank
+        FROM history
+        WHERE cid IN (${placeholders})
+      )
+      WHERE history_rank <= 10
+      ORDER BY cid ASC, history_rank ASC
+    `).all(...ids);
+
+    for (const row of rows) {
+      let customerHistory = histories.get(row.cid);
+      if (!customerHistory) {
+        customerHistory = [];
+        histories.set(row.cid, customerHistory);
+      }
+      customerHistory.push({ ts: row.ts, a: row.a, by: row.by });
+    }
+  }
+
+  return customers.map(customer => customerView(customer, histories.get(customer.id) || []));
+};
 
 export const addHist = (cid, a, by) => db.prepare('INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)').run(cid, nowISO(), a, by);
 

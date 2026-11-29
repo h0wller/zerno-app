@@ -48,6 +48,24 @@ test('dispatcher cards render one cancel action for active orders and none for t
   await expect(active.getByRole('button', { name: /Отменить/ })).toHaveCount(1);
   await expect(active.locator('[data-os="accept"]')).toHaveCount(1);
   await expect(active.locator('[data-os="done"]')).toHaveCount(1);
+  await expect(active.locator('[data-dly="15"]')).toBeVisible();
+  await expect(active.locator('[data-dly="30"]')).toBeVisible();
+
+  let cancelRequests = 0;
+  await page.route('**/api/orders/active-order/status', route => {
+    cancelRequests += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+  });
+  page.once('dialog', dialog => dialog.dismiss());
+  await active.locator('[data-os="cancel"]').click();
+  await expect.poll(() => cancelRequests).toBe(0);
+
+  page.once('dialog', dialog => {
+    expect(dialog.message()).toContain('#51');
+    return dialog.accept();
+  });
+  await active.locator('[data-os="cancel"]').click();
+  await expect.poll(() => cancelRequests).toBe(1);
 
   await expect(cancelled).toBeVisible();
   await expect(cancelled.locator('.ocStatus')).toContainText('Отменён');

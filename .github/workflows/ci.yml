@@ -27,6 +27,12 @@ jobs:
         run: npm ci
       - name: Run Static Audits & Linters
         run: npm run check && npm run pretest && npm run lint:code && npm run lint:dup && npm run lint:dead && npm run lint:layers
+      - name: Benchmark staff customer exact-phone lookup
+        run: npm run benchmark:staff-customers
+      - name: Run API contract guard
+        run: npm run audit:api-contract
+      - name: Validate OpenAPI specification
+        run: npm run validate:openapi
       - name: Run Contract Smoke Tests
         run: npm run smoke
 
@@ -295,7 +301,8 @@ jobs:
       - name: Capture deterministic visual audit screens
         run: npx playwright test tests/visual-audit.spec.js --project=chromium --workers=1
         env:
-          PORT: 3000
+          # Exercise the local Playwright port so absolute :3000 URLs cannot regress unnoticed.
+          PORT: 3100
       - name: Upload visual audit screens
         if: always()
         uses: actions/upload-artifact@v7
@@ -442,7 +449,7 @@ jobs:
 
             ready=0
             for attempt in $(seq 1 80); do
-              if curl -fsS "http://127.0.0.1:$port/api/health" >/dev/null; then
+              if curl -fsS "http://127.0.0.1:$port/api/ready" >/dev/null; then
                 ready=1
                 break
               fi

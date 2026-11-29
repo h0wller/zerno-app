@@ -159,13 +159,14 @@
 | --- | --- |
 | `server.js` | Express application, static assets and menu routes; for `GET /` with an explicit `brand=coffee` / `brand=delivery` or deterministic `lighthouse=1` / `clean=1` audit input, emits a document-level `Link` preload for the first active image in the initial visible category (coffee / pizza); only local `/media/dishes/` assets, with responsive image parameters when available |
 | `server/routes/*` | auth, staff, promos, orders, chat, tg (webhook-бот), push, stats |
+| `server/domain/customer-phone-lookup.js` | Read-only exact-phone customer matching for cashier guest reuse; indexed `phone10` rows plus canonicalized legacy `NULL` fallback, preserves duplicate detection and row order | `findCustomerPhoneMatches(database, phoneDigits)` |
 | `server/domain/*` | customers, loyalty (штампы/подарки), `coffee-stats.js` (агрегация месячных списаний по часовому поясу кофейни), helpers, валидация адреса |
 | `server/utils/session-policy.js` | Единая политика абсолютного TTL пользовательских bearer-сессий; используется выпуском токенов и миграцией SQLite | `USER_SESSION_TTL_MS` |
 | `server/utils/auth-rate-limits.js` + `server/utils/otp.js` | Persisted OTP send limits/cooldowns, rate-limit state and bounded in-memory OTP store; `server/routes/auth.js` owns request/verify endpoints | `getOtpSendState`, `recordOtpSend`, `otpStore`, `consumeOtp` |
 | `server/services/push.js` | Единый fan-out: Telegram HTML отдельно от plain text Web Push/FCM; возвращает per-channel фактический delivery status и удаляет истёкшие subscriptions | `sendPush(cid, { title, text, html }, markup?)`; legacy positional поддерживается временно |
 | `server/services/telegram.js` | Telegram Bot API; HTML escaping и plain-text fallback при ошибках parse entities/лимите длины | `tgSend`, `escapeTelegramHtml`, `telegramHtmlToPlainText` |
 | `server/services/fcm.js` | FCM отправка и очистка недействительных registration tokens | `sendFcm(cid, title, body)` |
-| `server/middleware/*` | Гарды ролей, security-заголовки, CORS, zod-валидация |
+| `server/middleware/*` | Role guards, security headers, CORS, Zod validation and `api-error-handler.js` (stable JSON 400/413/500 API error envelope) |
 | `server/db/*` | SQLite-коннект, схема+миграции, сид (меню/dmenu, VAPID) |
 
 ## Регламент изменений

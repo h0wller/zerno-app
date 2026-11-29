@@ -19,11 +19,14 @@
 
 | Метод и путь | Назначение | Доступ |
 |---|---|---|
-| `GET /api/health` | Health-check | Публичный |
+| `GET /api/health` | Liveness-check: `200 { ok: true }`, если HTTP-процесс отвечает | Публичный |
+| `GET /api/ready` | Readiness-check: `200 { ok: true }` после успешной стартовой миграции; до готовности или при её ошибке — `503 { ok: false }` с `Retry-After: 2` | Публичный |
 | `GET /api/config` | Публичный bootstrap-конфиг | Публичный |
 | `POST /api/clientlog` | Лог клиентских событий; тело до 4 KiB, до 60 запросов/минуту на эффективный IP (`429`, `Retry-After`) | Публичный |
 | `GET /api/tg/diag` | Диагностика Telegram webhook/Bot API | adminGuard |
 | `POST /api/tg/webhook` | Входящий Telegram webhook | Проверка webhook маршрутом |
+
+До готовности приложения все API-маршруты, кроме `/api/health` и `/api/ready`, возвращают `503 { ok: false }` и `Retry-After: 2`. Это состояние сохраняется при ошибке обязательной стартовой миграции; подробности причины остаются только в серверном логе.
 
 ## Авторизация и профиль
 
@@ -77,7 +80,7 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/orders` | Очередь заказов для персонала: без `status` — последние три дня; с `status` — до 50 заказов этого статуса без ограничения по дате | dispatchGuard (cashier, dispatch, admin); фильтры `status`, `staff`, `done` |
 | `GET /api/orders/mine` | История заказов текущего пользователя | userGuard |
 | `POST /api/orders/:id/status` | Изменить статус заказа | dispatchGuard |
-| `POST /api/orders/:id/delay` | Задержать один заказ | dispatchGuard |
+| `POST /api/orders/:id/delay` | Задержать активный заказ текущего дня по внутреннему ID записи (не по публичному номеру); обязательный `min` — целое число 1–180, `comment` необязателен (до 140 символов) | dispatchGuard |
 | `POST /api/orders/delay-all` | Задержать активные обычные заказы и предзаказы на сегодня (будущие предзаказы не затрагиваются); `min` — целое 1–180 | dispatchGuard |
 
 Заказ использует серверную идемпотентность через optional `client_order_id` и fingerprint запроса. Клиентская блокировка кнопки не заменяет серверную защиту. Идемпотентность создания заказа не означает exactly-once доставку внешних уведомлений. Записи позиций в `GET /api/orders/mine` дополнительно содержат `oi` — индекс выбранного варианта меню; у заказов, созданных до этого поля, клиент восстанавливает индекс по сохранённым названию/размеру/цене варианта.
@@ -151,6 +154,8 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/stats/redeems` | Списания бесплатных напитков за 30 дней по умолчанию; `?month=YYYY-MM` — календарный месяц в часовом поясе `Europe/Kaliningrad`, с разбивкой по напитку, дням и кассовым начислениям штампов | adminGuard |
 | `GET /api/stats/orders` | Статистика заказов | adminGuard |
 
+**JSON body parser.** Обычные API-маршруты используют общий лимит JSON-тела 10 MiB. Некорректный JSON возвращает HTTP 400 `{ error: "Некорректный JSON", code: "INVALID_JSON" }`; тело больше лимита — HTTP 413 `{ error: "Тело запроса слишком большое", code: "PAYLOAD_TOO_LARGE" }`. Сырой запрос и внутреннее сообщение парсера клиенту не возвращаются. Исключения с отдельными лимитами и локальными ответами — `POST /api/clientlog` (4 KiB) и `POST /api/menu/upload` (6 MiB).
+
 ## Сверка и ограничения
 
 - Старые пути `POST /api/auth/otp-send` и `POST /api/auth/otp-verify` отсутствуют. Для Telegram-регистрации используются `request-reg-otp` и `POST check-reg` с отдельным случайным `pollToken`; входной OTP отправляется через `request-otp` и проверяется в `POST /api/auth/login`.
@@ -158,3 +163,5 @@ SMS.ru остаётся подготовленным будущим платны
 - `POST /__test/otp` существует только при `NODE_ENV=test` и не должен считаться публичным API.
 - Краткая таблица не перечисляет все поля и коды ошибок. Для request/response схем используйте `docs/openapi.yaml`; при расхождении проверяйте `server.js` и `server/routes/*.js`.
 - Изменение любого маршрута требует обновить эту таблицу, OpenAPI и соответствующие contract tests в одном PR.
+
+**Unhandled API errors.** Unhandled exceptions from `/api/*` routes return HTTP 500 JSON `{ error: "Внутренняя ошибка сервера" }`. Internal exception messages and stack traces are logged server-side and are not returned to clients. Existing malformed/oversized JSON responses remain HTTP 400/413 with their stable error codes.

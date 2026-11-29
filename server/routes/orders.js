@@ -18,6 +18,7 @@ import {
   isWeekdayLunchDiscountActive,
 } from '../domain/delivery-hours.js';
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
+import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 
 
@@ -602,9 +603,15 @@ ordersRouter.post('/api/orders/:id/delay', dispatchGuard, (req, res) => {
   const min = parseDelayMinutes(req.body.min);
   if (min === null) return res.status(400).json({ error: 'Задержка должна быть от 1 до 180 минут' });
   const comment = String(req.body.comment || '').trim().slice(0, 140);
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id)
-    || db.prepare('SELECT * FROM orders WHERE no=?').get(+req.params.id || 0);
+  // The route contract accepts the opaque database ID only. Public order numbers
+  // are display identifiers and must never be used as a fallback lookup key.
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!o) return res.status(404).json({ error: 'Заказ не найден' });
+  const today = getDeliveryDays(new Date(), 1)[0]?.date;
+  const dayStart = getKaliningradDayStartIso(today);
+  if (!isDelayEligibleOrder(o, today, dayStart)) {
+    return res.status(409).json({ error: 'Заказ больше не доступен для изменения времени доставки' });
+  }
   db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
   sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));
   logEv(req.user.name, `заказ #${o.no} задержка +${min} мин`);
@@ -616,9 +623,11 @@ ordersRouter.post('/api/orders/delay-all', dispatchGuard, (req, res) => {
   if (min === null) return res.status(400).json({ error: 'Задержка должна быть от 1 до 180 минут' });
   const comment = String(req.body.comment || '').trim().slice(0, 140);
   const today = getDeliveryDays(new Date(), 1)[0]?.date;
-  const rows = today
-    ? db.prepare("SELECT * FROM orders WHERE status IN ('new','accept','cook','way') AND (is_preorder=0 OR preorder_date=?)").all(today)
-    : db.prepare("SELECT * FROM orders WHERE status IN ('new','accept','cook','way') AND is_preorder=0").all();
+  const dayStart = getKaliningradDayStartIso(today);
+  // Regular orders are eligible only when created today in Europe/Kaliningrad.
+  // Preorders are eligible only for today's delivery date, regardless of creation date.
+  // If the local date cannot be resolved, fail closed instead of touching historical orders.
+  const rows = selectDelayAllOrders(db, today, dayStart);
   for (const o of rows) {
     db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
     sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));

@@ -6,7 +6,9 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import '../fixtures/mock-telegram-fetch.mjs';
+import { pathToFileURL } from 'node:url';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -36,7 +38,7 @@ async function waitForServer() {
   while (Date.now() < deadline) {
     if (server.exitCode !== null) throw new Error(`Test server exited (code=${server.exitCode}, signal=${server.signalCode ?? 'none'}):\n${output}`);
     try {
-      const response = await fetch(`${base}/api/health`);
+      const response = await fetch(`${base}/api/ready`);
       if (response.ok) return;
     } catch {}
     await new Promise(resolve => setTimeout(resolve, 200));
@@ -58,6 +60,24 @@ async function api(route, body, token) {
   return { status: response.status, json };
 }
 
+
+
+function signTelegramInitData(userId, firstName = 'Consent Contract Guest') {
+  const fields = {
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify({ id: userId, first_name: firstName })
+  };
+  const dataCheckString = Object.entries(fields)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => key + '=' + value)
+    .join('\n');
+  const secret = createHmac('sha256', 'WebAppData')
+    .update('integration-test-bot-token')
+    .digest();
+  const hash = createHmac('sha256', secret).update(dataCheckString).digest('hex');
+  return new URLSearchParams({ ...fields, hash }).toString();
+}
+
 async function seedOtp(key, code, expiresInMs = 300000) {
   const result = await api('/__test/otp', { key, code, expiresInMs });
   assert.equal(result.status, 200, JSON.stringify(result.json));
@@ -77,7 +97,42 @@ async function webhook(payload) {
   return { status: response.status, json };
 }
 
+function capturedTelegramMessages() {
+  return output.split(/\r?\n/)
+    .filter(line => line.startsWith('[TG_MOCK]'))
+    .map(line => {
+      try { return JSON.parse(line.slice('[TG_MOCK]'.length)); } catch { return null; }
+    })
+    .filter(entry => entry?.method === 'sendMessage')
+    .map(entry => entry.payload);
+}
+
+async function waitForTelegramMessage(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const message = capturedTelegramMessages().find(predicate);
+    if (message) return message;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  throw new Error('Timed out waiting for Telegram message. Captured messages: ' +
+    JSON.stringify(capturedTelegramMessages()));
+}
+
 before(async () => {
+  // Start from a legacy customer schema to prove startup migration backfills phone10.
+  const legacyDb = new Database(dbPath);
+  legacyDb.exec(`
+    CREATE TABLE customers(
+      id TEXT PRIMARY KEY, name TEXT, phone TEXT UNIQUE,
+      stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
+      qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest'
+    );
+  `);
+  legacyDb.prepare(
+    'INSERT INTO customers(id,name,phone,created_at,role) VALUES(?,?,?,?,?)'
+  ).run('legacy-phone10-backfill', 'Legacy Phone Index', '8 999 555-12-34', '2026-10-01T00:00:00.000Z', 'guest');
+  legacyDb.close();
+
   server = spawn(process.execPath, ['server.js'], {
     cwd: root,
     env: {
@@ -85,7 +140,9 @@ before(async () => {
       NODE_ENV: 'test',
       PORT: String(port),
       DB_PATH: dbPath,
-      TELEGRAM_BOT_TOKEN: '',
+      TELEGRAM_BOT_TOKEN: 'integration-test-bot-token',
+      ZERNO_MOCK_TELEGRAM_FETCH: '1',
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=' + pathToFileURL(path.join(root, 'tests/fixtures/mock-telegram-fetch.mjs')).href].filter(Boolean).join(' '),
       PUBLIC_URL: '',
       TG_WEBHOOK_SECRET: 'integration-test-secret',
       TG_BOT_USERNAME: 'test_bot',
@@ -101,6 +158,11 @@ before(async () => {
   server.on('error', error => { output += `\nSpawn error: ${error.stack || error.message}`; });
   await waitForServer();
   inspectDb = new Database(dbPath);
+  assert.equal(
+    inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get('legacy-phone10-backfill')?.phone10,
+    '9995551234',
+    'startup migration must canonicalize pre-existing customer rows'
+  );
 });
 
 after(async () => {
@@ -257,8 +319,8 @@ test('pending guest activates through a one-time Telegram pairing link using the
   const enabledConfig = {
     days: 30,
     kinds: {
-      signup: { coffee: 10, delivery: 0, freeFirstDelivery: 0 },
-      qr: { coffee: 10, delivery: 0, freeFirstDelivery: 0 },
+      signup: { coffee: 10, delivery: 0, freeFirstDelivery: 1 },
+      qr: { coffee: 10, delivery: 0, freeFirstDelivery: 1 },
       install: { coffee: 0, delivery: 0, freeFirstDelivery: 0 }
     }
   };
@@ -352,6 +414,26 @@ test('pending guest activates through a one-time Telegram pairing link using the
     }
   });
   assert.equal(confirmed.status, 200);
+
+  const activationMessage = await waitForTelegramMessage(message => (
+    String(message.chat_id) === String(chatId) &&
+    /Номер подтверждён, профиль активирован/.test(message.text || '') &&
+    /Карта:/.test(message.text || '')
+  ));
+  assert.match(activationMessage.text, /🎁 Приветственный бонус начислен:/);
+  assert.match(activationMessage.text, /бесплатных кофе: <b>1<\/b>/);
+  assert.match(activationMessage.text, /Персональная бесплатная первая доставка доступна/);
+  assert.match(activationMessage.text, /подставит его автоматически/);
+  const returnMessage = await waitForTelegramMessage(message => (
+    String(message.chat_id) === String(chatId) && /Вернитесь в приложение/.test(message.text || '')
+  ));
+  const returnButton = returnMessage.reply_markup?.inline_keyboard?.[0]?.[0];
+  assert.equal(returnButton?.text, 'Вернуться в приложение');
+  const returnedUrl = new URL(returnButton.url);
+  assert.equal(returnedUrl.origin, 'https://friday.andcoffee.online');
+  assert.equal(returnedUrl.searchParams.get('brand'), 'delivery');
+  assert.equal(returnedUrl.searchParams.get('tab'), 'profile');
+  assert.equal(returnedUrl.hash, '#profile');
   const activationStateAfterContact = await api('/__test/otp/inspect', {
     key: 'tgactivate:' + activationToken
   });
@@ -516,6 +598,43 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   });
   assert.equal(confirmed.status, 200, JSON.stringify(confirmed.json));
 
+  // The real Telegram confirmation must describe the persisted grant and both brand benefits.
+  const registrationMessage = await waitForTelegramMessage(message => (
+    String(message.chat_id) === String(chatId) && /Профиль готов,/.test(message.text || '')
+  ));
+  assert.match(registrationMessage.text, /🎁 Приветственный бонус начислен:/);
+  assert.match(registrationMessage.text, /Карта: <b>0\/10<\/b> штампов/);
+  assert.match(registrationMessage.text, /бесплатных кофе: <b>1<\/b>/);
+  assert.match(registrationMessage.text, /Персональная бесплатная первая доставка доступна/);
+  assert.match(registrationMessage.text, /подставит его автоматически/);
+  const registrationReturnButton = registrationMessage.reply_markup?.inline_keyboard?.[0]?.[0];
+  assert.equal(registrationReturnButton?.text, 'Вернуться в приложение');
+  const registrationReturnUrl = new URL(registrationReturnButton.url);
+  assert.equal(registrationReturnUrl.origin, 'https://friday.andcoffee.online');
+  assert.equal(registrationReturnUrl.searchParams.get('brand'), 'coffee');
+  assert.equal(registrationReturnUrl.searchParams.get('tab'), 'profile');
+
+  const returningStart = await webhook({
+    message: { chat: { id: chatId, type: 'private' }, from: { id: chatId }, text: '/start' }
+  });
+  assert.equal(returningStart.status, 200);
+  const returningStartMessage = await waitForTelegramMessage(message => (
+    String(message.chat_id) === String(chatId) && /С возвращением,/.test(message.text || '')
+  ));
+  assert.match(returningStartMessage.text, /Карта: <b>0\/10<\/b> штампов/);
+  assert.match(returningStartMessage.text, /Персональная бесплатная первая доставка доступна/);
+
+  const returningBonus = await webhook({
+    message: { chat: { id: chatId, type: 'private' }, from: { id: chatId }, text: '/bonus' }
+  });
+  assert.equal(returningBonus.status, 200);
+  const returningBonusMessage = await waitForTelegramMessage(message => (
+    String(message.chat_id) === String(chatId) && /Ваши преимущества/.test(message.text || '')
+  ));
+  assert.match(returningBonusMessage.text, /Карта: <b>0\/10<\/b> штампов/);
+  assert.match(returningBonusMessage.text, /бесплатных кофе: <b>1<\/b>/);
+  assert.match(returningBonusMessage.text, /Персональная бесплатная первая доставка доступна/);
+
   const phoneLookup = await api('/api/auth/check-reg', { phone });
   assert.equal(phoneLookup.status, 400);
   assert.equal(phoneLookup.json.token, undefined);
@@ -558,6 +677,94 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   assert.equal(replayedPoll.status, 200);
   assert.equal(replayedPoll.json.confirmed, false);
   assert.equal(replayedPoll.json.token, undefined);
+});
+
+test('Telegram registration does not promise welcome benefits when the campaign is disabled', async () => {
+  const bonusKey = "SELECT value FROM meta WHERE key='bonus_cfg'";
+  const previousConfig = inspectDb.prepare(bonusKey).get();
+  const disabledConfig = {
+    days: 30,
+    kinds: {
+      signup: { coffee: 0, delivery: 0, freeFirstDelivery: 0 },
+      qr: { coffee: 0, delivery: 0, freeFirstDelivery: 0 },
+      install: { coffee: 0, delivery: 0, freeFirstDelivery: 0 }
+    }
+  };
+
+  try {
+    inspectDb.prepare(
+      "INSERT INTO meta(key,value) VALUES('bonus_cfg',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    ).run(JSON.stringify(disabledConfig));
+
+    const phone = '+7 900 000-01-18';
+    const returnTo = '/?brand=delivery&tab=profile#profile';
+    const requested = await api('/api/auth/request-reg-otp', {
+      name: 'Telegram No Welcome Bonus',
+      phone,
+      pin: '1357',
+      consent: true,
+      returnTo,
+      via: 'tg'
+    });
+    assert.equal(requested.status, 200, JSON.stringify(requested.json));
+
+    const botToken = new URL(requested.json.tgUrl).searchParams.get('start')?.replace(/^reg_/, '');
+    assert.match(botToken || '', /^[a-f0-9]{32}$/);
+    const chatId = 900000118;
+    const started = await webhook({
+      message: {
+        chat: { id: chatId, type: 'private' },
+        from: { id: chatId, first_name: 'Telegram No Welcome Bonus' },
+        text: '/start reg_' + botToken
+      }
+    });
+    assert.equal(started.status, 200);
+
+    const confirmed = await webhook({
+      message: {
+        chat: { id: chatId, type: 'private' },
+        from: { id: chatId, first_name: 'Telegram No Welcome Bonus' },
+        contact: { phone_number: phone, user_id: chatId }
+      }
+    });
+    assert.equal(confirmed.status, 200);
+
+    const registrationMessage = await waitForTelegramMessage(message => (
+      String(message.chat_id) === String(chatId) && /Профиль готов,/.test(message.text || '')
+    ));
+    assert.match(registrationMessage.text, /Приветственный бонус сейчас не начислен: эта возможность отключена/);
+    assert.match(registrationMessage.text, /Бесплатных кофе сейчас нет/);
+    assert.match(registrationMessage.text, /Персонального кода бесплатной доставки сейчас нет/);
+    assert.doesNotMatch(registrationMessage.text, /Персональная бесплатная первая доставка доступна/i);
+    assert.doesNotMatch(registrationMessage.text, /Приветственный бонус начислен:/);
+
+    const returnButton = registrationMessage.reply_markup?.inline_keyboard?.[0]?.[0];
+    assert.equal(returnButton?.text, 'Вернуться в приложение');
+    const returnedUrl = new URL(returnButton.url);
+    assert.equal(returnedUrl.origin, 'https://friday.andcoffee.online');
+    assert.equal(returnedUrl.searchParams.get('brand'), 'delivery');
+    assert.equal(returnedUrl.searchParams.get('tab'), 'profile');
+    assert.equal(returnedUrl.hash, '#profile');
+
+    const customer = inspectDb.prepare(
+      'SELECT id, verified, stamps, free FROM customers WHERE phone=?'
+    ).get(phone);
+    assert.equal(customer?.verified, 1);
+    assert.equal(customer?.stamps, 0);
+    assert.equal(customer?.free, 0);
+    assert.equal(inspectDb.prepare(
+      "SELECT COUNT(*) AS n FROM bonus_grants WHERE cid=? AND kind IN ('signup','qr')"
+    ).get(customer.id).n, 0);
+    assert.equal(inspectDb.prepare(
+      "SELECT COUNT(*) AS n FROM promos WHERE owner=? AND kind='freeship'"
+    ).get(customer.id).n, 0);
+  } finally {
+    if (previousConfig) {
+      inspectDb.prepare("UPDATE meta SET value=? WHERE key='bonus_cfg'").run(previousConfig.value);
+    } else {
+      inspectDb.prepare("DELETE FROM meta WHERE key='bonus_cfg'").run();
+    }
+  }
 });
 
 test('staff role activation fails closed when role secrets are missing or weak', async () => {
@@ -883,12 +1090,75 @@ test('cashier customer lookup matches full Russian phone in formatted and canoni
   assert.equal(guest.status, 200, JSON.stringify(guest.json));
   const id = guest.json.customer.id;
 
+  const columns = inspectDb.prepare('PRAGMA table_info(customers)').all().map(column => column.name);
+  assert.ok(columns.includes('phone10'), 'customers must persist the canonical phone digits');
+  assert.equal(inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get(id)?.phone10, '9118543045');
+
+  const phoneIndex = inspectDb.prepare('PRAGMA index_list(customers)').all()
+    .find(index => index.name === 'idx_customers_phone10');
+  assert.ok(phoneIndex, 'canonical customer phone must have a dedicated index');
+  const queryPlan = inspectDb.prepare('EXPLAIN QUERY PLAN SELECT id FROM customers WHERE phone10=?')
+    .all('9118543045').map(row => row.detail);
+  assert.ok(queryPlan.some(detail => detail.includes('idx_customers_phone10')), queryPlan.join('; '));
+
+  // Legacy/external SQLite writes may not populate phone10. The exact lookup
+  // must still canonicalize those rows and return every ambiguous duplicate.
+  inspectDb.prepare('INSERT INTO customers(id,name,phone) VALUES(?,?,?)')
+    .run('phone-search-legacy-a', 'Legacy Anna A', '8 911 854-30-45');
+  inspectDb.prepare('INSERT INTO customers(id,name,phone,phone10) VALUES(?,?,?,?)')
+    .run('phone-search-legacy-b', 'Legacy Anna B', '+7 900 000-00-99', '9000000099');
+  inspectDb.prepare('UPDATE customers SET phone=? WHERE id=?')
+    .run('9118543045', 'phone-search-legacy-b');
+  assert.equal(
+    inspectDb.prepare('SELECT phone10 FROM customers WHERE id=?').get('phone-search-legacy-b')?.phone10,
+    null,
+    'phone updates must invalidate the cached canonical digits'
+  );
+
+  const insertHistory = inspectDb.prepare('INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)');
+  for (let index = 0; index < 12; index += 1) {
+    insertHistory.run(id, '2026-11-28T10:00:' + String(index).padStart(2, '0') + '.000Z', 'Phone Search History ' + index, 'Cashier');
+  }
+
   for (const query of ['9118543045', '+7 911 854-30-45', '8 911 854-30-45']) {
     const response = await fetch(base + '/api/staff/customers?search=' + encodeURIComponent(query), {
       headers: { authorization: 'Bearer ' + admin.json.token }
     });
     assert.equal(response.status, 200, query);
     const result = await response.json();
-    assert.deepEqual(result.customers.map(customer => customer.id), [id], query);
+    assert.deepEqual(result.customers.map(customer => customer.id), [id, 'phone-search-legacy-a', 'phone-search-legacy-b'], query);
+    assert.equal(result.customers[0].history.length, 10, query);
+    assert.deepEqual(
+      result.customers[0].history.map(entry => entry.a),
+      Array.from({ length: 10 }, (_, offset) => 'Phone Search History ' + (11 - offset)),
+      query
+    );
   }
+});
+
+
+test('Telegram phone linking requires explicit consent and accepts true or numeric one', async () => {
+  const initData = signTelegramInitData(74001);
+  const phone = '+7 900 000-01-31';
+
+  const missingConsent = await api('/api/auth/tg-link', { initData, phone });
+  assert.equal(missingConsent.status, 400);
+  assert.match(missingConsent.json.error || '', /согласие/i);
+
+  const rejectedFalse = await api('/api/auth/tg-link', { initData, phone, consent: false });
+  assert.equal(rejectedFalse.status, 400);
+  assert.match(rejectedFalse.json.error || '', /согласие/i);
+
+  const acceptedTrue = await api('/api/auth/tg-link', { initData, phone, consent: true });
+  assert.equal(acceptedTrue.status, 200, JSON.stringify(acceptedTrue.json));
+  assert.equal(acceptedTrue.json.needBotConfirm, true);
+  assert.match(acceptedTrue.json.tgUrl || '', /^https:\/\/t\.me\//);
+
+  const numericOne = await api('/api/auth/tg-link', {
+    initData: signTelegramInitData(74002),
+    phone: '+7 900 000-01-32',
+    consent: 1
+  });
+  assert.equal(numericOne.status, 200, JSON.stringify(numericOne.json));
+  assert.equal(numericOne.json.needBotConfirm, true);
 });

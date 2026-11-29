@@ -20,8 +20,17 @@ test('OpenAPI documents Telegram registration and pending-profile activation con
   assert.ok(registrationProperties.pin);
   assert.ok(registrationProperties.consent);
   assert.ok(registrationProperties.returnTo);
-  assert.ok(registration.responses['200'].content['application/json'].schema.properties.expiresAt);
-  for (const status of ['400', '409', '429']) {
+  assert.deepEqual(registrationProperties.consent.oneOf, [
+    { type: 'boolean', enum: [true] },
+    { type: 'integer', enum: [1] },
+  ]);
+  const responseSchema = registration.responses['200'].content['application/json'].schema;
+  const telegramVariant = responseSchema.oneOf.find((variant) => variant.required.includes('expiresAt'));
+  const smsVariant = responseSchema.oneOf.find((variant) => variant.required.includes('via'));
+  assert.ok(telegramVariant?.properties.expiresAt);
+  assert.ok(telegramVariant?.properties.pollToken);
+  assert.deepEqual(smsVariant?.properties.via.enum, ['sms']);
+  for (const status of ['400', '409', '429', '503']) {
     assert.ok(registration.responses[status], 'request-reg-otp must document HTTP ' + status);
   }
 
@@ -31,4 +40,50 @@ test('OpenAPI documents Telegram registration and pending-profile activation con
   for (const status of ['200', '400', '401', '403', '409', '503']) {
     assert.ok(activation.responses[status], 'tg-link/request must document HTTP ' + status);
   }
+});
+
+
+test('OpenAPI documents conditional consent for Telegram phone linking', () => {
+  const openapi = document.toJS();
+  const operation = openapi.paths['/api/auth/tg-link'].post;
+  const consent = operation.requestBody.content['application/json'].schema.properties.consent;
+
+  assert.ok(consent, 'tg-link must document consent when phone is supplied');
+  assert.match(consent.description || '', /when phone is supplied/i);
+  assert.deepEqual(consent.oneOf, [
+    { type: 'boolean', enum: [true] },
+    { type: 'integer', enum: [1] },
+  ]);
+  assert.ok(
+    operation.requestBody.content['application/json'].schema.oneOf.some(
+      branch => branch.not?.required?.includes('phone')
+    ),
+    'consent must remain optional when no phone is supplied',
+  );
+  assert.ok(
+    operation.requestBody.content['application/json'].schema.oneOf.some(
+      branch => branch.required?.includes('phone') && branch.required?.includes('consent')
+    ),
+    'consent must be required whenever phone is supplied',
+  );
+  assert.ok(operation.responses['409'], 'Telegram link conflicts must remain documented');
+});
+
+
+test('Telegram phone-link conditional branches declare their own required properties', () => {
+  const openapi = document.toJS();
+  const schema = openapi.paths['/api/auth/tg-link'].post.requestBody.content['application/json'].schema;
+  const withoutPhone = schema.oneOf.find(branch => branch.not?.required?.includes('phone'));
+  const withPhone = schema.oneOf.find(
+    branch => branch.required?.includes('phone') && branch.required?.includes('consent')
+  );
+
+  assert.ok(withoutPhone?.not?.properties?.phone, 'the no-phone branch must define phone inside its negated schema');
+  assert.equal(withoutPhone.not.properties.phone.type, 'string');
+  assert.equal(withPhone?.properties?.phone?.type, 'string', 'the phone branch must define its required phone property');
+  assert.deepEqual(
+    withPhone?.properties?.consent?.oneOf,
+    schema.properties.consent.oneOf,
+    'the phone branch must enforce the same accepted consent values',
+  );
 });
