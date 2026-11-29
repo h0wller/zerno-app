@@ -102,7 +102,19 @@ async function waitForHydratedStorefront(page, brand) {
 
   await page.evaluate(async () => {
     if (document.fonts?.ready) await document.fonts.ready;
-    const images = [...document.images].filter((img) => img.getBoundingClientRect().width > 0);
+
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const images = [...document.images].filter((img) => {
+      const rect = img.getBoundingClientRect();
+      return rect.width > 0
+        && rect.height > 0
+        && rect.right > 0
+        && rect.left < viewportWidth
+        && rect.bottom > 0
+        && rect.top < viewportHeight;
+    });
+
     await Promise.all(images.map((img) => img.decode().catch(() => {})));
   });
 }
@@ -110,6 +122,7 @@ async function waitForHydratedStorefront(page, brand) {
 test('visual audit hydration does not wait for offscreen lazy images', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.setContent(`
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <div id="grid">
       <article class="card"><img id="visible" alt="visible" width="48" height="48"
         src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' fill='green'/%3E%3C/svg%3E"></article>
