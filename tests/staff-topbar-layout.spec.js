@@ -217,6 +217,12 @@ test('staff menu header is exactly two rows for both brands and mobile widths', 
           rowOne: rect(rowOne),
           rowTwo: rect(rowTwo),
           title: rect(titleElement),
+          titleText: (() => {
+            const range = document.createRange();
+            range.selectNodeContents(titleElement);
+            const textRect = range.getBoundingClientRect();
+            return { left: textRect.left, right: textRect.right, width: textRect.width };
+          })(),
           slot: rect(slot),
           edit: rect(editElement),
           search: rect(searchElement),
@@ -426,6 +432,8 @@ test('staff menu header is exactly two rows for both brands and mobile widths', 
         expect(Math.abs(itemCenter - rowOneCenter), JSON.stringify(layout)).toBeLessThanOrEqual(1);
       }
       expect(layout.title.width).toBeGreaterThanOrEqual(45);
+      expect(layout.titleText.right, JSON.stringify(layout.titleText))
+        .toBeLessThanOrEqual(layout.slot.x - 4);
       expect(layout.titleGroup.x).toBeLessThanOrEqual(layout.rowOne.x + 1);
       expect(layout.titleGroup.right).toBeLessThanOrEqual(layout.slot.x + 1);
       expect(layout.slot.right).toBeLessThanOrEqual(layout.rowOne.right + 1);
