@@ -19,6 +19,54 @@ test.use({
 
 test.beforeAll(() => fs.mkdirSync(OUT, { recursive: true }));
 
+const PRODUCT_IMAGE_FIXTURES = {
+  coffee: 'data:image/svg+xml;base64,' + Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">' +
+    '<rect width="600" height="360" fill="#e9f0ed"/>' +
+    '<ellipse cx="300" cy="278" rx="190" ry="34" fill="#c7d6d1"/>' +
+    '<circle cx="300" cy="176" r="118" fill="#f8f5eb"/>' +
+    '<circle cx="300" cy="176" r="91" fill="#9a5a32"/>' +
+    '<circle cx="300" cy="176" r="73" fill="#d5a36b"/>' +
+    '<path d="M266 186c18-42 54-54 78-25-21 8-28 31-40 49-17 25-52 18-38-24z" fill="#6d3b25"/>' +
+    '<path d="M392 157c69-8 83 83 9 91" fill="none" stroke="#f8f5eb" stroke-width="25"/>' +
+    '</svg>'
+  ).toString('base64'),
+  delivery: 'data:image/svg+xml;base64,' + Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 360">' +
+    '<rect width="600" height="360" fill="#f1e4d2"/>' +
+    '<circle cx="300" cy="180" r="145" fill="#c88a42"/>' +
+    '<circle cx="300" cy="180" r="128" fill="#e8bd72"/>' +
+    '<circle cx="300" cy="180" r="111" fill="#c84d32"/>' +
+    '<path d="M300 180L190 105A132 132 0 0 1 418 105Z" fill="#e7c17b" opacity=".75"/>' +
+    '<g fill="#f5e8c8"><circle cx="251" cy="130" r="18"/><circle cx="351" cy="151" r="18"/><circle cx="278" cy="235" r="18"/><circle cx="370" cy="223" r="18"/></g>' +
+    '<g fill="#37734b"><circle cx="303" cy="122" r="10"/><circle cx="221" cy="194" r="10"/><circle cx="340" cy="263" r="10"/><circle cx="395" cy="190" r="10"/></g>' +
+    '</svg>'
+  ).toString('base64'),
+};
+
+async function installLocalProductImageFixture(page, brand) {
+  // Production screenshots must retain production media. Only local CI's
+  // empty seeded catalog receives a deterministic image for the zoom interaction.
+  if (process.env.TEST_URL) return;
+
+  const category = brand === 'delivery' ? 'pizza' : 'coffee';
+  const endpoint = brand === 'delivery' ? '**/api/dmenu' : '**/api/menu';
+  await page.route(endpoint, async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const items = Array.isArray(payload) ? payload : payload.items;
+    if (!Array.isArray(items)) {
+      throw new Error('Visual image fixture expected an items array from ' + endpoint);
+    }
+    const item = items.find((entry) => entry && entry.on && entry.cat === category);
+    if (!item) {
+      throw new Error('Visual image fixture could not find an active ' + brand + ' item in ' + category);
+    }
+    item.img = PRODUCT_IMAGE_FIXTURES[brand];
+    await route.fulfill({ response, json: payload });
+  });
+}
+
 async function prepareColdGuest(page, brand, viewport) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.addInitScript((selectedBrand) => {
@@ -139,6 +187,7 @@ async function capture(page, meta) {
     viewport: meta.viewport,
     deviceScaleFactor: 1,
     fullPage: meta.fullPage ?? false,
+    imageFixture: meta.imageFixture === true,
     captureSource: process.env.TEST_URL ? 'production-read-only-playwright' : 'isolated-playwright-test-server',
     runtime,
   };
@@ -960,6 +1009,7 @@ const DETAIL_CAPTURE_VIEWPORTS = [
 for (const brand of ['coffee', 'delivery']) {
   for (const viewport of DETAIL_CAPTURE_VIEWPORTS) {
     test(`visual audit: ${brand} product detail overlay ${viewport.id}`, async ({ page }) => {
+      await installLocalProductImageFixture(page, brand);
       await prepareColdGuest(page, brand, viewport);
       await waitForHydratedStorefront(page, brand);
 
@@ -991,7 +1041,7 @@ for (const brand of ['coffee', 'delivery']) {
       });
 
       const screenshot = await capture(page, {
-        brand, viewport, state: 'product-detail-open',
+        brand, viewport, state: 'product-detail-open', imageFixture: !process.env.TEST_URL,
       });
       const runtime = await page.evaluate(() => {
         const overlay = document.getElementById('itemZoomOverlay');
