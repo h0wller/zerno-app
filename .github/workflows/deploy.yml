@@ -31,6 +31,23 @@ jobs:
             set -Eeuo pipefail
             cd /var/www/app
             PREV=$(git rev-parse HEAD)
+            git fetch origin
+
+            # Pin npm before changing the application checkout. npm <11.11.0 drops
+            # the libc metadata used to select glibc vs musl optional binaries.
+            NPM_VERSION=11.21.3
+            NPM_SPEC=$(git show origin/pizza:package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).packageManager || ""))')
+            if [ "$NPM_SPEC" != "npm@$NPM_VERSION" ]; then
+              echo "Expected packageManager npm@$NPM_VERSION in origin/pizza, got: $NPM_SPEC"
+              exit 1
+            fi
+            npm install --global --no-audit --no-fund "$NPM_SPEC"
+            ACTUAL_NPM_VERSION=$(npm --version)
+            if [ "$ACTUAL_NPM_VERSION" != "$NPM_VERSION" ]; then
+              echo "Expected npm $NPM_VERSION, got $ACTUAL_NPM_VERSION"
+              exit 1
+            fi
+
             ROLLBACK_ATTEMPTED=0
 
             rollback() {
@@ -38,8 +55,10 @@ jobs:
               echo "Rolling back code to $PREV"
               git reset --hard "$PREV" || return 1
               npm ci || return 1
+              git diff --exit-code -- package-lock.json || return 1
               BUILD_NUM=$(git rev-list --count HEAD) npm run build:client || return 1
               npm prune --omit=dev || return 1
+              git diff --exit-code -- package-lock.json || return 1
               pm2 reload zerno-app || return 1
               for i in $(seq 1 15); do
                 ready_status=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/ready || true)
@@ -69,11 +88,13 @@ jobs:
             }
             trap on_error ERR
 
-            git fetch origin
             git reset --hard origin/pizza
+            node scripts/check-lockfile-libc.mjs
             npm ci
+            git diff --exit-code -- package-lock.json
             BUILD_NUM=$(git rev-list --count HEAD) npm run build:client
             npm prune --omit=dev
+            git diff --exit-code -- package-lock.json
             # Сначала берём явный DB_PATH из окружения PM2, если он был задан при старте.
             # Затем Node загружает .env тем же механизмом, что и npm start (node --env-file=.env server.js).
             PM2_JSON=$(pm2 jlist)
