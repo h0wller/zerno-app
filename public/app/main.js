@@ -57,5 +57,6 @@ import './menu-editor.js';
 import './address.js';
 import './core/editor.js';
 import './ui/cashier-log.js';
+import './core/web-vitals.js';
 
 import './core/boot.js';      /* ОБЯЗАТЕЛЬНО ПОСЛЕДНИМ */
