@@ -11,7 +11,7 @@ if (process.env.FIREBASE_SA) {
   try {
     initializeApp({ credential: cert(JSON.parse(process.env.FIREBASE_SA)) });
     fcmReady = true;
-  } catch (error) {
+  } catch {
     console.error('[fcm] initialization failed');
   }
 }
