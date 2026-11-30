@@ -190,9 +190,15 @@ export function normStreet(str) {
     .trim();
 }
 
-export function getStreetSuggestions(place, query) {
+function getDeliveryStreets(place) {
   const cityKey = normPlace(place);
-  const streets = DELIVERY_SEEDS[cityKey] || [];
+  if (!Object.hasOwn(DELIVERY_SEEDS, cityKey)) return null;
+  const streets = DELIVERY_SEEDS[cityKey];
+  return Array.isArray(streets) ? streets : null;
+}
+
+export function getStreetSuggestions(place, query) {
+  const streets = getDeliveryStreets(place) || [];
   const q = normStreet(query);
   if (!q) return streets.slice(0, 15);
   return streets.filter(s => normStreet(s).includes(q)).slice(0, 15);
@@ -208,9 +214,7 @@ export function validateDeliveryAddress(place, street, house) {
     if (!street && obj.addr) return null;
   }
 
-  const cityKey = normPlace(place);
-  const streets = DELIVERY_SEEDS[cityKey];
-
+  const streets = getDeliveryStreets(place);
   if (!streets) return null;
 
   const sNorm = normStreet(street);

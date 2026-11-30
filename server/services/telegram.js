@@ -35,6 +35,42 @@ export function telegramHtmlToPlainText(value) {
     .replaceAll('&amp;', '&');
 }
 
+function getNetworkErrorDiagnostics(error) {
+  const seen = new Set();
+  const chain = [];
+
+  function visit(value, depth = 0) {
+    if (!value || typeof value !== 'object' || depth > 4 || seen.has(value)) return;
+    seen.add(value);
+    chain.push(value);
+    visit(value.cause, depth + 1);
+    if (Array.isArray(value.errors)) value.errors.slice(0, 4).forEach(item => visit(item, depth + 1));
+  }
+
+  visit(error);
+  const unique = values => [...new Set(values)];
+  const codes = unique(chain.map(item => item.code)
+    .filter(value => typeof value === 'string' && /^[A-Z0-9_]{1,64}$/.test(value))).slice(0, 4);
+  const syscalls = unique(chain.map(item => item.syscall)
+    .filter(value => typeof value === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(value))).slice(0, 4);
+  const hostnames = unique(chain.map(item => item.hostname)
+    .filter(value => value === 'api.telegram.org'));
+
+  return {
+    name: typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(error.name)
+      ? error.name
+      : 'Error',
+    codes,
+    syscalls,
+    hostnames,
+    timedOut: chain.some(item => (
+      item.name === 'TimeoutError'
+      || item.code === 'ETIMEDOUT'
+      || item.code === 'UND_ERR_CONNECT_TIMEOUT'
+    )),
+  };
+}
+
 export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
   const token = TG_TOKEN;
   if (!token) return { ok: false, reason: 'no_token' };
@@ -94,8 +130,14 @@ export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
     }
     return { ok: true, messageId: sent.result.result?.message_id ?? null, plainFallback: !parseMode };
   } catch (error) {
-    console.error('[tg] tgSend NETWORK ERR: ' + error.message);
-    return { ok: false, reason: 'network_error', error: error.message };
+    const diagnostics = getNetworkErrorDiagnostics(error);
+    console.error('[tg] tgSend NETWORK ERR', JSON.stringify(diagnostics));
+    return {
+      ok: false,
+      reason: 'network_error',
+      code: diagnostics.timedOut ? 'ETIMEDOUT' : (diagnostics.codes[0] || 'FETCH_FAILED'),
+      error: 'Telegram network request failed'
+    };
   }
 }
 

@@ -170,7 +170,7 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/stats/redeems` | Списания бесплатных напитков за 30 дней по умолчанию; `?month=YYYY-MM` — календарный месяц в часовом поясе `Europe/Kaliningrad`, с разбивкой по напитку, дням и кассовым начислениям штампов | adminGuard |
 | `GET /api/stats/orders` | Статистика заказов | adminGuard |
 
-**JSON body parser.** Обычные API-маршруты используют общий лимит JSON-тела 10 MiB. Некорректный JSON возвращает HTTP 400 `{ error: "Некорректный JSON", code: "INVALID_JSON" }`; тело больше лимита — HTTP 413 `{ error: "Тело запроса слишком большое", code: "PAYLOAD_TOO_LARGE" }`. Сырой запрос и внутреннее сообщение парсера клиенту не возвращаются. Исключения с отдельными лимитами и локальными ответами — `POST /api/clientlog` (4 KiB) и `POST /api/menu/upload` (6 MiB).
+**JSON body parser.** Обычные API-маршруты используют общий лимит JSON-тела 10 MiB. Некорректный JSON возвращает HTTP 400 `{ error: "Некорректный JSON", code: "INVALID_JSON" }`; тело больше лимита — HTTP 413 `{ error: "Тело запроса слишком большое", code: "PAYLOAD_TOO_LARGE" }`; неподдерживаемый `Content-Encoding` — HTTP 415 `{ error: "Неподдерживаемое кодирование тела запроса", code: "UNSUPPORTED_CONTENT_ENCODING" }`. Сырой запрос и внутреннее сообщение парсера клиенту не возвращаются. Отдельные лимиты используют `POST /api/clientlog` (4 KiB), `POST /api/menu/upload` (6 MiB) и `POST /api/vitals` (2 KiB); эти парсеры сохраняют ту же классификацию HTTP 415 для неизвестного кодирования.
 
 ## Сверка и ограничения
 

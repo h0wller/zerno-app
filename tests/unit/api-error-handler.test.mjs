@@ -78,3 +78,20 @@ test('non-API errors and errors after headers are sent are delegated to Express'
   assert.equal(sentNext, error);
   assert.equal(sent.state.status, null);
 });
+
+
+test('unsupported request content encoding returns a stable 415 without exposing parser details', () => {
+  const unsupported = createResponse();
+  apiErrorHandler(
+    { type: 'encoding.unsupported', encoding: 'x', message: 'unsupported content encoding "x"' },
+    { path: '/api/orders' },
+    unsupported.res,
+    () => assert.fail('unsupported content encoding must be handled here')
+  );
+  assert.equal(unsupported.state.status, 415);
+  assert.deepEqual(unsupported.state.body, {
+    error: 'Неподдерживаемое кодирование тела запроса',
+    code: 'UNSUPPORTED_CONTENT_ENCODING'
+  });
+  assert.equal(unsupported.state.body.error.includes('unsupported content encoding'), false);
+});

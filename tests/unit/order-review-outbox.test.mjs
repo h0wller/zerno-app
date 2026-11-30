@@ -115,3 +115,28 @@ test('a rating received during an in-flight send prevents a later retry of that 
   assert.equal(second.processed, false);
   db.close();
 });
+
+
+test('outbox persists a safe Telegram transport code for uncertain delivery', async () => {
+  const db = setup();
+  queueReview(db);
+  const nowMs = Date.parse('2026-11-29T12:01:00.000Z');
+
+  const result = await processOrderReviewOutboxOnce({
+    database: db,
+    nowMs,
+    send: async () => ({
+      ok: false,
+      reason: 'network_error',
+      code: 'ECONNRESET',
+      error: 'Telegram network request failed',
+    }),
+  });
+
+  const review = db.prepare('SELECT state,last_error_code,last_error FROM order_reviews').get();
+  assert.equal(result.state, 'uncertain');
+  assert.equal(review.state, 'uncertain');
+  assert.equal(review.last_error_code, 'ECONNRESET');
+  assert.equal(review.last_error, 'Telegram network request failed');
+  db.close();
+});

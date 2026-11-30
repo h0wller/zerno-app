@@ -23,6 +23,7 @@ import {
   adminGuard, menuGuard,
   securityHeaders, corsMiddleware, apiErrorHandler
 } from './server/middleware/index.js';
+import { handleUnsupportedContentEncoding } from './server/middleware/api-error-handler.js';
 
 import { tgEnsureWebhook, TG_BOT_USERNAME } from './server/services/telegram.js';
 // === domain routes ===
@@ -94,6 +95,7 @@ function limitedJsonBody(limit, errorMessage) {
   const parser = express.json({ limit });
   return (req, res, next) => parser(req, res, (error) => {
     if (!error) return next();
+    if (handleUnsupportedContentEncoding(error, res)) return;
     const tooLarge = error.status === 413 || error.type === 'entity.too.large';
     return res.status(tooLarge ? 413 : 400).json({
       error: tooLarge ? errorMessage : 'Некорректный JSON'
