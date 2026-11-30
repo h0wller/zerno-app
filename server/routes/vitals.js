@@ -98,15 +98,15 @@ function maintainVitalsStorage(now) {
   }
 }
 
-const insertMetric = db.prepare(`
-  INSERT INTO web_vitals(metric_id, name, value, rating, brand, device, created_at)
-  VALUES(?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(metric_id, name) DO UPDATE SET
-    value=excluded.value,
-    rating=excluded.rating
-`);
-
 const insertMetrics = db.transaction((payload, now) => {
+  // Prepare lazily: server.js evaluates route modules before initDatabase() runs.
+  const insertMetric = db.prepare(`
+    INSERT INTO web_vitals(metric_id, name, value, rating, brand, device, created_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(metric_id, name) DO UPDATE SET
+      value=excluded.value,
+      rating=excluded.rating
+  `);
   for (const metric of payload.metrics) {
     insertMetric.run(
       metric.id,
