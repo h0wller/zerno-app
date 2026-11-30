@@ -23,6 +23,8 @@
 | `GET /api/ready` | Readiness-check: `200 { ok: true }` после успешной стартовой миграции; до готовности или при её ошибке — `503 { ok: false }` с `Retry-After: 2` | Публичный |
 | `GET /api/config` | Публичный bootstrap-конфиг | Публичный |
 | `POST /api/clientlog` | Лог клиентских событий; тело до 4 KiB, до 60 запросов/минуту на эффективный IP (`429`, `Retry-After`) | Публичный |
+| `POST /api/vitals` | Приём до 3 анонимных LCP/INP/CLS измерений; JSON до 2 KiB, до 240 запросов/минуту на IP и общий лимит 1 800/минуту; хранятся только ID отдельного измерения, метрика, значение, оценка, бренд, класс ширины viewport и время; срок хранения 28 дней | Публичный |
+| `GET /api/admin/vitals` | Агрегаты Core Web Vitals: p75 и распределение оценок по дню, бренду и mobile/desktop; `days` от 1 до 28, данные хранятся до 28 дней | adminGuard |
 | `GET /api/tg/diag` | Диагностика Telegram webhook/Bot API | adminGuard |
 | `POST /api/tg/webhook` | Входящий Telegram webhook | Проверка webhook маршрутом |
 
