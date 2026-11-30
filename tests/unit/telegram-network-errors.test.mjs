@@ -135,3 +135,51 @@ test('tgSend remains safe when error properties are throwing getters on a Proxy'
   assert.equal(result.error, 'Telegram network request failed');
   assert.equal(JSON.stringify(logs).includes('PRIVATE_THROWING_GETTER_VALUE'), false);
 });
+
+
+test('tgSend enforces a total traversal budget across nested AggregateErrors', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  const logs = [];
+  let inspectedProperties = 0;
+
+  function createAggregate(depth) {
+    const children = depth < 4
+      ? Array.from({ length: 4 }, () => createAggregate(depth + 1))
+      : [];
+    const aggregate = new AggregateError(children, 'private aggregate diagnostic');
+    Object.defineProperties(aggregate, {
+      code: { value: 'ECONNRESET' },
+      syscall: { value: 'connect' },
+    });
+    return new Proxy(aggregate, {
+      get(target, property, receiver) {
+        if (['name', 'code', 'syscall', 'hostname', 'cause', 'errors'].includes(String(property))) {
+          inspectedProperties += 1;
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+  }
+
+  globalThis.fetch = async () => {
+    throw new TypeError('fetch failed', { cause: createAggregate(0) });
+  };
+  console.error = (...args) => logs.push(args);
+
+  let result;
+  try {
+    result = await tgSend('chat-id-not-for-logging', 'test notification');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(result.reason, 'network_error');
+  assert.equal(result.code, 'ECONNRESET');
+  assert.ok(inspectedProperties <= 90, 'diagnostic traversal must inspect no more than 15 nodes × 6 properties');
+  const diagnostics = JSON.parse(logs[0][1]);
+  assert.deepEqual(diagnostics.codes, ['ECONNRESET']);
+  assert.deepEqual(diagnostics.syscalls, ['connect']);
+  assert.equal(JSON.stringify(logs).includes('private aggregate diagnostic'), false);
+});
