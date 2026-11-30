@@ -27,6 +27,7 @@
 | `core/api.js` | Определяет базовый URL API для app-origin и локальных frontend-серверов | `window.API_BASE` |
 | `core/ui.js` | `api()` с обработкой 401 и 20-секундным timeout; дедуп только безопасных GET без caller AbortSignal; ARIA live toasts с адаптивной длительностью | `window.api`, `window.toast`, `window.renderUpd` |
 | `core/config.js` | Bootstrap /api/config (имя TG-бота и состояние opt-in-функций), триггеры relink/verifyNote | `window.TG_USERNAME`, `window.SMS_AUTH_ENABLED`; событие `app:config-loaded` |
+| `core/web-vitals.js` | Guest-only LCP/INP/CLS measurement via `web-vitals`; excludes Lighthouse and browser automation; submits only ephemeral metric ID/name/value plus brand and viewport class to `POST /api/vitals`; owns no DOM nodes | — |
 
 ## 2. Бренд, виды, шапка
 
