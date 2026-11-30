@@ -31,6 +31,19 @@ test('status-specific thresholds escalate gradually without changing the order',
   assert.equal(ORDER_REMINDER_THRESHOLDS_MS.new, 3 * 60_000);
 });
 
+test('delay changes do not reset status age when the explicit status timestamp is available', () => {
+  const stageStartedAt = '2026-11-29T11:20:00.000Z';
+  const result = getOrderReminderState(order({
+    status: 'cook',
+    status_changed_at: stageStartedAt,
+    updated: '2026-11-29T11:59:00.000Z',
+  }), NOW);
+
+  assert.equal(result.elapsedMs, 40 * 60_000);
+  assert.equal(result.level, 'overdue');
+  assert.equal(result.startsAt, Date.parse(stageStartedAt));
+});
+
 test('each operational stage has its own threshold', () => {
   assert.equal(getOrderReminderState(order({ status: 'accept', updated: '2026-11-29T11:54:00.000Z' }), NOW).level, 'overdue');
   assert.equal(getOrderReminderState(order({ status: 'cook', updated: '2026-11-29T11:40:00.000Z' }), NOW).level, 'soon');
