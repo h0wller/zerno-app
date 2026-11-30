@@ -3,6 +3,7 @@
 // Provider handoff is not proof that a device displayed or a person read a message.
 
 import { createRequire } from 'node:module';
+import { ECDH } from 'node:crypto';
 import { db } from '../db/connection.js';
 import { tgSend, escapeTelegramHtml } from './telegram.js';
 import { sendFcm } from './fcm.js';
@@ -112,7 +113,12 @@ function isValidWebPushSubscription(subscription) {
   const authSecret = keys.auth;
   if (!isCanonicalBase64Url(publicKey, 65)) return false;
   const decodedPublicKey = Buffer.from(publicKey, 'base64url');
-  if (decodedPublicKey[0] !== 0x04) return false;
+  try {
+    // Validate the actual uncompressed P-256 point, not just its length/prefix.
+    ECDH.convertKey(decodedPublicKey, 'prime256v1', undefined, undefined, 'uncompressed');
+  } catch {
+    return false;
+  }
   return isCanonicalBase64Url(authSecret, null, 16);
 }
 
