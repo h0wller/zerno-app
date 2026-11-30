@@ -67,18 +67,30 @@ pushRouter.post('/api/push/send', adminGuard, async (req, res) => {
        OR (c.tg IS NOT NULL AND c.tg != '')`).all();
   let delivered = 0;
   let failed = 0;
+  let partiallyDelivered = 0;
   const errors = [];
   for (const customer of rows) {
     const result = await sendPush(customer.cid, { title: '…и кофе 🌊', text: body });
     const count = Number(result.web?.sent || 0) + Number(result.fcm?.sent || 0) + (result.telegram?.ok ? 1 : 0);
     delivered += count;
-    if (!result.ok) {
-      failed++;
-      errors.push(result.web?.reason || result.fcm?.reason || result.telegram?.reason || 'not_delivered');
+    if (result.status === 'partial') partiallyDelivered++;
+    else if (!result.ok) failed++;
+
+    for (const error of result.errors || []) {
+      if (errors.length >= 10) break;
+      errors.push(error.channel + ':' + error.code);
     }
   }
-  logEv(req.user.name, `пуш всем (${rows.length})`);
-  res.json({ ok: failed === 0, sent: rows.length, recipients: rows.length, delivered, failed, errors: errors.slice(0, 5) });
+  logEv(req.user.name, 'пуш всем (' + rows.length + ')');
+  res.json({
+    ok: failed === 0 && partiallyDelivered === 0,
+    sent: rows.length,
+    recipients: rows.length,
+    delivered,
+    failed,
+    partiallyDelivered,
+    errors: [...new Set(errors)].slice(0, 10),
+  });
 });
 
 pushRouter.post('/api/push/send-hours-update', adminGuard, async (req, res) => {
@@ -89,20 +101,37 @@ pushRouter.post('/api/push/send-hours-update', adminGuard, async (req, res) => {
     WHERE role='guest'
     ORDER BY id`).all();
 
-  let recipients = 0, telegramSent = 0, pushSent = 0, failed = 0;
+  let attempted = 0, recipients = 0, telegramSent = 0, pushSent = 0, failed = 0, partiallyDelivered = 0;
+  const errors = [];
   for (const customer of customers) {
+    attempted++;
     const result = await sendPush(customer.cid, { title, text: body });
     const telegramAccepted = !!result.telegram?.ok;
     const pushAccepted = Number(result.web?.sent || 0) + Number(result.fcm?.sent || 0);
-    if (!telegramAccepted && !pushAccepted) continue;
-    recipients++;
+    if (result.ok) recipients++;
     if (telegramAccepted) telegramSent++;
     pushSent += pushAccepted;
-    if (!result.ok) failed++;
+
+    if (result.status === 'partial') partiallyDelivered++;
+    else if (!result.ok) failed++;
+
+    for (const error of result.errors || []) {
+      if (errors.length >= 10) break;
+      errors.push(error.channel + ':' + error.code);
+    }
   }
 
-  logEv(req.user.name, `обновление графика: ${recipients} получателей, Telegram ${telegramSent}, push ${pushSent}`);
-  res.json({ ok: failed === 0, recipients, telegramSent, pushSent, failed });
+  logEv(req.user.name, 'обновление графика: ' + recipients + ' получателей, Telegram ' + telegramSent + ', push ' + pushSent);
+  res.json({
+    ok: failed === 0 && partiallyDelivered === 0,
+    attempted,
+    recipients,
+    telegramSent,
+    pushSent,
+    failed,
+    partiallyDelivered,
+    errors: [...new Set(errors)].slice(0, 10),
+  });
 });
 
 function removeDevicePushRegistrations(cid, device = {}) {
