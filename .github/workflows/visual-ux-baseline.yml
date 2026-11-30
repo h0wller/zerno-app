@@ -34,6 +34,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Install Chromium
