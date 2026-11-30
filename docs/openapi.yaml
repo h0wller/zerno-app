@@ -322,7 +322,7 @@ paths:
       summary: Приём анонимных Core Web Vitals
       description: >-
         Принимает только LCP, INP и CLS гостевой витрины. JSON ограничен 2 KiB;
-        до 240 запросов в минуту на IP и общий предел 1 800 запросов в минуту.
+        до 240 запросов в минуту на IP и общий предел 1 800 запросов в минуту в каждом Node-процессе.
         В таблице измерений не сохраняются IP, User-Agent, URL, Referer,
         идентификатор пользователя или токен сессии. Автоматизированные и
         Lighthouse-аудиты клиентом не отправляются.
@@ -347,7 +347,7 @@ paths:
                     additionalProperties: false
                     required: [id, name, value]
                     properties:
-                      id: { type: string, minLength: 1, maxLength: 100, description: Случайный ID отдельного измерения от web-vitals; не является ID пользователя }
+                      id: { type: string, minLength: 1, maxLength: 100, description: Уникальный ID измерения от web-vitals; не является ID пользователя }
                       name: { type: string, enum: [LCP, INP, CLS] }
                       value: { type: number, minimum: 0, maximum: 120000, description: Миллисекунды для LCP/INP; CLS ≤ 10 }
       responses:
