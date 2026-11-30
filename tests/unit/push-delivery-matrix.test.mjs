@@ -202,7 +202,7 @@ test('Web Push 429 and timeout are retryable and retain subscriptions', async ()
   assert.equal(result.web.errors[1].code, 'WEB_PUSH_TRANSPORT_ERROR');
   assert.equal(result.web.errors[1].retryable, true);
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM subs').get().count, 2);
-  assert.doesNotMatch(JSON.stringify(result), /private provider message|rate-limited|timed-out/);
+  assert.doesNotMatch(JSON.stringify(result), /provider rate limited|Socket timeout|PRIVATE_PROVIDER_TIMEOUT/);
   database.close();
 });
 
