@@ -67,3 +67,71 @@ test('tgSend classifies an AbortSignal timeout without exposing the exception me
   assert.equal(JSON.parse(logs[0][1]).timedOut, true);
   assert.equal(JSON.stringify(logs).includes('timeout details'), false);
 });
+
+
+test('tgSend drops diagnostic values outside the explicit allowlists', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  const logs = [];
+  const cause = Object.assign(new Error('private diagnostic text'), {
+    code: 'PRIVATE_TOKEN_123',
+    syscall: 'SensitiveField42',
+    hostname: 'api.telegram.org',
+  });
+  const fetchError = new TypeError('fetch failed', { cause });
+  Object.defineProperty(fetchError, 'name', { value: 'InternalSecretValue' });
+  globalThis.fetch = async () => { throw fetchError; };
+  console.error = (...args) => logs.push(args);
+
+  let result;
+  try {
+    result = await tgSend('chat-id-not-for-logging', 'test notification');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(result.reason, 'network_error');
+  assert.equal(result.code, 'FETCH_FAILED');
+  const serialized = JSON.stringify(logs);
+  const diagnostics = JSON.parse(logs[0][1]);
+  assert.equal(diagnostics.name, 'Error');
+  assert.deepEqual(diagnostics.codes, []);
+  assert.deepEqual(diagnostics.syscalls, []);
+  assert.deepEqual(diagnostics.hostnames, ['api.telegram.org']);
+  assert.equal(serialized.includes('PRIVATE_TOKEN_123'), false);
+  assert.equal(serialized.includes('SensitiveField42'), false);
+  assert.equal(serialized.includes('InternalSecretValue'), false);
+  assert.equal(serialized.includes('private diagnostic text'), false);
+});
+
+test('tgSend remains safe when error properties are throwing getters on a Proxy', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  const logs = [];
+  const hostileCause = new Proxy({}, {
+    get(_target, property) {
+      if (['name', 'code', 'syscall', 'hostname', 'cause', 'errors'].includes(String(property))) {
+        throw new Error('PRIVATE_THROWING_GETTER_VALUE');
+      }
+      return undefined;
+    },
+  });
+  globalThis.fetch = async () => {
+    throw new TypeError('fetch failed', { cause: hostileCause });
+  };
+  console.error = (...args) => logs.push(args);
+
+  let result;
+  try {
+    result = await tgSend('chat-id-not-for-logging', 'test notification');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(result.reason, 'network_error');
+  assert.equal(result.code, 'FETCH_FAILED');
+  assert.equal(result.error, 'Telegram network request failed');
+  assert.equal(JSON.stringify(logs).includes('PRIVATE_THROWING_GETTER_VALUE'), false);
+});

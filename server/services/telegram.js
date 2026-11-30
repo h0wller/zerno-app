@@ -35,38 +35,143 @@ export function telegramHtmlToPlainText(value) {
     .replaceAll('&amp;', '&');
 }
 
+const NETWORK_DIAGNOSTIC_CODES = new Set([
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'EHOSTUNREACH',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'ERR_SSL_UNSUPPORTED_PROTOCOL',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UND_ERR_ABORTED',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+const NETWORK_DIAGNOSTIC_SYSCALLS = new Set([
+  'connect',
+  'getaddrinfo',
+  'lookup',
+  'read',
+  'socket',
+  'write',
+]);
+
+const NETWORK_DIAGNOSTIC_NAMES = new Set([
+  'AbortError',
+  'AggregateError',
+  'DOMException',
+  'Error',
+  'FetchError',
+  'SocketError',
+  'TimeoutError',
+  'TypeError',
+]);
+
+const MAX_DIAGNOSTIC_DEPTH = 4;
+const MAX_DIAGNOSTIC_NODES = 16;
+const MAX_AGGREGATE_ERRORS = 4;
+
+function readErrorProperty(value, property) {
+  try {
+    return value?.[property];
+  } catch {
+    return undefined;
+  }
+}
+
+function isArraySafely(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function getNetworkErrorDiagnostics(error) {
   const seen = new Set();
-  const chain = [];
+  const records = [];
 
   function visit(value, depth = 0) {
-    if (!value || typeof value !== 'object' || depth > 4 || seen.has(value)) return;
+    if (
+      !value
+      || (typeof value !== 'object' && typeof value !== 'function')
+      || depth > MAX_DIAGNOSTIC_DEPTH
+      || records.length >= MAX_DIAGNOSTIC_NODES
+      || seen.has(value)
+    ) return;
+
     seen.add(value);
-    chain.push(value);
-    visit(value.cause, depth + 1);
-    if (Array.isArray(value.errors)) value.errors.slice(0, 4).forEach(item => visit(item, depth + 1));
+
+    // Read each potentially hostile property once. A throwing getter or Proxy trap
+    // must not escape the error-normalization path.
+    const record = {
+      name: readErrorProperty(value, 'name'),
+      code: readErrorProperty(value, 'code'),
+      syscall: readErrorProperty(value, 'syscall'),
+      hostname: readErrorProperty(value, 'hostname'),
+      cause: readErrorProperty(value, 'cause'),
+      errors: readErrorProperty(value, 'errors'),
+    };
+    records.push(record);
+
+    visit(record.cause, depth + 1);
+
+    if (isArraySafely(record.errors)) {
+      const length = readErrorProperty(record.errors, 'length');
+      const count = Number.isSafeInteger(length)
+        ? Math.min(length, MAX_AGGREGATE_ERRORS)
+        : 0;
+      for (let index = 0; index < count; index += 1) {
+        visit(readErrorProperty(record.errors, String(index)), depth + 1);
+      }
+    }
   }
 
-  visit(error);
-  const unique = values => [...new Set(values)];
-  const codes = unique(chain.map(item => item.code)
-    .filter(value => typeof value === 'string' && /^[A-Z0-9_]{1,64}$/.test(value))).slice(0, 4);
-  const syscalls = unique(chain.map(item => item.syscall)
-    .filter(value => typeof value === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(value))).slice(0, 4);
-  const hostnames = unique(chain.map(item => item.hostname)
-    .filter(value => value === 'api.telegram.org'));
+  try {
+    visit(error);
+  } catch {
+    // Diagnostics are best-effort; the caller must still receive a safe result.
+  }
+
+  const uniqueAllowed = (property, allowlist) => [
+    ...new Set(records
+      .map(record => record[property])
+      .filter(value => typeof value === 'string' && allowlist.has(value))),
+  ].slice(0, 4);
+
+  const outerName = records[0]?.name;
+  const codes = uniqueAllowed('code', NETWORK_DIAGNOSTIC_CODES);
+  const syscalls = uniqueAllowed('syscall', NETWORK_DIAGNOSTIC_SYSCALLS);
+  const hostnames = [
+    ...new Set(records
+      .map(record => record.hostname)
+      .filter(value => value === 'api.telegram.org')),
+  ];
 
   return {
-    name: typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(error.name)
-      ? error.name
+    name: typeof outerName === 'string' && NETWORK_DIAGNOSTIC_NAMES.has(outerName)
+      ? outerName
       : 'Error',
     codes,
     syscalls,
     hostnames,
-    timedOut: chain.some(item => (
-      item.name === 'TimeoutError'
-      || item.code === 'ETIMEDOUT'
-      || item.code === 'UND_ERR_CONNECT_TIMEOUT'
+    timedOut: records.some(record => (
+      record.name === 'TimeoutError'
+      || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']
+        .includes(record.code)
     )),
   };
 }

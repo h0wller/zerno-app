@@ -103,6 +103,17 @@ components:
         error: { type: string }
         code:  { type: string }
 
+    UnsupportedContentEncodingError:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          enum: ['Неподдерживаемое кодирование тела запроса']
+        code:
+          type: string
+          enum: [UNSUPPORTED_CONTENT_ENCODING]
+
     PromoMutationResult:
       type: object
       required: [ok]
@@ -209,7 +220,7 @@ components:
       description: Запрос использует неподдерживаемый Content-Encoding
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+          schema: { $ref: '#/components/schemas/UnsupportedContentEncodingError' }
     Unauthorized:
       description: Токен отсутствует или недействителен
       content:
