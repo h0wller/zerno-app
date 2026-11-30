@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 const root = path.resolve(import.meta.dirname, '../..');
 const sourcePath = path.join(root, 'public/app/core/web-vitals.js');
 const source = fs.readFileSync(sourcePath, 'utf8')
-  .replace(/^import \\{ onCLS, onINP, onLCP \} from 'web-vitals';\\s*/m, '');
+  .replace("import { onCLS, onINP, onLCP } from 'web-vitals';\n", '');
 
 function loadWebVitals({
   brand = 'coffee',
