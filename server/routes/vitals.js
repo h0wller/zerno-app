@@ -2,6 +2,7 @@ import express from 'express';
 import { z } from 'zod';
 import { db } from '../db/connection.js';
 import { adminGuard } from '../middleware/auth.js';
+import { maintainWebVitalsStorage } from '../services/web-vitals-maintenance.js';
 import {
   getWebVitalRating,
   summarizeWebVitals,
@@ -16,12 +17,10 @@ const MAX_GLOBAL_REQUESTS = 1800;
 const MAX_RATE_LIMIT_KEYS = 2000;
 const MAX_STORED_SAMPLES = 50_000;
 const RETENTION_DAYS = 28;
-const MAINTENANCE_INTERVAL = 100;
 const ipWindows = new Map();
 
 let globalWindowStartedAt = 0;
 let globalRequests = 0;
-let acceptedSinceMaintenance = MAINTENANCE_INTERVAL - 1;
 
 const parseJson = express.json({ limit: '2kb', type: 'application/json' });
 
@@ -80,24 +79,6 @@ function vitalsRateLimit(req, res, next) {
   return next();
 }
 
-function maintainVitalsStorage(now) {
-  const cutoff = now - RETENTION_DAYS * DAY_MS;
-  db.prepare('DELETE FROM web_vitals WHERE created_at < ?').run(cutoff);
-
-  const count = db.prepare('SELECT COUNT(*) AS count FROM web_vitals').get().count;
-  if (count > MAX_STORED_SAMPLES) {
-    const removeCount = count - MAX_STORED_SAMPLES + 1000;
-    db.prepare(`
-      DELETE FROM web_vitals
-      WHERE rowid IN (
-        SELECT rowid FROM web_vitals
-        ORDER BY created_at ASC, rowid ASC
-        LIMIT ?
-      )
-    `).run(removeCount);
-  }
-}
-
 const insertMetrics = db.transaction((payload, now) => {
   // Prepare lazily: server.js evaluates route modules before initDatabase() runs.
   const insertMetric = db.prepare(`
@@ -120,6 +101,8 @@ const insertMetrics = db.transaction((payload, now) => {
       now,
     );
   }
+  // Enforce both retention and the hard row ceiling in the same SQLite transaction.
+  maintainWebVitalsStorage(db, now);
 });
 
 vitalsRouter.post('/api/vitals', vitalsRateLimit, parseVitalsJson, (req, res) => {
@@ -130,11 +113,6 @@ vitalsRouter.post('/api/vitals', vitalsRateLimit, parseVitalsJson, (req, res) =>
 
   const now = Date.now();
   insertMetrics(parsed.data, now);
-  acceptedSinceMaintenance += parsed.data.metrics.length;
-  if (acceptedSinceMaintenance >= MAINTENANCE_INTERVAL) {
-    maintainVitalsStorage(now);
-    acceptedSinceMaintenance = 0;
-  }
   return res.status(202).json({ ok: true });
 });
 
