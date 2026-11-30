@@ -219,3 +219,35 @@ test('FCM status and counters are normalized from counts instead of trusting a c
   assert.equal(result.fcm.failed, 1);
   database.close();
 });
+
+test('fire-and-forget sendPush contains unexpected orchestration rejection', async () => {
+  const database = setup();
+  const sendPush = createSender(database);
+  const logs = [];
+  const originalError = console.error;
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  const hostileNotification = new Proxy({}, {
+    get() { throw new Error('PRIVATE_NOTIFICATION_GETTER'); },
+  });
+  console.error = (...args) => logs.push(args);
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    sendPush('customer-1', hostileNotification);
+    await new Promise(resolve => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    console.error = originalError;
+  }
+
+  assert.deepEqual(unhandled, []);
+  assert.equal(logs.length, 1);
+  assert.deepEqual(logs[0], ['[push] delivery orchestration failed']);
+  const awaited = await sendPush('customer-1', hostileNotification);
+  assert.equal(awaited.ok, false);
+  assert.equal(awaited.status, 'failed');
+  assert.equal(awaited.errors[0].code, 'PUSH_SEND_FAILED');
+  assert.doesNotMatch(JSON.stringify(awaited), /PRIVATE_NOTIFICATION_GETTER/);
+  database.close();
+});
