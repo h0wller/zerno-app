@@ -33,6 +33,7 @@ import { createTgRouter } from './server/routes/tg.js';
 import pushRouter from './server/routes/push.js';
 import statsRouter from './server/routes/stats.js';
 import reviewsRouter from './server/routes/reviews.js';
+import vitalsRouter from './server/routes/vitals.js';
 import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
 import { menuImageForResponse, menuImageSrcsetForResponse } from './server/utils/menu-image.js';
@@ -226,6 +227,7 @@ app.use(createTgRouter({ appKb }));
 app.use(pushRouter);
 app.use(statsRouter);
 app.use(reviewsRouter);
+app.use(vitalsRouter);
 
 // Liveness: preserve the existing contract while the process is alive.
 app.get('/api/health', (req, res) => res.json({ ok: true }));
