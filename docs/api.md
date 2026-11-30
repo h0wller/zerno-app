@@ -158,7 +158,7 @@ SMS.ru остаётся подготовленным будущим платны
 | `POST /api/push/fcm` | Upsert FCM-токена; повторная регистрация переносит token к текущему профилю | userGuard |
 | `GET /api/push/subs` | Данные push-подписок | adminGuard |
 | `POST /api/push/send` | Административная рассылка; ответ разделяет полностью неудачные `failed` и частично доставленные `partiallyDelivered`, коды ошибок безопасные и ограниченные; `ok: false` при любых частичных или полных отказах | adminGuard |
-| `POST /api/push/send-hours-update` | Уведомление об изменении расписания доставки; ответ включает `attempted`, подтверждённых получателей, `failed` и `partiallyDelivered`; `ok: false` при любых частичных или полных отказах | adminGuard |
+| `POST /api/push/send-hours-update` | Уведомление об изменении расписания доставки; выполняет fan-out по всем включённым настройками клиента каналам (Telegram и/или Web Push/FCM), без приоритета одного канала; ответ включает `attempted`, подтверждённых хотя бы одним каналом получателей, `telegramSent`, `pushSent`, `failed` и `partiallyDelivered` | adminGuard |
 | `POST /api/push/unsubscribe` | Удалить только переданный Web Push endpoint и/или FCM token текущего устройства; пустое тело — 400. Logout повторяет точечную очистку через `/api/exit` | userGuard |
 | `POST /api/push/del` | Удалить Web Push и FCM device registrations профиля `cid` | adminGuard |
 
