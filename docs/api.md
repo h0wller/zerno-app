@@ -148,7 +148,7 @@ SMS.ru остаётся подготовленным будущим платны
 
 ## Push
 
-Все каналы используют один `sendPush` contract: `text` — plain text для Web Push/FCM, `html` — Telegram HTML. Успешная передача в Telegram не маскирует отсутствие доставки на устройство в `/api/push/test`. Logout удаляет Web Push subscriptions и FCM tokens.
+Все каналы используют один `sendPush` contract: `text` — plain text для Web Push/FCM, `html` — Telegram HTML. Результат содержит общий `status` (`accepted`, `partial`, `failed`, `unavailable`) и отдельные `telegram`, `web`, `fcm` статусы; `ok: true` означает, что хотя бы один получатель/канал принял отправку, а `partial` явно указывает на смешанный результат. Ошибки возвращаются только в виде ограниченных безопасных `channel`/`code`/`retryable` записей: Telegram message, Web Push endpoint/body и FCM token не раскрываются. FCM registration token удаляется только для однозначных `messaging/registration-token-not-registered` и `messaging/invalid-registration-token`; `messaging/invalid-argument` не доказывает недействительность токена. Ошибки 404/410 Web Push удаляют только соответствующую пару `cid + sub`; malformed локальная подписка также удаляется. Для временных provider failures автоматическая долговременная очередь общего push не предусмотрена; повторные попытки остаются best-effort вызывающего сценария. Успешная передача в Telegram не маскирует отсутствие доставки на устройство в `/api/push/test`. Logout удаляет Web Push subscriptions и FCM tokens.
 
 | Метод и путь | Назначение | Доступ |
 |---|---|---|
