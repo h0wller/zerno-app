@@ -121,7 +121,8 @@ function normalizeFcmResult(value) {
   return {
     ok: sent > 0,
     status,
-    reason: typeof value?.reason === 'string' ? value.reason : undefined,
+    reason: sent > 0 ? undefined : 'not_delivered',
+    diagnosticReason: typeof value?.reason === 'string' ? value.reason : undefined,
     attempted,
     sent,
     failed,
