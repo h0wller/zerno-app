@@ -183,3 +183,36 @@ test('tgSend enforces a total traversal budget across nested AggregateErrors', a
   assert.deepEqual(diagnostics.syscalls, ['connect']);
   assert.equal(JSON.stringify(logs).includes('private aggregate diagnostic'), false);
 });
+
+test('tgSend does not log or return untrusted Telegram Bot API descriptions', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  const logs = [];
+  const secretDescription = 'PRIVATE_PROVIDER_DESCRIPTION_456';
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 403,
+    json: async () => ({ ok: false, description: secretDescription }),
+  });
+  console.error = (...args) => logs.push(args);
+
+  let result;
+  try {
+    result = await tgSend('chat-id-not-for-logging', 'test notification');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+  }
+
+  assert.deepEqual(result, {
+    ok: false,
+    reason: 'telegram_api_error',
+    code: 403,
+    retryAfter: 0,
+    error: 'Telegram Bot API request failed',
+  });
+  assert.equal(logs.length, 1);
+  assert.deepEqual(logs[0], ['[tg] tgSend API ERR', 'TELEGRAM_HTTP_403']);
+  assert.equal(JSON.stringify(logs).includes(secretDescription), false);
+  assert.equal(JSON.stringify(result).includes(secretDescription), false);
+});
