@@ -31,7 +31,7 @@ if (!isAutomation && !isLighthouseAudit) {
       return;
     }
 
-    const device = window.matchMedia('(max-width: 767px)').matches ? 'mobile' : 'desktop';
+    const device = window.matchMedia('(max-width: 1023px)').matches ? 'mobile' : 'desktop';
     const body = JSON.stringify({
       v: 1,
       brand,
