@@ -1,5 +1,7 @@
 // server/services/push.js
-// Оркестратор уведомлений: Telegram HTML + Web Push/FCM plain text.
+// Unified fan-out: Telegram HTML, Web Push and FCM plain text.
+// Provider handoff is not proof that a device displayed or a person read a message.
+
 import { createRequire } from 'node:module';
 import { db } from '../db/connection.js';
 import { tgSend, escapeTelegramHtml } from './telegram.js';
@@ -7,6 +9,144 @@ import { sendFcm } from './fcm.js';
 
 const require = createRequire(import.meta.url);
 const { sendNotification } = require('web-push');
+
+const TELEGRAM_NETWORK_CODES = new Set([
+  'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'ENOTFOUND',
+  'ECONNREFUSED', 'FETCH_FAILED',
+]);
+const FCM_CODES = new Set([
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+  'messaging/invalid-argument',
+  'messaging/mismatched-credential',
+  'messaging/third-party-auth-error',
+  'messaging/quota-exceeded',
+  'messaging/message-rate-exceeded',
+  'messaging/device-message-rate-exceeded',
+  'messaging/server-unavailable',
+  'messaging/internal-error',
+  'messaging/unknown-error',
+  'app/invalid-credential',
+  'app/no-app',
+]);
+
+function deliveryStatus(sent, failed) {
+  if (sent > 0 && failed > 0) return 'partial';
+  if (sent > 0) return 'accepted';
+  if (failed > 0) return 'failed';
+  return 'unavailable';
+}
+
+function safeTelegramError(result) {
+  let code = 'TELEGRAM_SEND_FAILED';
+  let retryable = false;
+
+  try {
+    const candidate = result?.code;
+    const numeric = Number(candidate);
+    if (Number.isInteger(numeric) && numeric >= 400 && numeric <= 599) {
+      code = 'TELEGRAM_HTTP_' + numeric;
+      retryable = numeric === 408 || numeric === 429 || numeric >= 500;
+    } else if (typeof candidate === 'string' && TELEGRAM_NETWORK_CODES.has(candidate)) {
+      code = candidate;
+      retryable = true;
+    }
+  } catch {
+    // Provider error objects are untrusted; never inspect their message/body.
+  }
+
+  return { channel: 'telegram', code, retryable };
+}
+
+function safeFcmErrors(errors) {
+  if (!Array.isArray(errors)) return [];
+  return errors.slice(0, 5).map(error => {
+    let code = 'FCM_SEND_FAILED';
+    let retryable = false;
+    try {
+      if (typeof error?.code === 'string' && FCM_CODES.has(error.code)) {
+        code = error.code;
+        retryable = new Set([
+          'messaging/quota-exceeded',
+          'messaging/message-rate-exceeded',
+          'messaging/device-message-rate-exceeded',
+          'messaging/server-unavailable',
+          'messaging/internal-error',
+          'messaging/unknown-error',
+        ]).has(code);
+      }
+    } catch {
+      // Ignore hostile or malformed provider error objects.
+    }
+    return { channel: 'fcm', code, retryable };
+  });
+}
+
+function safeWebPushFailure(error) {
+  let statusCode = 0;
+  try {
+    const value = error?.statusCode;
+    if (Number.isInteger(Number(value))) statusCode = Number(value);
+  } catch {
+    // Ignore hostile error accessors.
+  }
+
+  if (statusCode === 404 || statusCode === 410) {
+    return { code: 'WEB_PUSH_GONE', retryable: false, removeSubscription: true };
+  }
+  if (statusCode === 401 || statusCode === 403) {
+    return { code: 'WEB_PUSH_AUTH_ERROR', retryable: false, removeSubscription: false };
+  }
+  if (statusCode === 408 || statusCode === 425 || statusCode === 429 || statusCode >= 500) {
+    return { code: 'WEB_PUSH_TRANSIENT_ERROR', retryable: true, removeSubscription: false };
+  }
+  if (statusCode >= 400 && statusCode < 500) {
+    return { code: 'WEB_PUSH_REJECTED', retryable: false, removeSubscription: false };
+  }
+  return { code: 'WEB_PUSH_TRANSPORT_ERROR', retryable: true, removeSubscription: false };
+}
+
+function normalizeFcmResult(value) {
+  const sent = Number.isSafeInteger(Number(value?.sent)) && Number(value.sent) > 0
+    ? Number(value.sent) : 0;
+  const failed = Number.isSafeInteger(Number(value?.failed)) && Number(value.failed) > 0
+    ? Number(value.failed) : 0;
+  const attempted = Number.isSafeInteger(Number(value?.attempted)) && Number(value.attempted) >= 0
+    ? Number(value.attempted) : sent + failed;
+  const allowedStatuses = new Set(['accepted', 'partial', 'failed', 'unavailable', 'skipped']);
+  const status = allowedStatuses.has(value?.status)
+    ? value.status
+    : deliveryStatus(sent, failed);
+
+  return {
+    ok: sent > 0,
+    status,
+    reason: typeof value?.reason === 'string' ? value.reason : undefined,
+    attempted,
+    sent,
+    failed,
+    errors: safeFcmErrors(value?.errors),
+  };
+}
+
+function summarizeChannels(telegram, web, fcm) {
+  const channelResults = [telegram, web, fcm];
+  const accepted = channelResults.reduce((sum, channel) => sum + Number(channel.sent || 0), 0);
+  const failed = channelResults.reduce((sum, channel) => sum + Number(channel.failed || 0), 0);
+  const attempted = channelResults.reduce((sum, channel) => sum + Number(channel.attempted || 0), 0);
+  const skipped = channelResults.filter(channel => channel.status === 'skipped').length;
+  const unavailable = channelResults.filter(channel => channel.status === 'unavailable').length;
+  const hasFailure = channelResults.some(channel => channel.status === 'failed' || channel.status === 'partial');
+  const status = accepted > 0
+    ? (hasFailure ? 'partial' : 'accepted')
+    : (hasFailure ? 'failed' : 'unavailable');
+
+  return {
+    ok: accepted > 0,
+    status,
+    channels: { attempted, accepted, failed, skipped, unavailable, status },
+  };
+}
 
 export async function sendTg(cid, title, htmlBody, markup) {
   try {
@@ -17,89 +157,182 @@ export async function sendTg(cid, title, htmlBody, markup) {
       : String(htmlBody || '');
     const result = await tgSend(customer.tg, html, markup);
     if (!result?.ok) {
-      console.error('[push] tg failed for customer:', result?.reason || 'unknown');
+      console.error('[push] Telegram provider did not accept the message');
       return result || { ok: false, reason: 'empty_result' };
     }
-    console.log('[push] tg accepted by API: cid=' + cid);
+    console.log('[push] Telegram API accepted message for customer');
     return result;
-  } catch (error) {
-    console.error('[push] tg ERR for cid=' + cid + ':', error.message);
-    return { ok: false, reason: 'exception', error: error.message };
+  } catch {
+    console.error('[push] Telegram service failed');
+    return { ok: false, reason: 'exception' };
   }
 }
 
 /**
  * Canonical form: sendPush(cid, { title, text, html }, markup?)
- * text is plain for Web Push and FCM; html is escaped Telegram HTML.
- * The legacy positional signature remains temporarily for maintenance scripts.
+ * The legacy positional signature remains supported for maintenance scripts.
+ * Optional dependencies are an explicit test seam; production uses module defaults.
  */
-export async function sendPush(cid, notification, bodyOrMarkup, legacyMarkup, legacyTelegramBody) {
-  const canonical = notification && typeof notification === 'object' && !Array.isArray(notification);
-  const title = String(canonical ? notification.title || '' : notification || '');
-  const text = String(canonical ? notification.text || '' : bodyOrMarkup || '');
-  const html = String(canonical
-    ? (notification.html === undefined ? escapeTelegramHtml(text) : notification.html)
-    : (legacyTelegramBody === undefined ? escapeTelegramHtml(text) : legacyTelegramBody));
-  const markup = canonical ? bodyOrMarkup : legacyMarkup;
-  const skipTelegram = canonical && notification.skipTelegram === true;
+export function createPushSender({
+  database = db,
+  sendTelegram = sendTg,
+  sendFcm: sendFcmMessage = sendFcm,
+  sendNotification: sendWebPush = sendNotification,
+} = {}) {
+  return async function sendPush(cid, notification, bodyOrMarkup, legacyMarkup, legacyTelegramBody) {
+    const canonical = notification && typeof notification === 'object' && !Array.isArray(notification);
+    const title = String(canonical ? notification.title || '' : notification || '');
+    const text = String(canonical ? notification.text || '' : bodyOrMarkup || '');
+    const html = String(canonical
+      ? (notification.html === undefined ? escapeTelegramHtml(text) : notification.html)
+      : (legacyTelegramBody === undefined ? escapeTelegramHtml(text) : legacyTelegramBody));
+    const markup = canonical ? bodyOrMarkup : legacyMarkup;
+    const skipTelegram = canonical && notification.skipTelegram === true;
 
-  const result = { ok: false, telegram: null, web: null, fcm: null };
-  try {
-    const customer = db.prepare('SELECT tg, notify_tg, notify_web FROM customers WHERE id=?').get(cid);
-    if (!customer) return { ...result, error: 'customer_not_found' };
+    const initial = {
+      ok: false,
+      status: 'unavailable',
+      telegram: null,
+      web: null,
+      fcm: null,
+      channels: { attempted: 0, accepted: 0, failed: 0, skipped: 0, unavailable: 0, status: 'unavailable' },
+      errors: [],
+    };
+
+    let customer;
+    try {
+      customer = database.prepare('SELECT tg, notify_tg, notify_web FROM customers WHERE id=?').get(cid);
+    } catch {
+      console.error('[push] customer lookup failed');
+      return { ...initial, status: 'failed', reason: 'customer_lookup_failed' };
+    }
+    if (!customer) return { ...initial, reason: 'customer_not_found' };
+
     const wantTelegram = customer.notify_tg !== 0;
     const wantWeb = customer.notify_web !== 0;
+    let telegram;
 
-    if (wantTelegram && skipTelegram) {
-      result.telegram = { ok: false, reason: 'skipped_for_dedicated_flow' };
-    } else if (wantTelegram) {
-      result.telegram = await sendTg(cid, title, html, markup);
+    if (!wantTelegram) {
+      telegram = { ok: false, status: 'skipped', reason: 'disabled', attempted: 0, sent: 0, failed: 0, errors: [] };
+    } else if (skipTelegram) {
+      telegram = { ok: false, status: 'skipped', reason: 'skipped_for_dedicated_flow', attempted: 0, sent: 0, failed: 0, errors: [] };
+    } else if (!customer.tg) {
+      telegram = { ok: false, status: 'unavailable', reason: 'no_tg', attempted: 0, sent: 0, failed: 0, errors: [] };
     } else {
-      result.telegram = { ok: false, reason: 'disabled' };
+      try {
+        const response = await sendTelegram(cid, title, html, markup);
+        if (response?.ok && response?.skipped === 'dev_channel') {
+          telegram = { ok: false, status: 'skipped', reason: 'dev_channel', attempted: 0, sent: 0, failed: 0, errors: [] };
+        } else if (response?.ok) {
+          telegram = { ok: true, status: 'accepted', attempted: 1, sent: 1, failed: 0, errors: [] };
+        } else if (['no_tg', 'no_chat', 'no_token'].includes(response?.reason)) {
+          telegram = { ok: false, status: 'unavailable', reason: response.reason, attempted: 0, sent: 0, failed: 0, errors: [] };
+        } else {
+          const error = safeTelegramError(response);
+          telegram = { ok: false, status: 'failed', reason: 'telegram_delivery_failed', attempted: 1, sent: 0, failed: 1, errors: [error] };
+        }
+      } catch {
+        telegram = {
+          ok: false, status: 'failed', reason: 'telegram_delivery_failed',
+          attempted: 1, sent: 0, failed: 1,
+          errors: [{ channel: 'telegram', code: 'TELEGRAM_SEND_FAILED', retryable: true }],
+        };
+      }
     }
 
-    if (wantWeb) {
-      const fcmResult = await sendFcm(cid, title, text).catch(error => {
-        console.error('[push] sendFcm err cid=' + cid + ':', error.message);
-        return { sent: 0, failed: 1 };
-      });
-      result.fcm = {
-        ...fcmResult,
-        ok: Number(fcmResult?.sent) > 0,
-        reason: Number(fcmResult?.sent) > 0 ? undefined : 'not_delivered'
-      };
+    let fcm;
+    let web;
 
-      const subscriptions = db.prepare('SELECT sub FROM subs WHERE cid=?').all(cid);
-      let sent = 0;
-      let failed = 0;
-      for (const row of subscriptions) {
-        try {
-          await sendNotification(JSON.parse(row.sub), JSON.stringify({ title, body: text }));
-          sent++;
-        } catch (error) {
-          failed++;
-          if (error.statusCode === 404 || error.statusCode === 410) {
-            db.prepare('DELETE FROM subs WHERE sub=?').run(row.sub);
-          } else {
-            console.error('[push] webpush send err cid=' + cid + ':', error.message);
+    if (!wantWeb) {
+      fcm = { ok: false, status: 'skipped', reason: 'disabled', attempted: 0, sent: 0, failed: 0, errors: [] };
+      web = { ok: false, status: 'skipped', reason: 'disabled', attempted: 0, sent: 0, failed: 0, errors: [] };
+    } else {
+      try {
+        fcm = normalizeFcmResult(await sendFcmMessage(cid, title, text));
+      } catch {
+        fcm = {
+          ok: false, status: 'failed', reason: 'send_failed', attempted: 0, sent: 0, failed: 1,
+          errors: [{ channel: 'fcm', code: 'FCM_SEND_FAILED', retryable: false }],
+        };
+      }
+
+      let subscriptions;
+      try {
+        subscriptions = database.prepare('SELECT sub FROM subs WHERE cid=?').all(cid);
+      } catch {
+        subscriptions = null;
+      }
+
+      if (!subscriptions) {
+        web = {
+          ok: false, status: 'failed', reason: 'subscription_lookup_failed',
+          attempted: 0, sent: 0, failed: 1,
+          errors: [{ channel: 'web', code: 'WEB_PUSH_LOOKUP_FAILED', retryable: false }],
+        };
+      } else if (!subscriptions.length) {
+        web = { ok: false, status: 'unavailable', reason: 'no_subscription', attempted: 0, sent: 0, failed: 0, errors: [] };
+      } else {
+        let sent = 0;
+        let failed = 0;
+        const errors = [];
+
+        for (const row of subscriptions) {
+          let subscription;
+          try {
+            subscription = JSON.parse(row.sub);
+            if (!subscription || typeof subscription !== 'object' || Array.isArray(subscription) ||
+                typeof subscription.endpoint !== 'string' || !subscription.endpoint) {
+              throw new Error('invalid subscription');
+            }
+          } catch {
+            failed++;
+            errors.push({ channel: 'web', code: 'WEB_PUSH_INVALID_SUBSCRIPTION', retryable: false });
+            try {
+              database.prepare('DELETE FROM subs WHERE cid=? AND sub=?').run(cid, row.sub);
+            } catch {
+              console.error('[push] malformed subscription cleanup failed');
+            }
+            continue;
+          }
+
+          try {
+            await sendWebPush(subscription, JSON.stringify({ title, body: text }));
+            sent++;
+          } catch (error) {
+            failed++;
+            const failure = safeWebPushFailure(error);
+            errors.push({ channel: 'web', code: failure.code, retryable: failure.retryable });
+            if (failure.removeSubscription) {
+              try {
+                database.prepare('DELETE FROM subs WHERE cid=? AND sub=?').run(cid, row.sub);
+              } catch {
+                console.error('[push] expired subscription cleanup failed');
+              }
+            }
           }
         }
+
+        web = {
+          ok: sent > 0,
+          status: deliveryStatus(sent, failed),
+          attempted: subscriptions.length,
+          sent,
+          failed,
+          errors: errors.slice(0, 5),
+        };
       }
-      result.web = {
-        ok: sent > 0,
-        sent,
-        failed,
-        reason: sent > 0 ? undefined : (subscriptions.length ? 'delivery_failed' : 'no_subscription')
-      };
-    } else {
-      result.fcm = { ok: false, sent: 0, failed: 0, reason: 'disabled' };
-      result.web = { ok: false, sent: 0, failed: 0, reason: 'disabled' };
     }
 
-    result.ok = !!(result.telegram?.ok || result.web?.ok || result.fcm?.ok);
-    return result;
-  } catch (error) {
-    console.error('[push] sendPush fatal err for cid=' + cid + ':', error.message);
-    return { ...result, ok: false, error: error.message };
-  }
+    const summary = summarizeChannels(telegram, web, fcm);
+    const errors = [...telegram.errors, ...web.errors, ...fcm.errors].slice(0, 10);
+    return {
+      ...summary,
+      telegram,
+      web,
+      fcm,
+      errors,
+    };
+  };
 }
+
+export const sendPush = createPushSender();
