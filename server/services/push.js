@@ -216,6 +216,7 @@ export function createPushSender({
   sendNotification: sendWebPush = sendNotification,
 } = {}) {
   return async function sendPush(cid, notification, bodyOrMarkup, legacyMarkup, legacyTelegramBody) {
+    try {
     const canonical = notification && typeof notification === 'object' && !Array.isArray(notification);
     const title = String(canonical ? notification.title || '' : notification || '');
     const text = String(canonical ? notification.text || '' : bodyOrMarkup || '');
@@ -374,6 +375,21 @@ export function createPushSender({
       fcm,
       errors,
     };
+    } catch {
+      // sendPush is also used by fire-and-forget order notifications.
+      // Contain unexpected failures so no caller creates an unhandled rejection.
+      console.error('[push] delivery orchestration failed');
+      return {
+        ok: false,
+        status: 'failed',
+        reason: 'push_delivery_failed',
+        telegram: null,
+        web: null,
+        fcm: null,
+        channels: { attempted: 1, accepted: 0, failed: 1, skipped: 0, unavailable: 0, status: 'failed' },
+        errors: [{ channel: 'push', code: 'PUSH_SEND_FAILED', retryable: false }],
+      };
+    }
   };
 }
 
