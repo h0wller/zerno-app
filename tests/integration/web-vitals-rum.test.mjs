@@ -193,3 +193,47 @@ test('admin RUM summary is protected and reports p75 by day, brand and device', 
   const invalidWindow = await request('GET', '/api/admin/vitals?days=90', undefined, adminToken);
   assert.equal(invalidWindow.status, 400);
 });
+
+ 
+test('RUM intake removes expired records even when traffic is otherwise low', async () => {
+  const expiredAt = Date.now() - 29 * 24 * 60 * 60 * 1000;
+  testDb.prepare(`
+    INSERT INTO web_vitals(metric_id, name, value, rating, brand, device, created_at)
+    VALUES('expired-before-ingest', 'LCP', 900, 'good', 'coffee', 'mobile', ?)
+  `).run(expiredAt);
+
+  const response = await request('POST', '/api/vitals', {
+    v: 1,
+    brand: 'coffee',
+    device: 'mobile',
+    metrics: [{ id: 'fresh-after-expiry', name: 'LCP', value: 1100 }],
+  });
+  assert.equal(response.status, 202);
+  assert.equal(testDb.prepare('SELECT COUNT(*) AS count FROM web_vitals WHERE metric_id = ?').get('expired-before-ingest').count, 0);
+});
+
+test('RUM intake keeps the table at or below 50,000 rows after a committed request', async () => {
+  testDb.prepare('DELETE FROM web_vitals').run();
+  const seed = testDb.prepare(`
+    INSERT INTO web_vitals(metric_id, name, value, rating, brand, device, created_at)
+    VALUES(?, 'LCP', 1000, 'good', 'coffee', 'mobile', ?)
+  `);
+  const seedCapacity = testDb.transaction(() => {
+    const now = Date.now() - 50_000;
+    for (let index = 0; index < 50_000; index += 1) {
+      seed.run('capacity-' + index, now + index);
+    }
+  });
+  seedCapacity();
+
+  const response = await request('POST', '/api/vitals', {
+    v: 1,
+    brand: 'delivery',
+    device: 'desktop',
+    metrics: [{ id: 'capacity-newest', name: 'LCP', value: 900 }],
+  });
+  assert.equal(response.status, 202);
+  assert.equal(testDb.prepare('SELECT COUNT(*) AS count FROM web_vitals').get().count, 50_000);
+  assert.equal(testDb.prepare('SELECT COUNT(*) AS count FROM web_vitals WHERE metric_id = ?').get('capacity-0').count, 0);
+  assert.equal(testDb.prepare('SELECT COUNT(*) AS count FROM web_vitals WHERE metric_id = ?').get('capacity-newest').count, 1);
+});
