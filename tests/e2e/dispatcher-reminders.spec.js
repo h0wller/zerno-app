@@ -88,6 +88,7 @@ test('dispatcher sees stage age, overdue escalation and future preorder exemptio
 
 test('dispatcher sound and visual settings persist without repeated polling alerts', async ({ page }, testInfo) => {
   const fixture = await openDispatcher(page, { width: 1440, height: 900 });
+  await page.locator('#dispatchAttentionSettings > summary').click();
   const sound = page.locator('#dispatchSoundToggle');
   await expect(sound).toHaveText('Звук выключен');
   await sound.click();
@@ -105,6 +106,7 @@ test('dispatcher sound and visual settings persist without repeated polling aler
     typeof window.renderOrders === 'function'
   );
   await page.evaluate(() => window.setMode('orders'));
+  await page.locator('#dispatchAttentionSettings > summary').click();
   await expect(page.locator('#dispatchSoundToggle')).toHaveText('Звук включён');
   await expect(page.locator('#dispatchVisualAlerts')).not.toBeChecked();
 
