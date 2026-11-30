@@ -2286,7 +2286,7 @@ paths:
     post:
       tags: [Push]
       summary: Уведомить клиентов об изменении графика доставки
-      description: 'Только администратор (adminGuard, role=admin). Для каждого гостя выполняется fan-out по всем включённым в настройках клиента каналам: Telegram и Web Push/FCM. Если включено несколько каналов, отправка выполняется в каждый из них; ok в агрегированном результате означает принятие хотя бы одним каналом, а status=partial — принятие одним или несколькими каналами при отказе другого канала.'
+      description: 'Только администратор (adminGuard, role=admin). Для каждого гостя выполняется fan-out по всем включённым в настройках клиента каналам: Telegram и Web Push/FCM. Если включено несколько каналов, отправка выполняется в каждый из них. recipients считает получателей, для которых хотя бы один канал принял отправку; telegramSent и pushSent считают принятые отправления по каналам; partiallyDelivered и failed считают частичные и полные отказы на уровне получателя. ok=false, если failed или partiallyDelivered больше нуля.'
       security: [{ BearerAuth: [] }]
       responses:
         '200': { description: 'Счётчики attempted, recipients, telegramSent, pushSent, failed и partiallyDelivered; errors содержит ограниченные безопасные channel:code' }
