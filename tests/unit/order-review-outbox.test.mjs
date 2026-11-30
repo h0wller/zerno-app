@@ -70,7 +70,7 @@ test('uncertain network result is persisted and scheduled for a later retry', as
   assert.equal(result.state, 'uncertain');
   assert.equal(review.state, 'uncertain');
   assert.ok(review.next_attempt_at > nowMs);
-  assert.equal(review.last_error_code, 'network_error');
+  assert.equal(review.last_error_code, 'TELEGRAM_NETWORK_ERROR');
   assert.equal(db.prepare('SELECT status FROM order_review_attempts').get().status, 'unknown');
   db.close();
 });
