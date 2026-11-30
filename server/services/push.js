@@ -328,6 +328,13 @@ export function createPushSender({
 
     const summary = summarizeChannels(telegram, web, fcm);
     const errors = [...telegram.errors, ...web.errors, ...fcm.errors].slice(0, 10);
+    if (summary.status === 'partial' || summary.status === 'failed') {
+      console.warn('[push] delivery outcome:', JSON.stringify({
+        status: summary.status,
+        channels: summary.channels,
+        errors,
+      }));
+    }
     return {
       ...summary,
       telegram,
