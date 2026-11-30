@@ -105,7 +105,9 @@ const insertMetrics = db.transaction((payload, now) => {
     VALUES(?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(metric_id, name) DO UPDATE SET
       value=excluded.value,
-      rating=excluded.rating
+      rating=excluded.rating,
+      brand=excluded.brand,
+      device=excluded.device
   `);
   for (const metric of payload.metrics) {
     insertMetric.run(
