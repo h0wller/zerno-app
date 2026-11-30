@@ -98,6 +98,21 @@ Historical PR #300 Lighthouse comparison in run 45030665869 used two repeats per
 
 Full contract, ownership, evidence, cleanup and residual acceptance gate: [docs/testing/mobile-lcp-initial-load.md](testing/mobile-lcp-initial-load.md).
 
+### E2. Field Core Web Vitals (guest RUM)
+
+**Implementation branch:** `feat/core-web-vitals-rum-20261130` (from `pizza`).
+
+- [x] Collect LCP, INP and CLS with the first-party bundled `web-vitals` library; no third-party analytics endpoint or runtime CDN.
+- [x] Collect guest storefront measurements only; skip staff mode, Lighthouse query runs and browser automation.
+- [x] Store only per-measurement ID/name/value, server-derived rating, brand, viewport class and timestamp; no profile, order, token, full URL, referrer, IP or User-Agent fields in the metrics table.
+- [x] Add payload validation, 2 KiB body limit, bounded in-memory rate limiting, 28-day cleanup and a 50,000-row ceiling.
+- [x] Add admin-only JSON summary with p75 and rating counts grouped by UTC day, metric, brand and viewport class.
+- [ ] Complete CI verification on the PR head, including unit and integration tests, lint, client build and OpenAPI validation.
+- [ ] After a separate approved deployment, verify live intake and review `GET /api/admin/vitals?days=7`; this PR cannot produce production field data until deployed.
+- [ ] Review sample counts and viewport classification before drawing conclusions; p75 is not meaningful for low-volume groups.
+
+The collection endpoint is intentionally API-only in this phase; no admin dashboard UI or performance-changing optimization is included. Lighthouse lab results remain a separate signal from field data.
+
 ### F. Staff UX after client audit
 - [ ] Cashier lookup/stamp/redeem/scan.
 - [ ] Dispatcher queue, status, delay and preorder information.
