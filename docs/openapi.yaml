@@ -352,7 +352,11 @@ paths:
                       value: { type: number, minimum: 0, maximum: 120000, description: Миллисекунды для LCP/INP; CLS ≤ 10 }
       responses:
         '202': { description: Измерения приняты }
-        '400': { description: Некорректная схема или значения измерений }
+        '400':
+          description: Некорректная схема или значения измерений
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429':
           description: Превышен лимит запросов; Retry-After содержит время ожидания
