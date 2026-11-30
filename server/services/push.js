@@ -28,6 +28,8 @@ const FCM_CODES = new Set([
   'messaging/unknown-error',
   'app/invalid-credential',
   'app/no-app',
+  'FCM_SEND_FAILED',
+  'FCM_TOKEN_LOOKUP_FAILED',
 ]);
 
 function deliveryStatus(sent, failed) {
