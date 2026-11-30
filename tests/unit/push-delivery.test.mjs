@@ -1,8 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { createECDH } from 'node:crypto';
 import { createPushSender } from '../../server/services/push.js';
 import { createFcmSender } from '../../server/services/fcm.js';
+
+const ecdh = createECDH('prime256v1');
+ecdh.generateKeys();
+const p256dh = ecdh.getPublicKey('base64url', 'uncompressed');
+const auth = Buffer.from('secret-auth-material-12345').toString('base64url');
+
+function storedSubscription(endpoint) {
+  return JSON.stringify({ endpoint, keys: { p256dh, auth } });
+}
 
 function setup() {
   const database = new Database(':memory:');
@@ -25,10 +35,9 @@ function addSubscription(database, sub, cid = 'customer-1') {
 
 test('push sender reports partial delivery without hiding a failed channel', async () => {
   const database = setup();
-  const staleSubscription = JSON.stringify({
-    endpoint: 'https://push.example.invalid/private-endpoint',
-    keys: { p256dh: 'private-key', auth: 'private-auth' },
-  });
+  const staleSubscription = storedSubscription(
+    'https://push.example.invalid/private-endpoint'
+  );
   addSubscription(database, staleSubscription);
 
   const sendPush = createPushSender({
@@ -65,7 +74,9 @@ test('push sender reports partial delivery without hiding a failed channel', asy
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM subs').get().count, 0);
 
   const serialized = JSON.stringify(result);
-  assert.doesNotMatch(serialized, /private-endpoint|private-key|private-auth|private-provider-response|must not be exposed/);
+  assert.doesNotMatch(serialized, /private-endpoint|private-provider-response|must not be exposed/);
+  assert.equal(serialized.includes(p256dh), false);
+  assert.equal(serialized.includes(auth), false);
   database.close();
 });
 
@@ -91,10 +102,9 @@ test('disabled notification channels are reported as skipped, not failed', async
 
 test('transient Web Push failures retain the subscription and expose only a safe code', async () => {
   const database = setup();
-  const subscription = JSON.stringify({
-    endpoint: 'https://push.example.invalid/do-not-log',
-    keys: { p256dh: 'secret-key', auth: 'secret-auth' },
-  });
+  const subscription = storedSubscription(
+    'https://push.example.invalid/do-not-log'
+  );
   addSubscription(database, subscription);
 
   const sendPush = createPushSender({
@@ -116,16 +126,17 @@ test('transient Web Push failures retain the subscription and expose only a safe
   assert.equal(result.web.errors[0].code, 'WEB_PUSH_TRANSIENT_ERROR');
   assert.equal(result.web.errors[0].retryable, true);
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM subs').get().count, 1);
-  assert.doesNotMatch(JSON.stringify(result), /do-not-log|secret-key|secret-auth|secret provider payload/);
+  assert.doesNotMatch(JSON.stringify(result), /do-not-log|secret provider payload/);
+  assert.equal(JSON.stringify(result).includes(p256dh), false);
+  assert.equal(JSON.stringify(result).includes(auth), false);
   database.close();
 });
 
 test('Web Push VAPID authorization failures retain the endpoint and are not retried automatically', async () => {
   const database = setup();
-  const subscription = JSON.stringify({
-    endpoint: 'https://push.example.invalid/private-vapid-endpoint',
-    keys: { p256dh: 'private-key', auth: 'private-auth' },
-  });
+  const subscription = storedSubscription(
+    'https://push.example.invalid/private-vapid-endpoint'
+  );
   addSubscription(database, subscription);
 
   const sendPush = createPushSender({
@@ -146,7 +157,9 @@ test('Web Push VAPID authorization failures retain the endpoint and are not retr
   assert.equal(result.web.errors[0].code, 'WEB_PUSH_AUTH_ERROR');
   assert.equal(result.web.errors[0].retryable, false);
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM subs').get().count, 1);
-  assert.doesNotMatch(JSON.stringify(result), /private-vapid-endpoint|private-key|private-auth|private authorization response/);
+  assert.doesNotMatch(JSON.stringify(result), /private-vapid-endpoint|private authorization response/);
+  assert.equal(JSON.stringify(result).includes(p256dh), false);
+  assert.equal(JSON.stringify(result).includes(auth), false);
   database.close();
 });
 
