@@ -1,0 +1,47 @@
+#dashReviews{min-width:0}
+#dashReviewsToolbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;gap:9px;margin:12px 0}
+#dashReviewsToolbar label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--soft)}
+#dashReviewsToolbar input,#dashReviewsToolbar select{box-sizing:border-box;width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+#dashReviewsToolbar button{min-height:40px;padding:8px 12px;border-radius:10px}
+#dashReviewSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.dashReviewMetric{min-width:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.dashReviewMetric strong{display:block;font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}
+.dashReviewMetric span{display:block;margin-top:4px;color:var(--soft);font-size:11px}
+#dashReviewsStatus{min-height:24px;margin:8px 0;color:var(--soft);font-size:12px}
+#dashReviewList{display:grid;gap:8px}
+.dashReviewRow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.dashReviewRow h4{margin:0;font-size:13px}
+.dashReviewMeta{margin-top:4px;font-size:11px;color:var(--soft)}
+.dashReviewStars{color:var(--status-alert);letter-spacing:1px;font-weight:800;font-variant-numeric:tabular-nums}
+.dashReviewComment{margin-top:8px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
+.dashReviewNoComment{margin-top:8px;font-size:12px;color:var(--soft);font-style:italic}
+.dashReviewRow button{min-height:36px;white-space:nowrap}
+#dashReviewsMore{width:100%;margin-top:10px;min-height:40px}
+#dashReviewDetailDialog{width:min(620px,calc(100vw - 24px));max-width:620px;max-height:min(84dvh,760px);padding:0;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.28)}
+#dashReviewDetailDialog::backdrop{background:rgba(10,16,22,.58)}
+#dashReviewDetailPanel{padding:18px;overflow:auto;max-height:inherit}
+#dashReviewDetailPanel header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+#dashReviewDetailPanel header button{min-width:36px;min-height:36px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+#dashReviewDetailContent{margin-top:12px;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#dashReviewDetailContent .reviewOrderItems{padding-left:18px;margin:8px 0}
+#dashReviews :focus-visible,#dashReviewDetailDialog :focus-visible{outline:2px solid var(--esp);outline-offset:2px}
+@media(max-width:680px){
+  #dashReviewsToolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dashReviewsToolbar button{width:100%}
+  #dashReviewSummary{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .dashReviewMetric{padding:9px}
+  .dashReviewMetric strong{font-size:19px}
+  .dashReviewRow{grid-template-columns:minmax(0,1fr);gap:8px}
+  .dashReviewRow button{justify-self:start}
+  #dashReviewDetailPanel{padding:14px}
+}
+@media(max-width:420px){
+  #dashReviewSummary{grid-template-columns:1fr 1fr}
+  #dashReviewSummary .dashReviewMetric:last-child{grid-column:1/-1}
+}
+
+#dashTabs.dashTabsWithReviews{grid-template-columns:repeat(3,minmax(0,1fr))}
+#dashTabs.dashTabsWithReviews button{min-width:0;padding-inline:6px;font-size:12px}
+.dashReviewDistribution{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.dashReviewDistributionItem{display:inline-flex;gap:3px;align-items:center;font-size:10px;color:var(--soft)}
+.dashReviewDistributionItem b{color:var(--ink);font-variant-numeric:tabular-nums}

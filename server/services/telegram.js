@@ -63,7 +63,8 @@ export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
     const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
     const result = await response.json().catch(() => ({}));
     return { response, result, payload: body };
@@ -87,6 +88,7 @@ export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
         ok: false,
         reason: 'telegram_api_error',
         code: sent.response.status,
+        retryAfter: Number(sent.result?.parameters?.retry_after) || 0,
         error: sent.result?.description || 'Telegram API error'
       };
     }

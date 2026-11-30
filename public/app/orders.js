@@ -1,6 +1,271 @@
-/* public/app/orders.js — F2.5.5: диспетчер заказов на клиенте */
+/* public/app/orders.js — dispatcher queue, order age and attention cues */
+
+import { getOrderReminderState } from './core/order-reminder-policy.js';
+
+(function attachDispatchStylesheet() {
+  if (document.getElementById('dispatchOrdersStyles')) return;
+  const link = document.createElement('link');
+  link.id = 'dispatchOrdersStyles';
+  link.rel = 'stylesheet';
+  link.href = '/app/ui/dispatch-orders.css';
+  document.head.appendChild(link);
+})();
+
+
+const DISPATCH_PREFS_KEY = 'zt_dispatch_reminder_prefs';
+const DISPATCH_KNOWN_KEY = 'zt_dispatch_known_order_ids';
+const DISPATCH_ALERTED_KEY = 'zt_dispatch_alerted_stages';
+const DEFAULT_DISPATCH_PREFS = Object.freeze({ sound: true, visual: true, volume: 0.35, intensity: 2 });
+let dispatchPrefs = loadDispatchPrefs();
+let audioContext = null;
+let pendingDispatchTone = null;
+let dispatchBaselineReady = false;
+let lastRenderedOrders = null;
+const dispatchKnownOrderIds = new Set(readStoredIds(DISPATCH_KNOWN_KEY));
+const dispatchAlertedStageIds = new Set(readStoredIds(DISPATCH_ALERTED_KEY));
+
+function rememberDispatchId(set, id) {
+  set.add(String(id));
+  while (set.size > 500) set.delete(set.values().next().value);
+}
+
+function loadDispatchPrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DISPATCH_PREFS_KEY) || 'null');
+    return {
+      ...DEFAULT_DISPATCH_PREFS,
+      ...(saved && typeof saved === 'object' ? saved : {}),
+      sound: saved?.sound !== false,
+      visual: saved?.visual !== false,
+      volume: Math.max(0, Math.min(1, Number(saved?.volume ?? DEFAULT_DISPATCH_PREFS.volume))),
+      intensity: Math.max(1, Math.min(3, Number(saved?.intensity ?? DEFAULT_DISPATCH_PREFS.intensity))),
+    };
+  } catch {
+    return { ...DEFAULT_DISPATCH_PREFS };
+  }
+}
+
+function saveDispatchPrefs() {
+  if (!dispatchPrefs.sound) pendingDispatchTone = null;
+  try { localStorage.setItem(DISPATCH_PREFS_KEY, JSON.stringify(dispatchPrefs)); } catch {}
+  syncDispatchControls();
+}
+
+function syncDispatchControls() {
+  const toggle = document.getElementById('dispatchSoundToggle');
+  const visual = document.getElementById('dispatchVisualAlerts');
+  const volume = document.getElementById('dispatchVolume');
+  const intensity = document.getElementById('dispatchIntensity');
+  if (toggle) {
+    toggle.textContent = dispatchPrefs.sound ? 'Звук включён' : 'Звук выключен';
+    toggle.setAttribute('aria-pressed', dispatchPrefs.sound ? 'true' : 'false');
+  }
+  if (visual) visual.checked = dispatchPrefs.visual;
+  if (volume) volume.value = String(dispatchPrefs.volume);
+  if (intensity) intensity.value = String(dispatchPrefs.intensity);
+}
+
+function isDispatchScreenActive() {
+  return window.mode === 'orders' &&
+    window.me &&
+    ['cashier', 'dispatch', 'admin'].includes(String(window.me.role || ''));
+}
+
+async function unlockDispatchAudio(flushPending = true) {
+  if (!dispatchPrefs.sound || !isDispatchScreenActive()) return false;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) return false;
+  try {
+    if (!audioContext) audioContext = new AudioCtor();
+    if (audioContext.state === 'suspended') await audioContext.resume();
+    const ready = audioContext.state === 'running';
+    if (ready && flushPending && pendingDispatchTone) {
+      const pending = pendingDispatchTone;
+      pendingDispatchTone = null;
+      playDispatchTone(pending);
+    }
+    return ready;
+  } catch {
+    return false;
+  }
+}
+
+document.addEventListener('pointerdown', unlockDispatchAudio, { capture: true, passive: true });
+document.addEventListener('keydown', unlockDispatchAudio, { capture: true });
+
+function playDispatchTone(kind) {
+  if (!dispatchPrefs.sound || !audioContext || audioContext.state !== 'running' || document.hidden) return false;
+  try {
+    const now = audioContext.currentTime;
+    const notes = kind === 'new' ? [{ hz: 880, at: 0 }, { hz: 660, at: 0.16 }] : [{ hz: 520, at: 0 }];
+    for (const note of notes) {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = note.hz;
+      gain.gain.setValueAtTime(0.0001, now + note.at);
+      gain.gain.linearRampToValueAtTime(dispatchPrefs.volume * (kind === 'new' ? 0.16 : 0.10), now + note.at + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + (kind === 'new' ? 0.14 : 0.22));
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+      oscillator.start(now + note.at);
+      oscillator.stop(now + note.at + (kind === 'new' ? 0.15 : 0.23));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function scheduleDispatchTone(kind) {
+  if (playDispatchTone(kind)) return true;
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!dispatchPrefs.sound || document.hidden || !AudioCtor) return false;
+  // Keep one pending cue until the browser permits audio after a user gesture.
+  if (!pendingDispatchTone || kind === 'new') pendingDispatchTone = kind;
+  return true;
+}
+
+function formatElapsed(ms) {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return minutes + ' мин';
+  return Math.floor(minutes / 60) + ' ч ' + String(minutes % 60).padStart(2, '0') + ' мин';
+}
+
+function readStoredIds(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredIds(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value.slice(-500))); } catch {}
+}
+
+function processNewOrderSignals(list) {
+  const currentIds = list.map(order => String(order.id));
+  let fresh;
+
+  if (!dispatchBaselineReady) {
+    dispatchBaselineReady = true;
+    // On a first visit with empty storage, announce only recent orders;
+    // older active orders form the baseline rather than a backlog alert burst.
+    fresh = dispatchKnownOrderIds.size
+      ? list.filter(order => !dispatchKnownOrderIds.has(String(order.id)))
+      : list.filter(order => {
+          const createdAt = Date.parse(order.created || '');
+          const age = Date.now() - createdAt;
+          return Number.isFinite(createdAt) && age >= 0 && age <= 120_000;
+        });
+  } else {
+    fresh = list.filter(order => !dispatchKnownOrderIds.has(String(order.id)));
+  }
+
+  currentIds.forEach(id => rememberDispatchId(dispatchKnownOrderIds, id));
+  if (fresh.length) {
+    writeStoredIds(DISPATCH_KNOWN_KEY, [...dispatchKnownOrderIds]);
+    toast(fresh.length === 1 ? 'Новый заказ #' + fresh[0].no : 'Новых заказов: ' + fresh.length, '🍕');
+    scheduleDispatchTone('new');
+  } else if (currentIds.length) {
+    writeStoredIds(DISPATCH_KNOWN_KEY, [...dispatchKnownOrderIds]);
+  }
+}
+
+function processOverdueSignals(list) {
+  if (!dispatchPrefs.sound) return;
+  let sounded = false;
+  for (const order of list) {
+    const state = getOrderReminderState(order, Date.now(), dispatchPrefs.intensity);
+    if (!state || !['overdue', 'critical'].includes(state.level)) continue;
+    const key = String(order.id) + ':' + order.status;
+    if (dispatchAlertedStageIds.has(key)) continue;
+    if (!sounded && scheduleDispatchTone('reminder')) sounded = true;
+    if (sounded) rememberDispatchId(dispatchAlertedStageIds, key);
+  }
+  if (dispatchAlertedStageIds.size) writeStoredIds(DISPATCH_ALERTED_KEY, [...dispatchAlertedStageIds]);
+}
+
+function renderDispatchAttention(list) {
+  const host = document.getElementById('dispatchAttentionBar');
+  const countNode = document.getElementById('dispatchAttentionCount');
+  const detailNode = document.getElementById('dispatchAttentionDetail');
+  if (!host || !countNode || !detailNode) return;
+  const states = list.map(order => ({
+    order,
+    reminder: getOrderReminderState(order, Date.now(), dispatchPrefs.intensity),
+  })).filter(item => item.reminder);
+  const due = dispatchPrefs.visual ? states.filter(item => ['overdue', 'critical'].includes(item.reminder.level)) : [];
+  const soon = dispatchPrefs.visual ? states.filter(item => item.reminder.level === 'soon') : [];
+  host.classList.toggle('visual-muted', !dispatchPrefs.visual);
+  countNode.textContent = dispatchPrefs.visual ? String(due.length) : '—';
+  countNode.dataset.level = due.some(item => item.reminder.level === 'critical') ? 'critical' : (due.length ? 'overdue' : 'normal');
+  detailNode.textContent = !dispatchPrefs.visual
+    ? 'Визуальные сигналы выключены · возраст этапа остаётся в карточках'
+    : [due.length ? 'Требуют действия: ' + due.length : 'Просроченных действий нет',
+       soon.length ? 'Скоро потребуют внимания: ' + soon.length : ''].filter(Boolean).join(' · ');
+  syncDispatchControls();
+}
+
+function rerenderDispatchVisuals() {
+  if (!Array.isArray(lastRenderedOrders)) return;
+  renderDispatchAttention(lastRenderedOrders);
+  const host = document.getElementById('ordersList');
+  if (host) {
+    host.innerHTML = lastRenderedOrders.map(order => orderCard(order)).join('') ||
+      '<div class="hmini">Заказов за последние 3 дня нет</div>';
+  }
+}
+
+
+(function bindDispatchAttentionControls() {
+  const toggle = document.getElementById('dispatchSoundToggle');
+  const test = document.getElementById('dispatchSoundTest');
+  const visual = document.getElementById('dispatchVisualAlerts');
+  const volume = document.getElementById('dispatchVolume');
+  const intensity = document.getElementById('dispatchIntensity');
+  if (toggle && !toggle.dataset.bound) {
+    toggle.dataset.bound = '1';
+    toggle.addEventListener('click', async () => {
+      dispatchPrefs.sound = !dispatchPrefs.sound;
+      if (dispatchPrefs.sound) await unlockDispatchAudio();
+      saveDispatchPrefs();
+    });
+  }
+  if (test && !test.dataset.bound) {
+    test.dataset.bound = '1';
+    test.addEventListener('click', async () => {
+      await unlockDispatchAudio(false);
+      if (!playDispatchTone('new')) toast('Нажмите ещё раз после разрешения звука браузером.', '🔈');
+    });
+  }
+  if (visual && !visual.dataset.bound) {
+    visual.dataset.bound = '1';
+    visual.addEventListener('change', () => {
+      dispatchPrefs.visual = visual.checked;
+      saveDispatchPrefs();
+      rerenderDispatchVisuals();
+    });
+  }
+  if (volume && !volume.dataset.bound) {
+    volume.dataset.bound = '1';
+    volume.addEventListener('input', () => { dispatchPrefs.volume = Number(volume.value); saveDispatchPrefs(); });
+  }
+  if (intensity && !intensity.dataset.bound) {
+    intensity.dataset.bound = '1';
+    intensity.addEventListener('change', () => {
+      dispatchPrefs.intensity = Number(intensity.value);
+      saveDispatchPrefs();
+      processOverdueSignals(lastRenderedOrders || []);
+      rerenderDispatchVisuals();
+    });
+  }
+  syncDispatchControls();
+})();
+
 window.ordersPoll = null;
-let lastOrderNo = 0; /* Ф5.8f-fix: module-private */
 let ordersRenderRevision = 0;
 
 function orderLabel(s) {
@@ -10,21 +275,18 @@ function orderLabel(s) {
   })[s] || s;
 }
 
-function beep() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.connect(g);
-    g.connect(ctx.destination);
-    o.frequency.value = 880;
-    g.gain.value = 0.15;
-    o.start();
-    setTimeout(() => { o.stop(); ctx.close(); }, 300);
-  } catch (e) {}
-}
 
 function orderCard(o, includeDate = false) {
+  const reminder = includeDate ? null : getOrderReminderState(o, Date.now(), dispatchPrefs.intensity);
+  const reminderLevel = dispatchPrefs.visual && reminder ? reminder.level : 'normal';
+  const ageText = reminder?.level === 'scheduled'
+    ? 'Напоминания с начала слота · через ' + formatElapsed(reminder.remainingMs)
+    : reminder ? 'На этапе: ' + formatElapsed(reminder.elapsedMs) : '';
+  const urgencyText = !dispatchPrefs.visual ? ''
+    : reminder?.level === 'scheduled' ? 'Ожидает времени предзаказа'
+    : reminder?.level === 'soon' ? 'Скоро проверить'
+    : reminder?.level === 'overdue' ? 'Пора переключить статус'
+    : reminder?.level === 'critical' ? 'Требует внимания сейчас' : '';
   // Терминальные статусы — только для чтения; они доступны через историю, а не активную очередь.
   var next = o.status === 'cancel' || o.status === 'done' ? []
     : o.status === 'new' ? ['accept', 'done']
@@ -65,9 +327,11 @@ function orderCard(o, includeDate = false) {
     ? createdAt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Kaliningrad' }) + ' · ' + createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kaliningrad' })
     : createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
-  return '<div class="orderCard" data-oid="' + o.id + '">' +
+  return '<div class="orderCard" data-oid="' + o.id + '" data-reminder-level="' + reminderLevel + '">' +
     '<div class="ocHead"><b>#' + o.no + '</b> ' + preBadge + '<span class="ocStatus st-' + o.status + '">' + orderLabel(o.status) + '</span>' +
       '<span class="ocTime">' + createdLabel + '</span></div>' +
+    (ageText ? '<div class="ocStageAge">◷ ' + esc(ageText) + '</div>' : '') +
+    (urgencyText ? '<div class="ocUrgency">' + esc(urgencyText) + '</div>' : '') +
     '<div class="ocWho">' + esc(o.name) + ' · ' + esc(o.phone) + '</div>' +
     '<div class="ocAddr">' + addrString + '<br>' + slotDisplay + ' · 💳 ' + (o.pay === 'cash' ? 'наличные' : 'карта при получении') + '</div>' +
     '<div class="ocItems">' + items + (gifts ? '<br>' + gifts : '') + '</div>' +
@@ -93,12 +357,14 @@ async function renderOrders(silent) {
   try {
     const r = await api('/orders');
     if (revision !== ordersRenderRevision) return;
-    // Терминальные заказы отображаются только в истории, включая предзаказы.
     const list = (r.orders || []).filter(o => o.status !== 'done' && o.status !== 'cancel');
-    const maxNo = list.length ? list[0].no : 0;
-    if (!silent && lastOrderNo && maxNo > lastOrderNo) { toast(`Новый заказ #${maxNo}!`, '🍕'); beep(); }
-    if (maxNo) lastOrderNo = maxNo;
-    $('#ordersList').innerHTML = list.map(orderCard).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
+    lastRenderedOrders = list;
+    // live.js passes silent=true for polling changes. New IDs still need a cue;
+    // status updates keep the same ID and therefore stay quiet.
+    processNewOrderSignals(list);
+    processOverdueSignals(list);
+    renderDispatchAttention(list);
+    $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
   } catch (e) {
     if (revision === ordersRenderRevision && !silent) toast(e.message, '⚠️');
   }

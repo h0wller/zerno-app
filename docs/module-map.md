@@ -70,7 +70,8 @@
 | --- | --- | --- |
 | `order-tracking.js` | Модалка `#orderTrackModal`, state-specific delivery/pickup/cancel state, items/modifiers/gifts/fees/discounts/eta; перерисовка только при изменении данных | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
 | `core/order-reorder.js` | Чистое восстановление позиций заказа: выбранные варианты, модификаторы и ключи корзины; общий helper для deep link и tracking | `restoreOrderItems` (ESM export) |
-| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal` (поиск и постраничная история терминальных заказов), обработчики статусов/задержек; «Активация гостей» (`loadPending`); инжект redeems в дашборд | `window.renderOrders`, `window.loadPending` |
+| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal` (поиск и постраничная история терминальных заказов), `#dispatchAttentionBar` (счётчик срочности, звуковые настройки и возраст этапов), подключение `ui/dispatch-orders.css`, обработчики статусов/задержек; «Активация гостей» (`loadPending`); инжект redeems в дашборд | `window.renderOrders`, `window.loadPending` |
+| `core/order-reminder-policy.js` | Чистая браузерная политика возраста этапов и временного исключения будущих предзаказов; используется только владельцем очереди `orders.js` | `getOrderReminderState`, `ORDER_REMINDER_THRESHOLDS_MS` |
 | `live.js` | Fallback polling заказов (15 с) и профиля (45 с), быстрый refresh по `zpush`, pageshow/visibilitychange/focus | — |
 
 ## 6. Профиль, бонусы, QR, отзывы
@@ -81,7 +82,7 @@
 | `profile-orders.js` | Последний заказ и полный список заказов; общий кэш/запрос для карточки и модалки; обработка «Отследить» | `window.loadMyOrders`, `window.renderOrdersModal`, `window.updateMyOrdersCache`, `window.invalidateMyOrders` |
 | `profile-brand.js` | Включение брендовых секций профиля, блок «Пятница», единый `renderVerifyNote`; module-state Telegram activation (`idle/requesting/waiting/confirmed/error/expired`) persists through rerender; visible Telegram CTA, cashier-code-only disclosure | `window.applyProfileBrand`, `window.renderVerifyNote` |
 | `core/qr.js` | `drawQR`, единственная полноэкранная QR-модалка `#qrModal`, открытие QR из профиля, wake lock | `window.drawQR`, `window.openQRFull`, `window.closeQRFull` |
-| `core/review.js` | `#reviewBtn`, `maybeAskReview` | `window.maybeAskReview` |
+| `core/review.js` | `#reviewBtn`, `maybeAskReview` для публичного отзыва на Картах; это не хранилище отзывов по заказам | `window.maybeAskReview` |
 | `core/preorder-timer.js` | Таймеры «Предзаказ» в карточках заказов профиля | `window.PreorderTimer` |
 | `core/notify.js` | Единое состояние каналов уведомлений в настройках профиля | `window.syncNotifyAll`, `window.applyNotify`, `window.syncNotifyUI` |
 
@@ -144,6 +145,7 @@
 | `core/promo.js` | `#promoModal`: CRUD кодов, недельная акция и пицца месяца | `window.closePromo`, `window.loadWeekPromo` |
 | `core/dash.js` | `#dashModal` и `#dashCoffee`: вкладки брендов, Bento-отчёт кофейни за календарный месяц (списания по напиткам и дням, кассовых начислений штампов), подписчики пушей | `window.loadSubs`, `window.closeDash` |
 | `core/dash-orders.js` | вкладка «Пятница» в `#dashModal`: Bento-плитки заказов, график 14 дней, топ-5 позиций и блок «свои» | `window.loadOrdersStats` |
+| `core/dash-reviews.js` | вкладка «Отзывы» в `#dashModal`: подключение `ui/dash-reviews.css`, фильтры периода/оценки/бренда, агрегаты, список отзывов, курсорная пагинация и диалог деталей заказа; API требует adminGuard | `window.loadOrderReviews` |
 
 ## 13. CSS по слоям (подробнее — docs/css-architecture.md)
 
@@ -165,6 +167,9 @@
 | `server/utils/auth-rate-limits.js` + `server/utils/otp.js` | Persisted OTP send limits/cooldowns, rate-limit state and bounded in-memory OTP store; `server/routes/auth.js` owns request/verify endpoints | `getOtpSendState`, `recordOtpSend`, `otpStore`, `consumeOtp` |
 | `server/services/push.js` | Единый fan-out: Telegram HTML отдельно от plain text Web Push/FCM; возвращает per-channel фактический delivery status и удаляет истёкшие subscriptions | `sendPush(cid, { title, text, html }, markup?)`; legacy positional поддерживается временно |
 | `server/services/telegram.js` | Telegram Bot API; HTML escaping и plain-text fallback при ошибках parse entities/лимите длины | `tgSend`, `escapeTelegramHtml`, `telegramHtmlToPlainText` |
+| `server/services/order-review-outbox.js` | Персистентная доставка Telegram-опросов по `order_reviews`: lease, retries, журнал попыток, проверка opt-in перед отправкой | `startOrderReviewOutbox`, `stopOrderReviewOutbox`, `processOrderReviewOutboxOnce` |
+| `server/domain/order-reviews.js` | Отбор подходящих заказов, создание идемпотентного опроса, проверка Telegram identity, запись оценки и комментария | `createOrderReviewRequest`, `applyOrderReviewRating`, `beginOrderReviewComment`, `skipOrderReviewComment`, `saveOrderReviewComment` |
+| `server/routes/reviews.js` | Административный API списка отзывов, фильтров, статистики, пагинации и сведений связанного заказа | `GET /api/admin/reviews*` |
 | `server/services/fcm.js` | FCM отправка и очистка недействительных registration tokens | `sendFcm(cid, title, body)` |
 | `server/middleware/*` | Role guards, security headers, CORS, Zod validation and `api-error-handler.js` (stable JSON 400/413/500 API error envelope) |
 | `server/db/*` | SQLite-коннект, схема+миграции, сид (меню/dmenu, VAPID) |

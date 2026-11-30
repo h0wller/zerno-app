@@ -56,6 +56,10 @@ jobs:
             project: chromium
             specs: tests/staff-stops.spec.js tests/admin-reorder.spec.js
             workers: 1
+          - group: Dispatcher feedback
+            project: chromium
+            specs: tests/e2e/dispatcher-reminders.spec.js tests/e2e/admin-order-reviews.spec.js
+            workers: 1
           - group: Cart and checkout
             project: chromium
             specs: tests/cart-regress.spec.js tests/cart-checkout-clarity.spec.js tests/tma-cart-native-checkout-ux.spec.js tests/order-tracking-contact.spec.js tests/delivery-card-cart-state.spec.js tests/dispatcher-cancel-action.spec.js tests/dispatcher-order-history.spec.js tests/cart-motion-system.spec.js tests/delivery-brand-active-states.spec.js
@@ -309,6 +313,144 @@ jobs:
         with:
           name: visual-ux-baseline-test-${{ github.run_id }}
           path: artifacts/visual-audit/
+          retention-days: 30
+
+  dispatcher-feedback-baseline:
+    name: E2E / Dispatcher feedback visual baseline (base commit)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact pre-change base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+      - name: Normalize dependency lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Install dependencies
+        run: npm ci
+      - name: Build base client bundle
+        run: npm run build:client
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Create isolated pre-change capture spec
+        run: |
+          mkdir -p artifacts/dispatcher-feedback-before
+          cat > tests/__dispatcher-feedback-before.spec.js <<'SPEC'
+          import { test, expect } from '@playwright/test';
+          import { mkdirSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          test.use({ serviceWorkers: 'block' });
+
+          function order(id, no, status, ageMinutes, extra = {}) {
+            const ts = new Date(Date.now() - ageMinutes * 60000).toISOString();
+            return {
+              id, no, status, created: ts, updated: ts, is_preorder: 0,
+              slot: 'asap', method: 'delivery', name: 'Baseline Guest',
+              phone: '+7 900 000-00-00', place: 'Янтарный', addr: 'Советская, 1',
+              pay: 'card', total: 1000, items: [{ qty: 1, name: 'Пицца' }], gifts: [], ...extra
+            };
+          }
+
+          const deliveryOrders = [
+            order('before-new', 801, 'new', 4),
+            order('before-cook', 802, 'cook', 20),
+            order('before-way', 803, 'way', 30),
+            order('before-preorder', 804, 'new', 120, {
+              is_preorder: 1, slot: '30.11 | 12:00–12:30'
+            })
+          ];
+
+          async function enterStaff(page, role, brand) {
+            await page.addInitScript(() => {
+              localStorage.setItem('zt_onb', '1');
+              localStorage.setItem('zt_inst_hide', '1');
+              sessionStorage.setItem('splashDone', '1');
+            });
+            await page.route('**/api/orders', route => route.fulfill({
+              status: 200, contentType: 'application/json',
+              body: JSON.stringify({ orders: deliveryOrders })
+            }));
+            await page.route('**/api/stats', route => route.fulfill({
+              status: 200, contentType: 'application/json',
+              body: JSON.stringify({ total: 0, newWeek: 0, returning: 0 })
+            }));
+            await page.route('**/api/stats/redeems**', route => route.fulfill({
+              status: 200, contentType: 'application/json',
+              body: JSON.stringify({ month: '2026-11', total: 0, stamps: 0, items: [], days: [] })
+            }));
+            await page.route('**/api/stats/orders**', route => route.fulfill({
+              status: 200, contentType: 'application/json',
+              body: JSON.stringify({
+                today: { guest: {}, staff: {} }, week: { guest: {}, staff: {} }, days: []
+              })
+            }));
+            await page.goto('/?brand=' + brand);
+            await page.waitForFunction(() => typeof window.setUser === 'function');
+            await page.evaluate((roleValue) => {
+              window.setUser('before-' + roleValue + '-session', {
+                id: 'before-' + roleValue, name: 'Baseline Staff',
+                phone: '+7 900 000-00-00', role: roleValue,
+                cups: 0, stamps: 0, free: 0, history: [], verified: 1
+              });
+              document.documentElement.setAttribute('data-staff-role', roleValue);
+              window.setMode(roleValue === 'dispatch' ? 'orders' : 'admin');
+            }, role);
+          }
+
+          const viewports = [
+            { width: 390, height: 844, label: 'mobile-portrait' },
+            { width: 844, height: 390, label: 'mobile-landscape' },
+            { width: 1440, height: 900, label: 'desktop' }
+          ];
+
+          for (const viewport of viewports) {
+            test('before dispatcher ' + viewport.label, async ({ page }) => {
+              await page.setViewportSize({ width: viewport.width, height: viewport.height });
+              await enterStaff(page, 'dispatch', 'delivery');
+              await expect(page.locator('#ordersList .orderCard')).toHaveCount(4);
+              const path = join('artifacts/dispatcher-feedback-before', 'dispatcher-' + viewport.label + '.png');
+              mkdirSync('artifacts/dispatcher-feedback-before', { recursive: true });
+              await page.screenshot({ path, fullPage: false });
+            });
+          }
+
+          for (const brand of ['coffee', 'delivery']) {
+            for (const viewport of [viewports[0], viewports[2]]) {
+              test('before owner dashboard ' + brand + ' ' + viewport.label, async ({ page }) => {
+                await page.setViewportSize({ width: viewport.width, height: viewport.height });
+                await enterStaff(page, 'admin', brand);
+                await page.locator('#dashToggle').click();
+                await expect(page.locator('#dashModal')).toHaveClass(/show/);
+                await page.locator('#dashTabs [data-dtab="delivery"]').click();
+                await expect(page.locator('#dashOrders')).toBeVisible();
+                const path = join('artifacts/dispatcher-feedback-before',
+                  'owner-' + brand + '-' + viewport.label + '.png');
+                mkdirSync('artifacts/dispatcher-feedback-before', { recursive: true });
+                await page.screenshot({ path, fullPage: false });
+              });
+            }
+          }
+          SPEC
+      - name: Capture pre-change dispatcher and owner dashboard frames
+        run: npx playwright test tests/__dispatcher-feedback-before.spec.js --project=chromium --workers=1 --retries=0
+        env:
+          PORT: 3000
+          ADMIN_CODE: 'ci-dispatcher-baseline-admin-2026'
+          CASHIER_CODE: 'ci-dispatcher-baseline-cashier-2026'
+          DISPATCH_CODE: 'ci-dispatcher-baseline-dispatch-2026'
+      - name: Upload pre-change visual baseline
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dispatcher-feedback-before-${{ github.run_id }}
+          path: artifacts/dispatcher-feedback-before/
+          if-no-files-found: error
           retention-days: 30
 
   e2e-mobile:

@@ -144,10 +144,20 @@ CREATE TABLE IF NOT EXISTS fcm(
     method TEXT, place TEXT, addr TEXT, slot TEXT, pay TEXT, comment TEXT,
     items TEXT, total INTEGER, discount INTEGER, discount_label TEXT DEFAULT '', fee INTEGER, gifts TEXT,
     is_preorder INTEGER DEFAULT 0, preorder_date TEXT DEFAULT '',
-    status TEXT DEFAULT 'new', created TEXT, updated TEXT,
+    status TEXT DEFAULT 'new', created TEXT, updated TEXT, status_changed_at TEXT,
     client_order_id TEXT, request_hash TEXT DEFAULT '')`);
 
   const ocols = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+  if (ocols.length && !ocols.includes('status_changed_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN status_changed_at TEXT');
+    // Legacy rows cannot reveal the exact historical status transition after the fact.
+    // Seed once from the last known update; subsequent ETA edits never alter this field.
+    db.exec(`
+      UPDATE orders
+      SET status_changed_at=COALESCE(NULLIF(updated,''), created)
+      WHERE status_changed_at IS NULL OR status_changed_at=''
+    `);
+  }
   if (ocols.length && !ocols.includes('promo')) db.exec(`ALTER TABLE orders ADD COLUMN promo TEXT DEFAULT ''`);
   if (ocols.length && !ocols.includes('promodiscount')) db.exec(`ALTER TABLE orders ADD COLUMN promodiscount INTEGER DEFAULT 0`);
   if (ocols.length && !ocols.includes('discount_label')) db.exec(`ALTER TABLE orders ADD COLUMN discount_label TEXT DEFAULT ''`);
@@ -195,6 +205,57 @@ CREATE TABLE IF NOT EXISTS fcm(
     CREATE INDEX IF NOT EXISTS idx_history_cid ON history(cid);
     CREATE INDEX IF NOT EXISTS idx_chat_key ON chat(key);
     CREATE TABLE IF NOT EXISTS bonus_grants(cid TEXT, kind TEXT, ts TEXT, PRIMARY KEY(cid, kind));
+  `);
+
+
+  /* Order-linked feedback and its durable Telegram delivery ledger. */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS order_reviews(
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
+      order_no INTEGER NOT NULL,
+      customer_id TEXT NOT NULL,
+      telegram_id TEXT,
+      brand TEXT NOT NULL DEFAULT 'delivery' CHECK(brand IN ('coffee','delivery')),
+      callback_token TEXT UNIQUE,
+      rating INTEGER CHECK(rating IS NULL OR rating BETWEEN 1 AND 5),
+      comment TEXT,
+      state TEXT NOT NULL,
+      is_valid INTEGER NOT NULL DEFAULT 1 CHECK(is_valid IN (0,1)),
+      is_counted INTEGER NOT NULL DEFAULT 1 CHECK(is_counted IN (0,1)),
+      expires_at INTEGER NOT NULL,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at INTEGER NOT NULL DEFAULT 0,
+      lease_until INTEGER,
+      message_id INTEGER,
+      last_error_code TEXT,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      rating_at TEXT,
+      completed_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS order_review_attempts(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id TEXT NOT NULL REFERENCES order_reviews(id) ON DELETE CASCADE,
+      attempt_no INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('started','accepted','rejected','unknown','skipped')),
+      error_code TEXT,
+      error_message TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      UNIQUE(review_id, attempt_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_reviews_outbox
+      ON order_reviews(state, next_attempt_at, created_at);
+    CREATE INDEX IF NOT EXISTS idx_order_reviews_stats
+      ON order_reviews(is_valid, is_counted, rating_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_order_reviews_customer
+      ON order_reviews(customer_id, state);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_order_reviews_active_comment
+      ON order_reviews(customer_id) WHERE state='comment_input';
+    CREATE INDEX IF NOT EXISTS idx_order_review_attempts_review
+      ON order_review_attempts(review_id, attempt_no DESC);
   `);
 
   /* ── Бэкфилл bonus_grants только для профилей с признаками уже использованного бонуса ──

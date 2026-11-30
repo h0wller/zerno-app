@@ -137,3 +137,11 @@
 - просмотр CI screenshots/report, если сценарий их прикладывает
 
 Не ослаблять assertions для сокрытия layout regressions. Визуальное изменение принимается только после сравнения screenshot states и review фактического responsive поведения.
+
+
+### Диспетчерские напоминания и отзывы заказов
+
+- `orders.js` остаётся единственным владельцем очереди `#ordersList` и панели `#dispatchAttentionBar`; модуль подключает только scoped-файл `ui/dispatch-orders.css`. `core/dash-reviews.js` подключает `ui/dash-reviews.css` для своего pane и активного состояния вкладки. Оба stylesheet link создаются соответствующими ESM-модулями, не `index.html`.
+- Таймерная политика клиентского представления находится в `core/order-reminder-policy.js`; `orders.js` — единственный runtime-потребитель и владелец применения этой политики.
+- `core/dash-reviews.js` владеет только pane `#dashReviews` и диалогом заказа внутри общего `#dashModal`; `core/dash.js` владеет переключением вкладок.
+- Срочность обозначается текстом/значком и контуром карточки, без мигания. Проверять safe-area, overflow, клавиатурный фокус и hit-targets в dispatcher и dashboard на mobile/desktop.

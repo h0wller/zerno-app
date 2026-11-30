@@ -21,6 +21,7 @@ import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 import { parseOrderHistoryQuery, selectOrderHistory } from '../domain/order-history.js';
+import { createOrderReviewRequest } from '../domain/order-reviews.js';
 
 
 const ordersRouter = Router();
@@ -497,6 +498,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     db.prepare("INSERT INTO meta(key,value) VALUES('order_no',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
       .run(String(no));
 
+    const createdAt = nowISO();
     const o = {
       id: uid('o'), no, cid: req.user.id, name: req.user.name, phone: req.user.phone, method,
       place: method === 'delivery' ? String(b.place).trim() : '',
@@ -506,17 +508,17 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       comment: String(b.comment || '').slice(0, 300),
       items, total, discount, discount_label: discountLabel, fee: orderFee, gifts, promo: promoCode, promodiscount: promoDiscount,
       is_preorder: isPreorder, preorder_date: preorderDate, by_staff: byStaff,
-      status: 'new', created: nowISO(), updated: nowISO(),
+      status: 'new', created: createdAt, updated: createdAt, status_changed_at: createdAt,
     };
 
     db.prepare(`INSERT INTO orders(
       id,no,cid,name,phone,method,place,addr,slot,pay,comment,items,total,discount,discount_label,
-      fee,gifts,is_preorder,preorder_date,by_staff,status,created,updated,client_order_id,request_hash
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      fee,gifts,is_preorder,preorder_date,by_staff,status,created,updated,status_changed_at,client_order_id,request_hash
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(
         o.id, o.no, o.cid, o.name, o.phone, o.method, o.place, o.addr, o.slot, o.pay, o.comment,
         JSON.stringify(o.items), o.total, o.discount, o.discount_label, o.fee, JSON.stringify(o.gifts),
-        o.is_preorder, o.preorder_date, o.by_staff, o.status, o.created, o.updated,
+        o.is_preorder, o.preorder_date, o.by_staff, o.status, o.created, o.updated, o.status_changed_at,
         clientOrderId, requestHash,
       );
 
@@ -570,12 +572,29 @@ ordersRouter.get('/api/orders/history', dispatchGuard, (req, res) => {
 ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   const s = String(req.body.status || '');
   if (!ORDER_STATUS[s]) return res.status(400).json({ error: 'Неизвестный статус' });
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
-  if (!o) return res.status(404).json({ error: 'Заказ не найден' });
-  if (!canTransitionOrderStatus(o.status, s, o.method)) {
-    return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
-  }
-  db.prepare('UPDATE orders SET status=?, updated=? WHERE id=?').run(s, nowISO(), o.id);
+
+  const transition = db.transaction(() => {
+    const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+    if (!order) return { status: 404 };
+    if (!canTransitionOrderStatus(order.status, s, order.method)) return { status: 409 };
+
+    const updatedAt = nowISO();
+    const update = db.prepare(
+      'UPDATE orders SET status=?, updated=?, status_changed_at=? WHERE id=? AND status=?'
+    ).run(s, updatedAt, updatedAt, order.id, order.status);
+    if (!update.changes) return { status: 409 };
+
+    const updatedOrder = { ...order, status: s, updated: updatedAt, status_changed_at: updatedAt };
+    const review = s === 'done'
+      ? createOrderReviewRequest(db, updatedOrder, { now: new Date(updatedAt) })
+      : null;
+    return { status: 200, order: updatedOrder, review };
+  }).immediate();
+
+  if (transition.status === 404) return res.status(404).json({ error: 'Заказ не найден' });
+  if (transition.status === 409) return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
+
+  const o = transition.order;
   const isDone = s === 'done';
   const base = (typeof APP_URL !== 'undefined' && APP_URL) || (typeof WEBAPP_URL !== 'undefined' && WEBAPP_URL) || 'https://friday.andcoffee.online';
   const doneKb = {
@@ -588,9 +607,18 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   const msgTitle = isDone ? '' : ('🍕 Заказ #' + o.no);
   const statusLine = ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + o.addr : '');
   const msgHtml = isDone
-    ? ('🏁 <b>Заказ #' + o.no + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕\nБудем рады вашему отзыву или новому заказу 👇')
+    ? ('🏁 <b>Заказ #' + o.no + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
+      (transition.review?.state === 'queued'
+        ? '\n\nОтдельно пришлём короткий запрос оценки в Telegram.'
+        : '\nБудем рады вашему отзыву или новому заказу 👇'))
     : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(o.addr) : ''));
-  sendPush(o.cid, { title: msgTitle, text: telegramHtmlToPlainText(msgHtml || statusLine), html: msgHtml || statusLine }, kb);
+
+  sendPush(o.cid, {
+    title: msgTitle,
+    text: telegramHtmlToPlainText(msgHtml || statusLine),
+    html: msgHtml || statusLine,
+    skipTelegram: isDone && transition.review?.state === 'queued',
+  }, kb);
   logEv(req.user.name, `заказ #${o.no} → ${s}`);
   res.json({ ok: true });
 });

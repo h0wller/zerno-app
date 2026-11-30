@@ -41,6 +41,7 @@ export async function sendPush(cid, notification, bodyOrMarkup, legacyMarkup, le
     ? (notification.html === undefined ? escapeTelegramHtml(text) : notification.html)
     : (legacyTelegramBody === undefined ? escapeTelegramHtml(text) : legacyTelegramBody));
   const markup = canonical ? bodyOrMarkup : legacyMarkup;
+  const skipTelegram = canonical && notification.skipTelegram === true;
 
   const result = { ok: false, telegram: null, web: null, fcm: null };
   try {
@@ -49,7 +50,9 @@ export async function sendPush(cid, notification, bodyOrMarkup, legacyMarkup, le
     const wantTelegram = customer.notify_tg !== 0;
     const wantWeb = customer.notify_web !== 0;
 
-    if (wantTelegram) {
+    if (wantTelegram && skipTelegram) {
+      result.telegram = { ok: false, reason: 'skipped_for_dedicated_flow' };
+    } else if (wantTelegram) {
       result.telegram = await sendTg(cid, title, html, markup);
     } else {
       result.telegram = { ok: false, reason: 'disabled' };

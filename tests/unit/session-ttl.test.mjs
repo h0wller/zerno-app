@@ -28,6 +28,16 @@ test('migration adds expires_at and backfills legacy tokens from original ts', (
       stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
       qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest'
     );
+    CREATE TABLE orders(
+      id TEXT PRIMARY KEY, no INTEGER, cid TEXT, name TEXT, phone TEXT,
+      method TEXT, place TEXT, addr TEXT, slot TEXT, pay TEXT, comment TEXT,
+      items TEXT, total INTEGER, discount INTEGER, discount_label TEXT DEFAULT '',
+      fee INTEGER, gifts TEXT, is_preorder INTEGER DEFAULT 0, preorder_date TEXT DEFAULT '',
+      status TEXT DEFAULT 'new', created TEXT, updated TEXT,
+      client_order_id TEXT, request_hash TEXT DEFAULT ''
+    );
+    INSERT INTO orders(id,no,status,created,updated)
+      VALUES('legacy-order',1,'cook','2026-11-29T10:00:00.000Z','2026-11-29T11:55:00.000Z');
     INSERT INTO customers(id,name,phone) VALUES('legacy-customer','Legacy','+79990000001');
     INSERT INTO customers(id,name,phone) VALUES('bad-date-customer','Bad Date','+79990000002');
   `);
@@ -43,14 +53,25 @@ test('migration adds expires_at and backfills legacy tokens from original ts', (
   assert.equal(row.expires_at, issuedAt + USER_SESSION_TTL_MS);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tokens').get().n, 2);
   assert.equal(db.prepare('SELECT expires_at FROM tokens WHERE token=?').get('malformed-legacy-token').expires_at, 0);
+  assert.equal(
+    db.prepare('SELECT status_changed_at FROM orders WHERE id=?').get('legacy-order').status_changed_at,
+    '2026-11-29T11:55:00.000Z',
+    'old orders receive the last-known update time when the new column is introduced',
+  );
 });
 
-test('migration is idempotent and preserves already assigned expiration', () => {
+test('migration is idempotent and preserves already assigned values', () => {
+  const stageSentinel = '2026-11-29T11:30:00.000Z';
+  db.prepare('UPDATE orders SET updated=?, status_changed_at=? WHERE id=?')
+    .run('2026-11-29T12:15:00.000Z', stageSentinel, 'legacy-order');
   initSchema();
+  const after = db.prepare('SELECT status_changed_at FROM orders WHERE id=?').get('legacy-order').status_changed_at;
+  assert.equal(after, stageSentinel, 'later order updates and schema initialization do not rewrite the migrated stage timestamp');
+
   const before = db.prepare('SELECT expires_at FROM tokens WHERE token=?').get('legacy-token').expires_at;
   initSchema();
-  const after = db.prepare('SELECT expires_at FROM tokens WHERE token=?').get('legacy-token').expires_at;
-  assert.equal(after, before);
+  const tokenAfter = db.prepare('SELECT expires_at FROM tokens WHERE token=?').get('legacy-token').expires_at;
+  assert.equal(tokenAfter, before);
 });
 
 test('new tokens receive a fixed server-side expiry', () => {

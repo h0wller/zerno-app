@@ -4749,6 +4749,28 @@ html body #tickerTrack .tickerGroup > span {
               <p>Если нужно уточнить адрес или детали, откройте «Чаты гостей». Отменяйте заказ только после подтверждения отмены.</p>
             </div>
           </details>
+          <section id="dispatchAttentionBar" aria-label="Своевременность статусов заказов">
+            <div class="dispatchAttentionSummary">
+              <b><span id="dispatchAttentionCount" data-level="normal" role="status" aria-live="polite">0</span> требуют внимания</b>
+              <span id="dispatchAttentionDetail">Время этапа рассчитывается по последнему изменению статуса</span>
+            </div>
+            <details id="dispatchAttentionSettings">
+              <summary>Настройки сигналов</summary>
+              <div class="dispatchSettingsBody">
+                <button type="button" id="dispatchSoundToggle" aria-pressed="true">Звук включён</button>
+                <button type="button" id="dispatchSoundTest">Проверить звук</button>
+                <label><input type="checkbox" id="dispatchVisualAlerts" checked /> Визуальные сигналы</label>
+                <label>Громкость <input type="range" id="dispatchVolume" min="0" max="1" step="0.05" value="0.35" /></label>
+                <label>Интенсивность
+                  <select id="dispatchIntensity">
+                    <option value="1">Мягкая</option>
+                    <option value="2" selected>Обычная</option>
+                    <option value="3">Повышенная</option>
+                  </select>
+                </label>
+              </div>
+            </details>
+          </section>
           <div class="cash-card" id="ordersList"></div>
           <dialog id="ordersHistoryModal" aria-labelledby="ordersHistoryTitle">
             <section id="ordersHistoryPanel">
@@ -5230,6 +5252,7 @@ html body #tickerTrack .tickerGroup > span {
       <div class="dashTabs" id="dashTabs" role="tablist">
         <button type="button" class="on" role="tab" data-dtab="coffee" aria-selected="true">☕ …и кофе</button>
         <button type="button" role="tab" data-dtab="delivery" aria-selected="false">🍕 Пятница</button>
+        <button type="button" role="tab" id="dashReviewsTab" data-dtab="reviews" aria-selected="false" hidden>⭐ Отзывы</button>
       </div>
       <div data-dpane="coffee" id="dashCoffee">
         <div class="dashCoffeeToolbar">
@@ -5250,6 +5273,49 @@ html body #tickerTrack .tickerGroup > span {
       <div data-dpane="delivery" hidden>
         <div class="msub">Заказы и выручка доставки (общая сумма и отдельно «свои»)</div>
         <div id="dashOrders"></div>
+      </div>
+      <div data-dpane="reviews" id="dashReviews" hidden>
+        <div class="msub">Оценки и обратная связь по выполненным заказам. Один заказ — один отзыв.</div>
+        <div id="dashReviewsToolbar">
+          <label for="dashReviewFrom">С даты<input type="date" id="dashReviewFrom" /></label>
+          <label for="dashReviewTo">По дату<input type="date" id="dashReviewTo" /></label>
+          <label for="dashReviewRating">Оценка
+            <select id="dashReviewRating">
+              <option value="">Все оценки</option>
+              <option value="5">5 звёзд</option>
+              <option value="4">4 звезды</option>
+              <option value="3">3 звезды</option>
+              <option value="2">2 звезды</option>
+              <option value="1">1 звезда</option>
+              <option value="negative">1–2 звезды · негативные</option>
+            </select>
+          </label>
+          <label for="dashReviewBrand">Бренд
+            <select id="dashReviewBrand">
+              <option value="">Все бренды</option>
+              <option value="delivery">Пятница</option>
+              <option value="coffee">…и кофе</option>
+            </select>
+          </label>
+          <button type="button" class="btn fire" id="dashReviewApply">Применить</button>
+          <button type="button" class="btn ghost" id="dashReviewReset">Сбросить</button>
+        </div>
+        <div id="dashReviewSummary" aria-live="polite"></div>
+        <p id="dashReviewsStatus" role="status" aria-live="polite">Загрузка отзывов начнётся при открытии вкладки.</p>
+        <div id="dashReviewList"></div>
+        <button type="button" class="btn ghost" id="dashReviewsMore" hidden>Показать ещё</button>
+        <dialog id="dashReviewDetailDialog" aria-labelledby="dashReviewDetailTitle">
+          <section id="dashReviewDetailPanel">
+            <header>
+              <div>
+                <h3 id="dashReviewDetailTitle">Отзыв и заказ</h3>
+                <p id="dashReviewDetailSubtitle" class="msub"></p>
+              </div>
+              <button type="button" id="dashReviewDetailClose" aria-label="Закрыть сведения об отзыве">×</button>
+            </header>
+            <div id="dashReviewDetailContent"></div>
+          </section>
+        </dialog>
       </div>
       <hr style="border: 0; border-top: 1px solid var(--line); margin: 14px 0" />
       <h4 style="margin: 0 0 6px; font-size: 13px">🔔 Массовая рассылка гостям</h4>
