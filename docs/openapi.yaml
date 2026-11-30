@@ -2223,7 +2223,7 @@ paths:
       responses:
         '200': { description: Передача на устройство подтверждена; внутренний smoke-запрос возвращает ok=false и skipped=smoke-test без отправки }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '503': { description: Нет подтверждённой доставки Web Push/FCM; fcm.reason сохраняет совместимое значение not_delivered, а fcm.diagnosticReason уточняет not_configured или no_token }
+        '503': { description: 'Нет подтверждённой доставки Web Push/FCM; fcm.reason сохраняет совместимое значение not_delivered, а fcm.diagnosticReason уточняет not_configured или no_token' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/fcm:
     post:
