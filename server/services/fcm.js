@@ -126,7 +126,7 @@ export function createFcmSender({
         reason: 'client_unavailable',
         attempted: 0,
         sent: 0,
-        failed: rows.length,
+        failed: 1,
         errors: [fcmError(code)],
       };
     }
