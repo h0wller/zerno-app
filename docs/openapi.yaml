@@ -316,6 +316,105 @@ paths:
         '429': { description: Превышен лимит запросов; Retry-After содержит время ожидания }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/vitals:
+    post:
+      tags: [System]
+      summary: Приём анонимных Core Web Vitals
+      description: >-
+        Принимает только LCP, INP и CLS гостевой витрины. JSON ограничен 2 KiB;
+        до 240 запросов в минуту на IP и общий предел 1 800 запросов в минуту.
+        В таблице измерений не сохраняются IP, User-Agent, URL, Referer,
+        идентификатор пользователя или токен сессии. Автоматизированные и
+        Lighthouse-аудиты клиентом не отправляются.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [v, brand, device, metrics]
+              properties:
+                v: { type: integer, enum: [1] }
+                brand: { type: string, enum: [coffee, delivery] }
+                device: { type: string, enum: [mobile, desktop], description: Класс по ширине viewport }
+                metrics:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [id, name, value]
+                    properties:
+                      id: { type: string, minLength: 1, maxLength: 100, description: Случайный ID отдельного измерения от web-vitals; не является ID пользователя }
+                      name: { type: string, enum: [LCP, INP, CLS] }
+                      value: { type: number, minimum: 0, maximum: 120000, description: Миллисекунды для LCP/INP; CLS ≤ 10 }
+      responses:
+        '202': { description: Измерения приняты }
+        '400': { description: Некорректная схема или значения измерений }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429':
+          description: Превышен лимит запросов; Retry-After содержит время ожидания
+        '503':
+          description: Приложение ещё не завершило стартовую миграцию
+          headers:
+            Retry-After:
+              schema: { type: string }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/admin/vitals:
+    get:
+      tags: [Admin]
+      summary: Сводка Core Web Vitals
+      description: >-
+        Только adminGuard. Возвращает p75 и распределение good / needs-improvement /
+        poor по календарному дню UTC, метрике, бренду и классу устройства.
+        Данные хранятся не более 28 дней.
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: query
+          name: days
+          schema: { type: integer, minimum: 1, maximum: 28, default: 28 }
+      responses:
+        '200':
+          description: Агрегаты производительности
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [days, from, to, groups]
+                properties:
+                  days: { type: integer }
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [day, metric, brand, device, samples, p75, ratingCounts]
+                      properties:
+                        day: { type: string, format: date }
+                        metric: { type: string, enum: [LCP, INP, CLS] }
+                        brand: { type: string, enum: [coffee, delivery] }
+                        device: { type: string, enum: [mobile, desktop] }
+                        samples: { type: integer, minimum: 1 }
+                        p75: { type: number, description: Milliseconds for LCP/INP; unitless CLS score }
+                        ratingCounts:
+                          type: object
+                          required: [good, needs-improvement, poor]
+                          properties:
+                            good: { type: integer, minimum: 0 }
+                            needs-improvement: { type: integer, minimum: 0 }
+                            poor: { type: integer, minimum: 0 }
+        '400': { description: Параметр days должен быть от 1 до 28 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/auth/register:
     post:
       tags: [Auth]
