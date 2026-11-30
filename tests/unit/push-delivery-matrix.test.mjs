@@ -187,7 +187,9 @@ test('Web Push 429 and timeout are retryable and retain subscriptions', async ()
   const sendPush = createSender(database, {
     sendNotification: async () => {
       calls += 1;
-      const error = new Error('private provider message');
+      const error = new Error(
+        calls === 1 ? 'provider rate limited' : 'Socket timeout: PRIVATE_PROVIDER_TIMEOUT'
+      );
       if (calls === 1) error.statusCode = 429;
       throw error;
     },
