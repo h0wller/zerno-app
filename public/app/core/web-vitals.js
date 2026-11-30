@@ -7,12 +7,12 @@ const initialSearch = String(window.__initialSearch || location.search || '');
 const isAutomation = typeof navigator !== 'undefined' && navigator.webdriver === true;
 const isLighthouseAudit = AUDIT_QUERY.test(initialSearch) ||
   AUDIT_QUERY.test(location.search) ||
-  /Chrome-Lighthouse|Lighthouse/i.test(navigator.userAgent || '');
+  /Chrome-Lighthouse|Lighthouse|moto g power/i.test(navigator.userAgent || '');
 
 if (!isAutomation && !isLighthouseAudit) {
   function reportMetric(metric) {
     // Only anonymous guest storefront measurements are included.
-    if (window.mode !== 'guest') return;
+    if (window.mode !== 'guest' || window.__brandSplashPending === true) return;
 
     const brand = window.brand;
     const name = String(metric && metric.name || '');
