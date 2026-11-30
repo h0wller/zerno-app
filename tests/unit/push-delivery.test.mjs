@@ -164,7 +164,7 @@ test('FCM removes only definitively invalid registration tokens', async () => {
   assert.equal(result.status, 'failed');
   assert.equal(result.attempted, 2);
   assert.equal(result.failed, 2);
-  assert.equal(database.prepare('SELECT COUNT(*) AS count FROM fcm WHERE token=?').get('stale-token'), undefined);
+  assert.equal(database.prepare('SELECT COUNT(*) AS count FROM fcm WHERE token=?').get('stale-token').count, 0);
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM fcm WHERE token=?').get('ambiguous-token').count, 1);
   assert.equal(result.errors.find(error => error.code === 'messaging/invalid-argument').retryable, false);
   assert.doesNotMatch(JSON.stringify(result), /stale-token|ambiguous-token|provider error/);
