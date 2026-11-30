@@ -2223,7 +2223,7 @@ paths:
       responses:
         '200': { description: Передача на устройство подтверждена; внутренний smoke-запрос возвращает ok=false и skipped=smoke-test без отправки }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '503': { description: Нет подтверждённой доставки Web Push/FCM }
+        '503': { description: Нет подтверждённой доставки Web Push/FCM; fcm.reason сохраняет совместимое значение not_delivered, а fcm.diagnosticReason уточняет not_configured или no_token }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/push/fcm:
     post:
@@ -2272,7 +2272,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Счётчики sent, delivered, failed и errors' }
+        '200': { description: 'Счётчики sent, recipients, delivered, failed и partiallyDelivered; ok=false, если хотя бы один получатель не доставлен или получил частичную доставку; errors — ограниченные безопасные channel:code' }
         '400':
           description: Пустое или состоящее из пробелов поле body
           content:
@@ -2289,7 +2289,7 @@ paths:
       description: 'Только администратор (adminGuard, role=admin). Предпочитает Telegram при включённом notify_tg и не отправляет этому клиенту дублирующий Web Push/FCM.'
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: 'Счётчики recipients, telegramSent, pushSent и failed' }
+        '200': { description: 'Счётчики attempted, recipients, telegramSent, pushSent, failed и partiallyDelivered; errors содержит ограниченные безопасные channel:code' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
