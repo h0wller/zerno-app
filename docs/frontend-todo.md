@@ -107,7 +107,7 @@ Full contract, ownership, evidence, cleanup and residual acceptance gate: [docs/
 - [x] Store only per-measurement ID/name/value, server-derived rating, brand, viewport class and timestamp; no profile, order, token, full URL, referrer, IP or User-Agent fields in the metrics table.
 - [x] Add payload validation, 2 KiB body limit, bounded in-memory rate limiting, 28-day cleanup and a 50,000-row ceiling.
 - [x] Add admin-only JSON summary with p75 and rating counts grouped by UTC day, metric, brand and viewport class.
-- [ ] Complete CI verification on the PR head, including unit and integration tests, lint, client build and OpenAPI validation.
+- [x] Complete CI verification on the PR head, including unit and integration tests, lint, client build and OpenAPI validation — [CI run #5556](https://github.com/h0wller/zerno-app/actions/runs/46396781717) succeeded on `2d04d72c670d7137b0d53749a08aed313b4d1b6c`; the Auth registration baseline and Lighthouse comparison jobs were skipped by workflow conditions.
 - [ ] After a separate approved deployment, verify live intake and review `GET /api/admin/vitals?days=7`; this PR cannot produce production field data until deployed.
 - [ ] Review sample counts and viewport classification before drawing conclusions; p75 is not meaningful for low-volume groups.
 
