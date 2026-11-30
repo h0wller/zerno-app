@@ -215,6 +215,7 @@ app.post('/api/menu/upload',
   }
 );
 
+app.use(vitalsRouter); // Owns its strict 2 KiB JSON parser before the shared 10 MiB parser.
 app.use(express.json({ limit: '10mb' }));
 
 // ── Роутеры ──
@@ -227,7 +228,6 @@ app.use(createTgRouter({ appKb }));
 app.use(pushRouter);
 app.use(statsRouter);
 app.use(reviewsRouter);
-app.use(vitalsRouter);
 
 // Liveness: preserve the existing contract while the process is alive.
 app.get('/api/health', (req, res) => res.json({ ok: true }));
