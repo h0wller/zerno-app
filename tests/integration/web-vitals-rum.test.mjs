@@ -154,6 +154,15 @@ test('RUM intake rejects additional identifying fields and malformed measurement
     metrics: [{ id: 'page-c-cls', name: 'CLS', value: 11 }],
   });
   assert.equal(invalidMetric.status, 400);
+
+  const oversizedBody = await request('POST', '/api/vitals', {
+    v: 1,
+    brand: 'delivery',
+    device: 'desktop',
+    metrics: [{ id: 'page-d-lcp', name: 'LCP', value: 1000 }],
+    extra: 'x'.repeat(3000),
+  });
+  assert.equal(oversizedBody.status, 413);
 });
 
 test('admin RUM summary is protected and reports p75 by day, brand and device', async () => {
