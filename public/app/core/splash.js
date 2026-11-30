@@ -24,7 +24,7 @@
   const isAudit =
     document.documentElement.classList.contains('is-audit') ||
     QS.get('lighthouse') === '1' ||
-    /Chrome-Lighthouse|Lighthouse|moto g power/i.test(navigator.userAgent);
+    /Chrome-Lighthouse|Lighthouse/i.test(navigator.userAgent);
 
   const isTg = !!(
     window.__isTgMiniApp ||

@@ -9,12 +9,14 @@ import sharp from 'sharp';
 
 import { initDatabase } from './server/db/index.js';
 initDatabase();
+import { startWebVitalsMaintenance } from './server/services/web-vitals-maintenance.js';
 import express from 'express';
 import compression from 'compression';
 
 // ── Конфигурация и БД ──
 import { HOST, PORT, PUBLIC_DIR, SMS_AUTH_ENABLED } from './server/config.js';
 import { db } from './server/db/connection.js';
+const stopWebVitalsMaintenance = startWebVitalsMaintenance(db);
 // ── Утилиты ──
 import { uid } from './server/utils/id-time.js';
 import {
@@ -33,6 +35,7 @@ import { createTgRouter } from './server/routes/tg.js';
 import pushRouter from './server/routes/push.js';
 import statsRouter from './server/routes/stats.js';
 import reviewsRouter from './server/routes/reviews.js';
+import vitalsRouter from './server/routes/vitals.js';
 import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
 import { menuImageForResponse, menuImageSrcsetForResponse } from './server/utils/menu-image.js';
@@ -214,6 +217,7 @@ app.post('/api/menu/upload',
   }
 );
 
+app.use(vitalsRouter); // Owns its strict 2 KiB JSON parser before the shared 10 MiB parser.
 app.use(express.json({ limit: '10mb' }));
 
 // ── Роутеры ──
@@ -482,6 +486,7 @@ const server = app.listen(PORT, HOST, async () => {
 
 process.on('SIGTERM', () => {
   stopOrderReviewOutbox();
+  stopWebVitalsMaintenance();
   console.log('[srv] SIGTERM, корректно закрываюсь…');
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 3000);

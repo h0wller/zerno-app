@@ -59,6 +59,17 @@ CREATE TABLE IF NOT EXISTS chat_access(
 CREATE TABLE IF NOT EXISTS chat_rate_limits(
   key TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, window_started_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_chat_rate_limits_window ON chat_rate_limits(window_started_at);
+CREATE TABLE IF NOT EXISTS web_vitals(
+  metric_id TEXT NOT NULL,
+  name TEXT NOT NULL CHECK(name IN ('LCP','INP','CLS')),
+  value REAL NOT NULL CHECK(value >= 0),
+  rating TEXT NOT NULL CHECK(rating IN ('good','needs-improvement','poor')),
+  brand TEXT NOT NULL CHECK(brand IN ('coffee','delivery')),
+  device TEXT NOT NULL CHECK(device IN ('mobile','desktop')),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(metric_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_web_vitals_created_at ON web_vitals(created_at);
 CREATE TABLE IF NOT EXISTS fcm(
   id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT, token TEXT UNIQUE, created TEXT);
   `);

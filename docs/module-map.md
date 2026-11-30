@@ -27,6 +27,7 @@
 | `core/api.js` | Определяет базовый URL API для app-origin и локальных frontend-серверов | `window.API_BASE` |
 | `core/ui.js` | `api()` с обработкой 401 и 20-секундным timeout; дедуп только безопасных GET без caller AbortSignal; ARIA live toasts с адаптивной длительностью | `window.api`, `window.toast`, `window.renderUpd` |
 | `core/config.js` | Bootstrap /api/config (имя TG-бота и состояние opt-in-функций), триггеры relink/verifyNote | `window.TG_USERNAME`, `window.SMS_AUTH_ENABLED`; событие `app:config-loaded` |
+| `core/web-vitals.js` | Guest-only LCP/INP/CLS via `web-vitals`; snapshots the brand for the initial document view (or captures the first splash selection once), so delayed callbacks and later SPA brand switches cannot rewrite attribution; excludes explicit Lighthouse/audit markers and browser automation; owns no DOM nodes | — |
 
 ## 2. Бренд, виды, шапка
 
@@ -168,6 +169,7 @@
 | `server/services/push.js` | Единый fan-out: Telegram HTML отдельно от plain text Web Push/FCM; возвращает per-channel фактический delivery status и удаляет истёкшие subscriptions | `sendPush(cid, { title, text, html }, markup?)`; legacy positional поддерживается временно |
 | `server/services/telegram.js` | Telegram Bot API; HTML escaping и plain-text fallback при ошибках parse entities/лимите длины | `tgSend`, `escapeTelegramHtml`, `telegramHtmlToPlainText` |
 | `server/services/order-review-outbox.js` | Персистентная доставка Telegram-опросов по `order_reviews`: lease, retries, журнал попыток, проверка opt-in перед отправкой | `startOrderReviewOutbox`, `stopOrderReviewOutbox`, `processOrderReviewOutboxOnce` |
+| `server/services/web-vitals-maintenance.js` | Очистка `web_vitals` при старте, раз в минуту и при приёме метрик; строгое окно хранения 28 дней и предел 50 000 строк | `maintainWebVitalsStorage`, `startWebVitalsMaintenance` |
 | `server/domain/order-reviews.js` | Отбор подходящих заказов, создание идемпотентного опроса, проверка Telegram identity, запись оценки и комментария | `createOrderReviewRequest`, `applyOrderReviewRating`, `beginOrderReviewComment`, `skipOrderReviewComment`, `saveOrderReviewComment` |
 | `server/routes/reviews.js` | Административный API списка отзывов, фильтров, статистики, пагинации и сведений связанного заказа | `GET /api/admin/reviews*` |
 | `server/services/fcm.js` | FCM отправка и очистка недействительных registration tokens | `sendFcm(cid, title, body)` |
