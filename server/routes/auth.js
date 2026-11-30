@@ -74,6 +74,25 @@ if (process.env.NODE_ENV === 'test') {
       expires: entry.expires || null
     });
   });
+  authRouter.post('/__test/staff-session', (req, res) => {
+    const role = String(req.body?.role || '');
+    if (!['admin', 'cashier', 'dispatch'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid staff role' });
+    }
+    const name = String(req.body?.name || 'Playwright Staff').trim().slice(0, 80) || 'Playwright Staff';
+    const phone10 = crypto.randomInt(0, 10_000_000_000).toString().padStart(10, '0');
+    const phone = '+7' + phone10;
+    const id = 'test-staff-' + crypto.randomUUID();
+    const qr = 'Z-TEST-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    db.prepare(`
+      INSERT INTO customers(id,name,phone,phone10,stamps,free,cups,qr,created_at,role,pin,verified)
+      VALUES(?,?,?,?,0,0,0,?,?,?,?,1)
+    `).run(id, name, phone, phone10, qr, nowISO(), role, '');
+    const customer = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
+    const token = issueToken(id);
+    return res.status(201).json({ token, customer: cust(customer) });
+  });
+
 }
 
 // [tg-link-auth-endpoint-v1]

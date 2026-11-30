@@ -32,18 +32,23 @@ function order(id, no, status, minutesAgo, extra = {}) {
 
 async function openDispatcher(page, viewport) {
   await page.setViewportSize(viewport);
-  await page.addInitScript(() => {
+  const staff = await page.request.post('/__test/staff-session', {
+    data: { role: 'dispatch', name: 'Dispatcher E2E' },
+  });
+  if (!staff.ok()) throw new Error('Unable to seed dispatch session: ' + staff.status());
+  const staffSession = await staff.json();
+  await page.addInitScript(({ token, role }) => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', role);
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
-    localStorage.setItem('zt_user', 'dispatch-reminder-e2e-token');
-    localStorage.setItem('zt_role', 'dispatch');
     if (!localStorage.getItem('zt_dispatch_reminder_prefs')) {
       localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
         sound: false, visual: true, volume: 0.2, intensity: 2,
       }));
     }
     sessionStorage.setItem('splashDone', '1');
-  });
+  }, { token: staffSession.token, role: staffSession.customer.role });
   let orders = [
     order('late-new', 801, 'new', 4),
     order('late-cook', 802, 'cook', 90),
@@ -51,14 +56,7 @@ async function openDispatcher(page, viewport) {
     order('future-preorder', 804, 'new', 120, { is_preorder: 1, slot: futureSlot() }),
     order('done-order', 805, 'done', 90),
   ];
-  await page.route('**/api/me', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ customer: {
-      id: 'dispatch-reminder-e2e', name: 'Dispatcher',
-      phone: '+7 900 000-00-00', role: 'dispatch',
-      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    } }),
-  }));
+
   await page.route('**/api/orders', async route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ orders }),
   }));
@@ -100,7 +98,7 @@ test('dispatcher sound and visual settings persist without repeated polling aler
   await expect(page.locator('.orderCard[data-oid="late-new"]')).toHaveAttribute('data-reminder-level', 'normal');
   await expect(page.locator('.orderCard .ocUrgency')).toHaveCount(0);
   await expect(page.locator('.orderCard .ocStageAge')).toHaveCount(4);
-  await page.reload();
+  await page.goto('/?brand=delivery');
   await page.waitForFunction(() =>
     window.me?.role === 'dispatch' &&
     document.documentElement.getAttribute('data-staff-ready') === '1' &&
@@ -157,11 +155,16 @@ test('dispatcher reminders fit a short landscape viewport', async ({ page }, tes
 
 test('new-order tone waits for the first user gesture when autoplay is blocked', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() => {
+  const staff = await page.request.post('/__test/staff-session', {
+    data: { role: 'dispatch', name: 'Dispatcher Audio E2E' },
+  });
+  if (!staff.ok()) throw new Error('Unable to seed audio dispatch session: ' + staff.status());
+  const staffSession = await staff.json();
+  await page.addInitScript(({ token, role }) => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', role);
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
-    localStorage.setItem('zt_user', 'dispatch-audio-e2e-token');
-    localStorage.setItem('zt_role', 'dispatch');
     localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
       sound: true, visual: true, volume: 0.25, intensity: 2,
     }));
@@ -188,16 +191,9 @@ test('new-order tone waits for the first user gesture when autoplay is blocked',
       }
     }
     window.AudioContext = FakeAudioContext;
-  });
+  }, { token: staffSession.token, role: staffSession.customer.role });
   let orders = [order('audio-baseline', 910, 'new', 10)];
-  await page.route('**/api/me', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ customer: {
-      id: 'dispatch-audio-e2e', name: 'Dispatcher',
-      phone: '+7 900 000-00-00', role: 'dispatch',
-      cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    } }),
-  }));
+
   await page.route('**/api/orders', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ orders }),
   }));

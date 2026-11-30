@@ -18,21 +18,20 @@ const secondReview = {
 
 async function openOwnerDashboard(page, viewport, brand = 'delivery') {
   await page.setViewportSize(viewport);
-  await page.addInitScript(() => {
+  const staff = await page.request.post('/__test/staff-session', {
+    data: { role: 'admin', name: 'Owner Reviews E2E' },
+  });
+  if (!staff.ok()) throw new Error('Unable to seed owner session: ' + staff.status());
+  const staffSession = await staff.json();
+  await page.addInitScript(({ token, role }) => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', role);
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
-    localStorage.setItem('zt_user', 'owner-reviews-e2e-token');
-    localStorage.setItem('zt_role', 'admin');
     sessionStorage.setItem('splashDone', '1');
-  });
+  }, { token: staffSession.token, role: staffSession.customer.role });
   let call = 0;
-  await page.route('**/api/me', route => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ customer: {
-      id: 'owner-reviews-e2e', name: 'Owner', phone: '+7 900 000-00-00',
-      role: 'admin', cups: 0, stamps: 0, free: 0, history: [], verified: 1,
-    } }),
-  }));
+
   await page.route('**/api/admin/reviews**', async route => {
     const url = new URL(route.request().url());
     call += 1;

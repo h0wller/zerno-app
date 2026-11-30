@@ -176,6 +176,38 @@ after(async () => {
   }
 });
 
+test('test staff session issues a bearer token accepted by the real /api/me userGuard', async () => {
+  for (const role of ['dispatch', 'admin']) {
+    const seeded = await fetch(base + '/__test/staff-session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role, name: 'Staff Session Integration' }),
+    });
+    assert.equal(seeded.status, 201);
+    const payload = await seeded.json();
+    assert.ok(payload.token);
+    assert.equal(payload.customer.role, role);
+
+    const me = await fetch(base + '/api/me', {
+      headers: { authorization: 'Bearer ' + payload.token },
+    });
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).customer.role, role);
+
+    inspectDb.prepare("DELETE FROM tokens WHERE token=?").run(payload.token);
+    inspectDb.prepare("DELETE FROM customers WHERE id=?").run(payload.customer.id);
+  }
+});
+
+test('test staff session rejects invalid roles', async () => {
+  const invalid = await fetch(base + '/__test/staff-session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ role: 'owner' }),
+  });
+  assert.equal(invalid.status, 400);
+});
+
 test('registration without consent neither creates a usable profile nor consumes OTP', async () => {
   const phone = '+7 900 000-01-01';
   const key = 'reg:+7 900 000-01-01';
