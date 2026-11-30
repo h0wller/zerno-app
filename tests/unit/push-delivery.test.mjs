@@ -120,6 +120,36 @@ test('transient Web Push failures retain the subscription and expose only a safe
   database.close();
 });
 
+test('Web Push VAPID authorization failures retain the endpoint and are not retried automatically', async () => {
+  const database = setup();
+  const subscription = JSON.stringify({
+    endpoint: 'https://push.example.invalid/private-vapid-endpoint',
+    keys: { p256dh: 'private-key', auth: 'private-auth' },
+  });
+  addSubscription(database, subscription);
+
+  const sendPush = createPushSender({
+    database,
+    sendTelegram: async () => ({ ok: false, reason: 'no_tg' }),
+    sendFcm: async () => ({ status: 'unavailable', sent: 0, failed: 0, attempted: 0 }),
+    sendNotification: async () => {
+      const error = new Error('private authorization response');
+      error.statusCode = 403;
+      error.endpoint = 'https://push.example.invalid/private-vapid-endpoint';
+      error.body = 'private authorization response';
+      throw error;
+    },
+  });
+
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Body' });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.web.errors[0].code, 'WEB_PUSH_AUTH_ERROR');
+  assert.equal(result.web.errors[0].retryable, false);
+  assert.equal(database.prepare('SELECT COUNT(*) AS count FROM subs').get().count, 1);
+  assert.doesNotMatch(JSON.stringify(result), /private-vapid-endpoint|private-key|private-auth|private authorization response/);
+  database.close();
+});
+
 test('malformed stored Web Push subscription is removed as permanent local corruption', async () => {
   const database = setup();
   addSubscription(database, '{not-json');
