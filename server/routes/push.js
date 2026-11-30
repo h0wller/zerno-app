@@ -1,7 +1,7 @@
 /* server/routes/push.js — module-09: push-подписки, VAPID, рассылки */
 import { Router } from 'express';
 import { db } from '../db/connection.js';
-import { useUserGuard, adminGuard } from '../middleware/auth.js';
+import { userGuard, adminGuard } from '../middleware/auth.js';
 import { nowISO } from '../utils/id-time.js';
 import { logEv } from '../domain/helpers.js';
 import { getVapidPublicKey } from '../db/index.js';
