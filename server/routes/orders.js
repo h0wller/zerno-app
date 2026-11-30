@@ -498,6 +498,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     db.prepare("INSERT INTO meta(key,value) VALUES('order_no',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
       .run(String(no));
 
+    const createdAt = nowISO();
     const o = {
       id: uid('o'), no, cid: req.user.id, name: req.user.name, phone: req.user.phone, method,
       place: method === 'delivery' ? String(b.place).trim() : '',
@@ -507,17 +508,17 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       comment: String(b.comment || '').slice(0, 300),
       items, total, discount, discount_label: discountLabel, fee: orderFee, gifts, promo: promoCode, promodiscount: promoDiscount,
       is_preorder: isPreorder, preorder_date: preorderDate, by_staff: byStaff,
-      status: 'new', created: nowISO(), updated: nowISO(),
+      status: 'new', created: createdAt, updated: createdAt, status_changed_at: createdAt,
     };
 
     db.prepare(`INSERT INTO orders(
       id,no,cid,name,phone,method,place,addr,slot,pay,comment,items,total,discount,discount_label,
-      fee,gifts,is_preorder,preorder_date,by_staff,status,created,updated,client_order_id,request_hash
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      fee,gifts,is_preorder,preorder_date,by_staff,status,created,updated,status_changed_at,client_order_id,request_hash
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(
         o.id, o.no, o.cid, o.name, o.phone, o.method, o.place, o.addr, o.slot, o.pay, o.comment,
         JSON.stringify(o.items), o.total, o.discount, o.discount_label, o.fee, JSON.stringify(o.gifts),
-        o.is_preorder, o.preorder_date, o.by_staff, o.status, o.created, o.updated,
+        o.is_preorder, o.preorder_date, o.by_staff, o.status, o.created, o.updated, o.status_changed_at,
         clientOrderId, requestHash,
       );
 
@@ -579,11 +580,11 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
 
     const updatedAt = nowISO();
     const update = db.prepare(
-      'UPDATE orders SET status=?, updated=? WHERE id=? AND status=?'
-    ).run(s, updatedAt, order.id, order.status);
+      'UPDATE orders SET status=?, updated=?, status_changed_at=? WHERE id=? AND status=?'
+    ).run(s, updatedAt, updatedAt, order.id, order.status);
     if (!update.changes) return { status: 409 };
 
-    const updatedOrder = { ...order, status: s, updated: updatedAt };
+    const updatedOrder = { ...order, status: s, updated: updatedAt, status_changed_at: updatedAt };
     const review = s === 'done'
       ? createOrderReviewRequest(db, updatedOrder, { now: new Date(updatedAt) })
       : null;

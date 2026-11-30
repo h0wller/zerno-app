@@ -144,10 +144,20 @@ CREATE TABLE IF NOT EXISTS fcm(
     method TEXT, place TEXT, addr TEXT, slot TEXT, pay TEXT, comment TEXT,
     items TEXT, total INTEGER, discount INTEGER, discount_label TEXT DEFAULT '', fee INTEGER, gifts TEXT,
     is_preorder INTEGER DEFAULT 0, preorder_date TEXT DEFAULT '',
-    status TEXT DEFAULT 'new', created TEXT, updated TEXT,
+    status TEXT DEFAULT 'new', created TEXT, updated TEXT, status_changed_at TEXT,
     client_order_id TEXT, request_hash TEXT DEFAULT '')`);
 
   const ocols = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+  if (ocols.length && !ocols.includes('status_changed_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN status_changed_at TEXT');
+  }
+  // Legacy rows cannot reveal the exact historical status transition after the fact.
+  // Seed the new field from the last known update; future ETA edits no longer affect it.
+  db.exec(`
+    UPDATE orders
+    SET status_changed_at=COALESCE(NULLIF(status_changed_at,''), NULLIF(updated,''), created)
+    WHERE status_changed_at IS NULL OR status_changed_at=''
+  `);
   if (ocols.length && !ocols.includes('promo')) db.exec(`ALTER TABLE orders ADD COLUMN promo TEXT DEFAULT ''`);
   if (ocols.length && !ocols.includes('promodiscount')) db.exec(`ALTER TABLE orders ADD COLUMN promodiscount INTEGER DEFAULT 0`);
   if (ocols.length && !ocols.includes('discount_label')) db.exec(`ALTER TABLE orders ADD COLUMN discount_label TEXT DEFAULT ''`);

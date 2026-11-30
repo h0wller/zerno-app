@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
+import { getOrderReminderState } from '../../public/app/core/order-reminder-policy.js';
 
 async function reservePort() {
   const server = net.createServer();
@@ -65,17 +66,19 @@ function addCustomer({ id, phone, role, tg = null, notify = 1, token }) {
   `).run(token, id, ts, Date.now() + 86400000);
 }
 
-function addOrder({ id, no, cid, byStaff = 0, status = 'cook' }) {
+function addOrder({ id, no, cid, byStaff = 0, status = 'cook', createdAt, statusChangedAt }) {
   const now = new Date().toISOString();
+  const created = createdAt || now;
+  const statusAt = statusChangedAt || created;
   db.prepare(`
     INSERT INTO orders(
       id,no,cid,name,phone,method,place,addr,slot,pay,comment,items,total,
-      discount,fee,gifts,is_preorder,preorder_date,by_staff,status,created,updated
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'',?,?,?,?)
+      discount,fee,gifts,is_preorder,preorder_date,by_staff,status,created,updated,status_changed_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'',?,?,?,?,?)
   `).run(
     id, no, cid, 'Review Guest', '+7 900 500-00-01', 'pickup', '', '',
     'asap', 'card', '', JSON.stringify([{ id: 'pizza', name: 'Пицца', qty: 1 }]),
-    1000, 0, 0, '[]', byStaff, status, now, now,
+    1000, 0, 0, '[]', byStaff, status, created, created, statusAt,
   );
 }
 
@@ -144,6 +147,18 @@ before(async () => {
   addOrder({ id: 'review-order-unlinked', no: 704, cid: 'review-unlinked' });
   addOrder({ id: 'review-order-disabled', no: 705, cid: 'review-disabled' });
   addOrder({ id: 'review-order-rollback', no: 706, cid: 'review-customer' });
+  const individualStageAt = new Date(Date.now() - 40 * 60_000).toISOString();
+  addOrder({
+    id: 'stage-delay-individual', no: 707, cid: 'review-customer', status: 'cook',
+    createdAt: new Date(Date.now() - 45 * 60_000).toISOString(),
+    statusChangedAt: individualStageAt,
+  });
+  const delayAllStageAt = new Date(Date.now() - 60 * 60_000).toISOString();
+  addOrder({
+    id: 'stage-delay-all', no: 708, cid: 'review-customer', status: 'way',
+    createdAt: new Date(Date.now() - 70 * 60_000).toISOString(),
+    statusChangedAt: delayAllStageAt,
+  });
 });
 
 after(async () => {
@@ -157,12 +172,57 @@ after(async () => {
   }
 });
 
+test('individual ETA delay preserves the active stage timestamp', async () => {
+  const before = db.prepare(
+    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+  ).get('stage-delay-individual');
+  const response = await request('/orders/stage-delay-individual/delay', {
+    method: 'POST', token: 'review-dispatcher-session', body: { min: 15 },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.json));
+
+  const after = db.prepare(
+    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+  ).get('stage-delay-individual');
+  assert.equal(after.status, before.status);
+  assert.equal(after.status_changed_at, before.status_changed_at);
+  assert.notEqual(after.updated, before.updated);
+  const reminder = getOrderReminderState(after, Date.now());
+  assert.ok(reminder.elapsedMs >= 40 * 60_000);
+  assert.equal(reminder.level, 'overdue');
+});
+
+test('delay-all preserves each active order stage timestamp', async () => {
+  const before = db.prepare(
+    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+  ).get('stage-delay-all');
+  const response = await request('/orders/delay-all', {
+    method: 'POST', token: 'review-dispatcher-session', body: { min: 30 },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.json));
+  assert.ok(response.json.count >= 1);
+
+  const after = db.prepare(
+    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+  ).get('stage-delay-all');
+  assert.equal(after.status, before.status);
+  assert.equal(after.status_changed_at, before.status_changed_at);
+  assert.notEqual(after.updated, before.updated);
+  const reminder = getOrderReminderState(after, Date.now());
+  assert.ok(reminder.elapsedMs >= 60 * 60_000);
+  assert.equal(reminder.level, 'overdue');
+});
+
 test('only a new successful done transition creates one eligible order review request', async () => {
   const dispatcherToken = 'review-dispatcher-session';
+  const initialStageAt = db.prepare('SELECT status_changed_at FROM orders WHERE id=?').get('review-order-done').status_changed_at;
   const first = await request('/orders/review-order-done/status', {
     method: 'POST', token: dispatcherToken, body: { status: 'done' },
   });
   assert.equal(first.status, 200, JSON.stringify(first.json));
+  const completedOrder = db.prepare('SELECT updated, status_changed_at FROM orders WHERE id=?').get('review-order-done');
+  assert.notEqual(completedOrder.status_changed_at, initialStageAt);
+  assert.equal(completedOrder.status_changed_at, completedOrder.updated);
   const review = await waitForReview('review-order-done', ['queued', 'sending', 'retry', 'uncertain']);
   assert.equal(review.customer_id, 'review-customer');
   assert.equal(review.telegram_id, '70001');

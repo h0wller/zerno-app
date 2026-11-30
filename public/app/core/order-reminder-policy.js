@@ -45,7 +45,7 @@ export function getOrderReminderState(order, nowValue = Date.now(), intensity = 
   if (!Number.isFinite(nowMs) || !order || ['done', 'cancel'].includes(order.status)) return null;
   const thresholdMs = ORDER_REMINDER_THRESHOLDS_MS[order.status];
   if (!thresholdMs) return null;
-  const statusAt = parseTime(order.updated) ?? parseTime(order.created);
+  const statusAt = parseTime(order.status_changed_at) ?? parseTime(order.updated) ?? parseTime(order.created);
   if (statusAt === null) return null;
 
   const slotStart = preorderStart(order, now);

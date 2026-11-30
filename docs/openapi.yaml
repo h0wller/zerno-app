@@ -990,7 +990,22 @@ paths:
           description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 — не скрывает.'
           schema: { type: string, enum: ['0', '1'] }
       responses:
-        '200': { description: Массив orders }
+        '200':
+          description: Массив orders; status_changed_at — момент входа в текущий статус, не меняется при корректировке ETA.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders]
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      properties:
+                        status_changed_at: { type: string, nullable: true, format: date-time }
+                        updated: { type: string, nullable: true, format: date-time, description: Последнее изменение записи заказа }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
