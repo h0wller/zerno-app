@@ -84,6 +84,38 @@ function safeFcmErrors(errors) {
   });
 }
 
+function isCanonicalBase64Url(value, expectedLength, minimumLength = expectedLength) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  const decoded = Buffer.from(value, 'base64url');
+  return decoded.toString('base64url') === value
+    && decoded.length >= minimumLength
+    && (expectedLength === null || decoded.length === expectedLength);
+}
+
+function isValidWebPushSubscription(subscription) {
+  if (!subscription || typeof subscription !== 'object' || Array.isArray(subscription)) return false;
+  if (typeof subscription.endpoint !== 'string' || !subscription.endpoint.trim()) return false;
+
+  let endpoint;
+  try {
+    endpoint = new URL(subscription.endpoint);
+  } catch {
+    return false;
+  }
+  if (endpoint.protocol !== 'https:' || !endpoint.hostname || endpoint.username || endpoint.password) {
+    return false;
+  }
+
+  const keys = subscription.keys;
+  if (!keys || typeof keys !== 'object' || Array.isArray(keys)) return false;
+  const publicKey = keys.p256dh;
+  const authSecret = keys.auth;
+  if (!isCanonicalBase64Url(publicKey, 65)) return false;
+  const decodedPublicKey = Buffer.from(publicKey, 'base64url');
+  if (decodedPublicKey[0] !== 0x04) return false;
+  return isCanonicalBase64Url(authSecret, null, 16);
+}
+
 function safeWebPushFailure(error) {
   let statusCode = 0;
   try {
@@ -109,22 +141,23 @@ function safeWebPushFailure(error) {
 }
 
 function normalizeFcmResult(value) {
-  const sent = Number.isSafeInteger(Number(value?.sent)) && Number(value.sent) > 0
-    ? Number(value.sent) : 0;
-  const failed = Number.isSafeInteger(Number(value?.failed)) && Number(value.failed) > 0
-    ? Number(value.failed) : 0;
-  const attempted = Number.isSafeInteger(Number(value?.attempted)) && Number(value.attempted) >= 0
-    ? Number(value.attempted) : sent + failed;
-  const allowedStatuses = new Set(['accepted', 'partial', 'failed', 'unavailable', 'skipped']);
-  const status = allowedStatuses.has(value?.status)
-    ? value.status
-    : deliveryStatus(sent, failed);
+  const count = candidate => {
+    const parsed = Number(candidate);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+  };
+  const sent = count(value?.sent);
+  const failed = count(value?.failed);
+  const attempted = Math.max(count(value?.attempted), sent + failed);
+  const status = sent > 0
+    ? (failed > 0 ? 'partial' : 'accepted')
+    : (failed > 0 ? 'failed' : (value?.status === 'skipped' ? 'skipped' : 'unavailable'));
+  const safeReasons = new Set(['not_configured', 'no_token', 'token_lookup_failed', 'client_unavailable']);
 
   return {
     ok: sent > 0,
     status,
     reason: sent > 0 ? undefined : 'not_delivered',
-    diagnosticReason: typeof value?.reason === 'string' ? value.reason : undefined,
+    diagnosticReason: safeReasons.has(value?.reason) ? value.reason : undefined,
     attempted,
     sent,
     failed,
@@ -283,8 +316,7 @@ export function createPushSender({
           let subscription;
           try {
             subscription = JSON.parse(row.sub);
-            if (!subscription || typeof subscription !== 'object' || Array.isArray(subscription) ||
-                typeof subscription.endpoint !== 'string' || !subscription.endpoint) {
+            if (!isValidWebPushSubscription(subscription)) {
               throw new Error('invalid subscription');
             }
           } catch {
