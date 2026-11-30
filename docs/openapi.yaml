@@ -343,13 +343,21 @@ paths:
                   minItems: 1
                   maxItems: 3
                   items:
-                    type: object
-                    additionalProperties: false
-                    required: [id, name, value]
-                    properties:
-                      id: { type: string, minLength: 1, maxLength: 100, description: Уникальный ID измерения от web-vitals; не является ID пользователя }
-                      name: { type: string, enum: [LCP, INP, CLS] }
-                      value: { type: number, minimum: 0, maximum: 120000, description: Миллисекунды для LCP/INP; CLS ≤ 10 }
+                    oneOf:
+                      - type: object
+                        additionalProperties: false
+                        required: [id, name, value]
+                        properties:
+                          id: { type: string, minLength: 1, maxLength: 100, description: Уникальный ID измерения от web-vitals; не является ID пользователя }
+                          name: { type: string, enum: [LCP, INP] }
+                          value: { type: number, minimum: 0, maximum: 120000, description: Миллисекунды для LCP и INP }
+                      - type: object
+                        additionalProperties: false
+                        required: [id, name, value]
+                        properties:
+                          id: { type: string, minLength: 1, maxLength: 100, description: Уникальный ID измерения от web-vitals; не является ID пользователя }
+                          name: { type: string, enum: [CLS] }
+                          value: { type: number, minimum: 0, maximum: 10, description: Значение CLS; диапазон от 0 до 10 }
       responses:
         '202': { description: Измерения приняты }
         '400':
