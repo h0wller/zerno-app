@@ -224,13 +224,21 @@ export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
       }
     }
     if (!sent.response.ok || !sent.result?.ok) {
-      console.error('[tg] tgSend FAIL: ' + (sent.result?.description || sent.response.status));
+      const responseStatus = Number(sent.response.status);
+      const statusCode = Number.isInteger(responseStatus) && responseStatus >= 400 && responseStatus <= 599
+        ? responseStatus
+        : 502;
+      const retryAfterValue = Number(sent.result?.parameters?.retry_after);
+      const retryAfter = Number.isSafeInteger(retryAfterValue) && retryAfterValue >= 0
+        ? Math.min(retryAfterValue, 6 * 60 * 60)
+        : 0;
+      console.error('[tg] tgSend API ERR', 'TELEGRAM_HTTP_' + statusCode);
       return {
         ok: false,
         reason: 'telegram_api_error',
-        code: sent.response.status,
-        retryAfter: Number(sent.result?.parameters?.retry_after) || 0,
-        error: sent.result?.description || 'Telegram API error'
+        code: statusCode,
+        retryAfter,
+        error: 'Telegram Bot API request failed'
       };
     }
     return { ok: true, messageId: sent.result.result?.message_id ?? null, plainFallback: !parseMode };
@@ -260,6 +268,6 @@ export async function tgEnsureWebhook() {
     if (TG_WEBHOOK_SECRET) body.secret_token = TG_WEBHOOK_SECRET;
     const set = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/setWebhook`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
-    console.log('[tg] setWebhook:', set.ok ? 'ok → ' + want : set.description);
-  } catch (e) { console.log('[tg] webhook ensure error:', e.message); }
+    console.log('[tg] setWebhook:', set.ok ? 'ok' : 'request rejected');
+  } catch { console.log('[tg] webhook ensure error: request failed'); }
 }
