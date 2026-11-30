@@ -148,7 +148,7 @@ SMS.ru остаётся подготовленным будущим платны
 
 ## Push
 
-Все каналы используют один `sendPush` contract: `text` — plain text для Web Push/FCM, `html` — Telegram HTML. Успешная передача в Telegram не маскирует отсутствие доставки на устройство в `/api/push/test`. Logout удаляет Web Push subscriptions и FCM tokens.
+Все каналы используют один `sendPush` contract: `text` — plain text для Web Push/FCM, `html` — Telegram HTML. Результат содержит общий `status` (`accepted`, `partial`, `failed`, `unavailable`) и отдельные `telegram`, `web`, `fcm` статусы; `ok: true` означает, что хотя бы один получатель/канал принял отправку, а `partial` явно указывает на смешанный результат. Для совместимости `fcm.reason` остаётся `not_delivered`, а уточнение вроде `not_configured` или `no_token` передаётся в `fcm.diagnosticReason`. Ошибки возвращаются только в виде ограниченных безопасных `channel`/`code`/`retryable` записей: Telegram message, Web Push endpoint/body и FCM token не раскрываются. FCM registration token удаляется только для однозначных `messaging/registration-token-not-registered` и `messaging/invalid-registration-token`; `messaging/invalid-argument` не доказывает недействительность токена. Ошибки 404/410 Web Push удаляют только соответствующую пару `cid + sub`; malformed локальная подписка также удаляется. HTTP 401/403 Web Push диагностируется как VAPID/auth failure и не удаляет endpoint; 429/5xx/transport failures отмечаются retryable. Для временных provider failures автоматическая долговременная очередь общего push не предусмотрена; повторные попытки остаются best-effort вызывающего сценария. Успешная передача в Telegram не маскирует отсутствие доставки на устройство в `/api/push/test`. Logout удаляет Web Push subscriptions и FCM tokens.
 
 | Метод и путь | Назначение | Доступ |
 |---|---|---|
@@ -157,8 +157,8 @@ SMS.ru остаётся подготовленным будущим платны
 | `POST /api/push/test` | Тестовая отправка; `ok: true` только при подтверждённой передаче Web Push или FCM, иначе HTTP 503. Внутренний заголовок `x-smoke-test: 1` не отправляет push и возвращает `{ ok: false, skipped: 'smoke-test' }` | userGuard |
 | `POST /api/push/fcm` | Upsert FCM-токена; повторная регистрация переносит token к текущему профилю | userGuard |
 | `GET /api/push/subs` | Данные push-подписок | adminGuard |
-| `POST /api/push/send` | Административная отправка push | adminGuard |
-| `POST /api/push/send-hours-update` | Уведомление об изменении расписания доставки | adminGuard |
+| `POST /api/push/send` | Административная рассылка; ответ разделяет полностью неудачные `failed` и частично доставленные `partiallyDelivered`, коды ошибок безопасные и ограниченные; `ok: false` при любых частичных или полных отказах | adminGuard |
+| `POST /api/push/send-hours-update` | Уведомление об изменении расписания доставки; выполняет fan-out по всем включённым настройками клиента каналам (Telegram и/или Web Push/FCM), без приоритета одного канала; ответ включает `attempted`, подтверждённых хотя бы одним каналом получателей, `telegramSent`, `pushSent`, `failed` и `partiallyDelivered` | adminGuard |
 | `POST /api/push/unsubscribe` | Удалить только переданный Web Push endpoint и/или FCM token текущего устройства; пустое тело — 400. Logout повторяет точечную очистку через `/api/exit` | userGuard |
 | `POST /api/push/del` | Удалить Web Push и FCM device registrations профиля `cid` | adminGuard |
 
@@ -170,7 +170,7 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/stats/redeems` | Списания бесплатных напитков за 30 дней по умолчанию; `?month=YYYY-MM` — календарный месяц в часовом поясе `Europe/Kaliningrad`, с разбивкой по напитку, дням и кассовым начислениям штампов | adminGuard |
 | `GET /api/stats/orders` | Статистика заказов | adminGuard |
 
-**JSON body parser.** Обычные API-маршруты используют общий лимит JSON-тела 10 MiB. Некорректный JSON возвращает HTTP 400 `{ error: "Некорректный JSON", code: "INVALID_JSON" }`; тело больше лимита — HTTP 413 `{ error: "Тело запроса слишком большое", code: "PAYLOAD_TOO_LARGE" }`. Сырой запрос и внутреннее сообщение парсера клиенту не возвращаются. Исключения с отдельными лимитами и локальными ответами — `POST /api/clientlog` (4 KiB) и `POST /api/menu/upload` (6 MiB).
+**JSON body parser.** Обычные API-маршруты используют общий лимит JSON-тела 10 MiB. Некорректный JSON возвращает HTTP 400 `{ error: "Некорректный JSON", code: "INVALID_JSON" }`; тело больше лимита — HTTP 413 `{ error: "Тело запроса слишком большое", code: "PAYLOAD_TOO_LARGE" }`; неподдерживаемый `Content-Encoding` — HTTP 415 `{ error: "Неподдерживаемое кодирование тела запроса", code: "UNSUPPORTED_CONTENT_ENCODING" }`. Сырой запрос и внутреннее сообщение парсера клиенту не возвращаются. Отдельные лимиты используют `POST /api/clientlog` (4 KiB), `POST /api/menu/upload` (6 MiB) и `POST /api/vitals` (2 KiB); эти парсеры сохраняют ту же классификацию HTTP 415 для неизвестного кодирования.
 
 ## Сверка и ограничения
 

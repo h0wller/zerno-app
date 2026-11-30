@@ -31,8 +31,8 @@ async function reservePort() {
   return value;
 }
 
-async function send(pathname, body, token, raw = false, forwardedFor = '') {
-  const headers = { 'content-type': 'application/json' };
+async function send(pathname, body, token, raw = false, forwardedFor = '', extraHeaders = {}) {
+  const headers = { 'content-type': 'application/json', ...extraHeaders };
   if (forwardedFor) headers['x-forwarded-for'] = forwardedFor;
   if (token) headers.authorization = 'Bearer ' + token;
   const response = await fetch(base + pathname, {
@@ -136,6 +136,20 @@ test('menu image upload validates input before processing and stores only bounde
 
   const activation = await send('/api/auth/activate', { code: ADMIN_CODE }, adminToken);
   assert.equal(activation.status, 200, JSON.stringify(activation.json));
+
+  const unsupportedEncoding = await send(
+    '/api/menu/upload',
+    '{}',
+    adminToken,
+    true,
+    '',
+    { 'content-encoding': 'x' }
+  );
+  assert.equal(unsupportedEncoding.status, 415);
+  assert.deepEqual(unsupportedEncoding.json, {
+    error: 'Неподдерживаемое кодирование тела запроса',
+    code: 'UNSUPPORTED_CONTENT_ENCODING'
+  });
 
   const unsupported = await send('/api/menu/upload', {
     id: 'unsupported',

@@ -35,6 +35,147 @@ export function telegramHtmlToPlainText(value) {
     .replaceAll('&amp;', '&');
 }
 
+const NETWORK_DIAGNOSTIC_CODES = new Set([
+  'ECONNABORTED',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'EHOSTUNREACH',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'ERR_SSL_UNSUPPORTED_PROTOCOL',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UND_ERR_ABORTED',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+const NETWORK_DIAGNOSTIC_SYSCALLS = new Set([
+  'connect',
+  'getaddrinfo',
+  'lookup',
+  'read',
+  'socket',
+  'write',
+]);
+
+const NETWORK_DIAGNOSTIC_NAMES = new Set([
+  'AbortError',
+  'AggregateError',
+  'DOMException',
+  'Error',
+  'FetchError',
+  'SocketError',
+  'TimeoutError',
+  'TypeError',
+]);
+
+const MAX_DIAGNOSTIC_DEPTH = 4;
+const MAX_DIAGNOSTIC_NODES = 16;
+const MAX_AGGREGATE_ERRORS = 4;
+
+function readErrorProperty(value, property) {
+  try {
+    return value?.[property];
+  } catch {
+    return undefined;
+  }
+}
+
+function isArraySafely(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function getNetworkErrorDiagnostics(error) {
+  const seen = new Set();
+  const records = [];
+
+  function visit(value, depth = 0) {
+    if (
+      !value
+      || (typeof value !== 'object' && typeof value !== 'function')
+      || depth > MAX_DIAGNOSTIC_DEPTH
+      || records.length >= MAX_DIAGNOSTIC_NODES
+      || seen.has(value)
+    ) return;
+
+    seen.add(value);
+
+    // Read each potentially hostile property once. A throwing getter or Proxy trap
+    // must not escape the error-normalization path.
+    const record = {
+      name: readErrorProperty(value, 'name'),
+      code: readErrorProperty(value, 'code'),
+      syscall: readErrorProperty(value, 'syscall'),
+      hostname: readErrorProperty(value, 'hostname'),
+      cause: readErrorProperty(value, 'cause'),
+      errors: readErrorProperty(value, 'errors'),
+    };
+    records.push(record);
+
+    visit(record.cause, depth + 1);
+
+    if (isArraySafely(record.errors)) {
+      const length = readErrorProperty(record.errors, 'length');
+      const count = Number.isSafeInteger(length)
+        ? Math.min(length, MAX_AGGREGATE_ERRORS)
+        : 0;
+      for (let index = 0; index < count; index += 1) {
+        visit(readErrorProperty(record.errors, String(index)), depth + 1);
+      }
+    }
+  }
+
+  try {
+    visit(error);
+  } catch {
+    // Diagnostics are best-effort; the caller must still receive a safe result.
+  }
+
+  const uniqueAllowed = (property, allowlist) => [
+    ...new Set(records
+      .map(record => record[property])
+      .filter(value => typeof value === 'string' && allowlist.has(value))),
+  ].slice(0, 4);
+
+  const outerName = records[0]?.name;
+  const codes = uniqueAllowed('code', NETWORK_DIAGNOSTIC_CODES);
+  const syscalls = uniqueAllowed('syscall', NETWORK_DIAGNOSTIC_SYSCALLS);
+  const hostnames = [
+    ...new Set(records
+      .map(record => record.hostname)
+      .filter(value => value === 'api.telegram.org')),
+  ];
+
+  return {
+    name: typeof outerName === 'string' && NETWORK_DIAGNOSTIC_NAMES.has(outerName)
+      ? outerName
+      : 'Error',
+    codes,
+    syscalls,
+    hostnames,
+    timedOut: records.some(record => (
+      record.name === 'TimeoutError'
+      || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']
+        .includes(record.code)
+    )),
+  };
+}
+
 export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
   const token = TG_TOKEN;
   if (!token) return { ok: false, reason: 'no_token' };
@@ -83,19 +224,33 @@ export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
       }
     }
     if (!sent.response.ok || !sent.result?.ok) {
-      console.error('[tg] tgSend FAIL: ' + (sent.result?.description || sent.response.status));
+      const responseStatus = Number(sent.response.status);
+      const statusCode = Number.isInteger(responseStatus) && responseStatus >= 400 && responseStatus <= 599
+        ? responseStatus
+        : 502;
+      const retryAfterValue = Number(sent.result?.parameters?.retry_after);
+      const retryAfter = Number.isSafeInteger(retryAfterValue) && retryAfterValue >= 0
+        ? Math.min(retryAfterValue, 6 * 60 * 60)
+        : 0;
+      console.error('[tg] tgSend API ERR', 'TELEGRAM_HTTP_' + statusCode);
       return {
         ok: false,
         reason: 'telegram_api_error',
-        code: sent.response.status,
-        retryAfter: Number(sent.result?.parameters?.retry_after) || 0,
-        error: sent.result?.description || 'Telegram API error'
+        code: statusCode,
+        retryAfter,
+        error: 'Telegram Bot API request failed'
       };
     }
     return { ok: true, messageId: sent.result.result?.message_id ?? null, plainFallback: !parseMode };
   } catch (error) {
-    console.error('[tg] tgSend NETWORK ERR: ' + error.message);
-    return { ok: false, reason: 'network_error', error: error.message };
+    const diagnostics = getNetworkErrorDiagnostics(error);
+    console.error('[tg] tgSend NETWORK ERR', JSON.stringify(diagnostics));
+    return {
+      ok: false,
+      reason: 'network_error',
+      code: diagnostics.timedOut ? 'ETIMEDOUT' : (diagnostics.codes[0] || 'FETCH_FAILED'),
+      error: 'Telegram network request failed'
+    };
   }
 }
 
@@ -113,6 +268,6 @@ export async function tgEnsureWebhook() {
     if (TG_WEBHOOK_SECRET) body.secret_token = TG_WEBHOOK_SECRET;
     const set = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/setWebhook`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
-    console.log('[tg] setWebhook:', set.ok ? 'ok → ' + want : set.description);
-  } catch (e) { console.log('[tg] webhook ensure error:', e.message); }
+    console.log('[tg] setWebhook:', set.ok ? 'ok' : 'request rejected');
+  } catch { console.log('[tg] webhook ensure error: request failed'); }
 }

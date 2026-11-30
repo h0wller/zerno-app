@@ -19,9 +19,47 @@ function reviewMessage(row) {
 }
 
 function retryDelay(attempt, retryAfterSeconds = 0) {
-  const serverDelay = Math.max(0, Number(retryAfterSeconds) || 0) * 1000;
+  const parsedServerDelay = Number(retryAfterSeconds);
+  const serverDelay = Number.isFinite(parsedServerDelay) && parsedServerDelay > 0
+    ? Math.min(MAX_BACKOFF_MS, parsedServerDelay * 1000)
+    : 0;
   const exponential = Math.min(MAX_BACKOFF_MS, 60_000 * (2 ** Math.max(0, attempt - 1)));
   return Math.max(serverDelay, exponential);
+}
+
+const SAFE_NETWORK_CODES = new Set([
+  'ECONNABORTED', 'ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'EAI_FAIL',
+  'EHOSTUNREACH', 'EPIPE', 'ETIMEDOUT', 'ENETUNREACH', 'ENOTFOUND',
+  'ERR_SSL_UNSUPPORTED_PROTOCOL', 'ERR_SSL_WRONG_VERSION_NUMBER',
+  'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UND_ERR_ABORTED', 'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+function safeTelegramErrorCode(result, reason) {
+  if (reason === 'telegram_api_error') {
+    const status = Number(result?.code);
+    return Number.isInteger(status) && status >= 400 && status <= 599
+      ? 'TELEGRAM_HTTP_' + status
+      : 'TELEGRAM_API_ERROR';
+  }
+  if (reason === 'network_error') {
+    return typeof result?.code === 'string' && SAFE_NETWORK_CODES.has(result.code)
+      ? result.code
+      : 'TELEGRAM_NETWORK_ERROR';
+  }
+  if (reason === 'exception') return 'TELEGRAM_SEND_EXCEPTION';
+  if (reason === 'empty_result') return 'TELEGRAM_EMPTY_RESULT';
+  return 'TELEGRAM_SEND_FAILED';
+}
+
+function safeTelegramErrorMessage(reason) {
+  if (reason === 'network_error') return 'Telegram network request failed';
+  if (reason === 'telegram_api_error') return 'Telegram Bot API request failed';
+  if (reason === 'exception') return 'Telegram send failed';
+  if (reason === 'empty_result') return 'Telegram send returned no result';
+  return 'Telegram delivery failed';
 }
 
 function claimNext(database, nowMs) {
@@ -139,14 +177,15 @@ export async function processOrderReviewOutboxOnce(options = {}) {
 
   const reason = String(result?.reason || 'unknown_error');
   const transientUnknown = ['network_error', 'exception', 'empty_result'].includes(reason);
+  const providerStatus = Number(result?.code);
   const permanentClientError = reason === 'telegram_api_error' &&
-    Number(result?.code) >= 400 && Number(result?.code) < 500 && Number(result?.code) !== 429;
+    Number.isInteger(providerStatus) && providerStatus >= 400 && providerStatus < 500 && providerStatus !== 429;
   const exhausted = row.attempt_count >= MAX_ATTEMPTS;
   const nextState = permanentClientError || exhausted ? 'failed' : (transientUnknown ? 'uncertain' : 'retry');
   const delay = retryDelay(row.attempt_count, result?.retryAfter);
   const nextAttemptAt = nowMs + delay;
-  const errorCode = result?.code ? String(result.code) : reason;
-  const errorMessage = String(result?.error || reason).slice(0, 500);
+  const errorCode = safeTelegramErrorCode(result, reason);
+  const errorMessage = safeTelegramErrorMessage(reason);
 
   database.transaction(() => {
     database.prepare(`

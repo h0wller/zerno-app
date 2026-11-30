@@ -70,7 +70,7 @@ test('uncertain network result is persisted and scheduled for a later retry', as
   assert.equal(result.state, 'uncertain');
   assert.equal(review.state, 'uncertain');
   assert.ok(review.next_attempt_at > nowMs);
-  assert.equal(review.last_error_code, 'network_error');
+  assert.equal(review.last_error_code, 'TELEGRAM_NETWORK_ERROR');
   assert.equal(db.prepare('SELECT status FROM order_review_attempts').get().status, 'unknown');
   db.close();
 });
@@ -113,5 +113,61 @@ test('a rating received during an in-flight send prevents a later retry of that 
     send: async () => { throw new Error('must not resend after a rating'); },
   });
   assert.equal(second.processed, false);
+  db.close();
+});
+
+
+test('outbox persists a safe Telegram transport code for uncertain delivery', async () => {
+  const db = setup();
+  queueReview(db);
+  const nowMs = Date.parse('2026-11-29T12:01:00.000Z');
+
+  const result = await processOrderReviewOutboxOnce({
+    database: db,
+    nowMs,
+    send: async () => ({
+      ok: false,
+      reason: 'network_error',
+      code: 'ECONNRESET',
+      error: 'Telegram network request failed',
+    }),
+  });
+
+  const review = db.prepare('SELECT state,last_error_code,last_error FROM order_reviews').get();
+  assert.equal(result.state, 'uncertain');
+  assert.equal(review.state, 'uncertain');
+  assert.equal(review.last_error_code, 'ECONNRESET');
+  assert.equal(review.last_error, 'Telegram network request failed');
+  db.close();
+});
+
+test('outbox never persists an untrusted Telegram Bot API description', async () => {
+  const db = setup();
+  queueReview(db);
+  const secretDescription = 'PRIVATE_PROVIDER_DESCRIPTION_789';
+  const result = await processOrderReviewOutboxOnce({
+    database: db,
+    nowMs: Date.parse('2026-11-29T12:01:00.000Z'),
+    send: async () => ({
+      ok: false,
+      reason: 'telegram_api_error',
+      code: 403,
+      error: secretDescription,
+    }),
+  });
+
+  assert.equal(result.state, 'failed');
+  const review = db.prepare(
+    'SELECT state,last_error_code,last_error FROM order_reviews'
+  ).get();
+  assert.equal(review.state, 'failed');
+  assert.equal(review.last_error_code, 'TELEGRAM_HTTP_403');
+  assert.equal(review.last_error, 'Telegram Bot API request failed');
+  const attempt = db.prepare(
+    'SELECT error_code,error_message FROM order_review_attempts'
+  ).get();
+  assert.equal(attempt.error_code, 'TELEGRAM_HTTP_403');
+  assert.equal(attempt.error_message, 'Telegram Bot API request failed');
+  assert.doesNotMatch(JSON.stringify({ review, attempt }), /PRIVATE_PROVIDER_DESCRIPTION_789/);
   db.close();
 });

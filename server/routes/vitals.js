@@ -2,6 +2,7 @@ import express from 'express';
 import { z } from 'zod';
 import { db } from '../db/connection.js';
 import { adminGuard } from '../middleware/auth.js';
+import { handleUnsupportedContentEncoding } from '../middleware/api-error-handler.js';
 import { maintainWebVitalsStorage } from '../services/web-vitals-maintenance.js';
 import {
   getWebVitalRating,
@@ -27,6 +28,7 @@ const parseJson = express.json({ limit: '2kb', type: 'application/json' });
 function parseVitalsJson(req, res, next) {
   parseJson(req, res, error => {
     if (!error) return next();
+    if (handleUnsupportedContentEncoding(error, res)) return;
     const tooLarge = error.status === 413 || error.type === 'entity.too.large';
     return res.status(tooLarge ? 413 : 400).json({
       error: tooLarge ? 'Слишком большой пакет метрик' : 'Некорректный JSON',

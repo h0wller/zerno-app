@@ -166,13 +166,13 @@
 | `server/domain/*` | customers, loyalty (штампы/подарки), `coffee-stats.js` (агрегация месячных списаний по часовому поясу кофейни), helpers, валидация адреса |
 | `server/utils/session-policy.js` | Единая политика абсолютного TTL пользовательских bearer-сессий; используется выпуском токенов и миграцией SQLite | `USER_SESSION_TTL_MS` |
 | `server/utils/auth-rate-limits.js` + `server/utils/otp.js` | Persisted OTP send limits/cooldowns, rate-limit state and bounded in-memory OTP store; `server/routes/auth.js` owns request/verify endpoints | `getOtpSendState`, `recordOtpSend`, `otpStore`, `consumeOtp` |
-| `server/services/push.js` | Единый fan-out: Telegram HTML отдельно от plain text Web Push/FCM; возвращает per-channel фактический delivery status и удаляет истёкшие subscriptions | `sendPush(cid, { title, text, html }, markup?)`; legacy positional поддерживается временно |
+| `server/services/push.js` | Единый fan-out: Telegram HTML отдельно от plain text Web Push/FCM; канал статусы `accepted`/`partial`/`failed`/`unavailable`/`skipped`, безопасные коды ошибок, точечное удаление повреждённых/истёкших Web Push subscriptions | `sendPush(cid, { title, text, html }, markup?)`; `createPushSender` — dependency seam для unit tests; legacy positional поддерживается временно |
 | `server/services/telegram.js` | Telegram Bot API; HTML escaping и plain-text fallback при ошибках parse entities/лимите длины | `tgSend`, `escapeTelegramHtml`, `telegramHtmlToPlainText` |
 | `server/services/order-review-outbox.js` | Персистентная доставка Telegram-опросов по `order_reviews`: lease, retries, журнал попыток, проверка opt-in перед отправкой | `startOrderReviewOutbox`, `stopOrderReviewOutbox`, `processOrderReviewOutboxOnce` |
 | `server/services/web-vitals-maintenance.js` | Очистка `web_vitals` при старте, раз в минуту и при приёме метрик; строгое окно хранения 28 дней и предел 50 000 строк | `maintainWebVitalsStorage`, `startWebVitalsMaintenance` |
 | `server/domain/order-reviews.js` | Отбор подходящих заказов, создание идемпотентного опроса, проверка Telegram identity, запись оценки и комментария | `createOrderReviewRequest`, `applyOrderReviewRating`, `beginOrderReviewComment`, `skipOrderReviewComment`, `saveOrderReviewComment` |
 | `server/routes/reviews.js` | Административный API списка отзывов, фильтров, статистики, пагинации и сведений связанного заказа | `GET /api/admin/reviews*` |
-| `server/services/fcm.js` | FCM отправка и очистка недействительных registration tokens | `sendFcm(cid, title, body)` |
+| `server/services/fcm.js` | FCM отправка, безопасная классификация ошибок и удаление только однозначно недействительных registration tokens | `sendFcm(cid, title, body)`; `createFcmSender` — dependency seam для unit tests |
 | `server/middleware/*` | Role guards, security headers, CORS, Zod validation and `api-error-handler.js` (stable JSON 400/413/500 API error envelope) |
 | `server/db/*` | SQLite-коннект, схема+миграции, сид (меню/dmenu, VAPID) |
 

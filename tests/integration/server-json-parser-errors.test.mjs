@@ -25,16 +25,20 @@ async function reservePort() {
   return value;
 }
 
-async function sendRawJson(body) {
-  const response = await fetch(base + '/api/auth/login', {
+async function sendJson(route, body, extraHeaders = {}) {
+  const response = await fetch(base + route, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...extraHeaders },
     body
   });
   const text = await response.text();
   let json;
   try { json = JSON.parse(text); } catch { json = { raw: text }; }
   return { status: response.status, contentType: response.headers.get('content-type'), json, text };
+}
+
+async function sendRawJson(body) {
+  return sendJson('/api/auth/login', body);
 }
 
 before(async () => {
@@ -100,4 +104,33 @@ test('JSON over the global 10 MiB limit returns a stable JSON 413 response', asy
     error: 'Тело запроса слишком большое',
     code: 'PAYLOAD_TOO_LARGE'
   });
+});
+
+
+test('unsupported Content-Encoding returns a stable 415 from every JSON parser boundary', async () => {
+  for (const endpoint of ['/api/auth/login', '/api/clientlog', '/api/vitals']) {
+    const response = await sendJson(endpoint, '{}', { 'content-encoding': 'x' });
+    assert.equal(response.status, 415, endpoint);
+    assert.ok((response.contentType || '').includes('application/json'), endpoint);
+    assert.deepEqual(response.json, {
+      error: 'Неподдерживаемое кодирование тела запроса',
+      code: 'UNSUPPORTED_CONTENT_ENCODING'
+    }, endpoint);
+  }
+});
+
+test('delivery address suggestions safely reject inherited object property names', async () => {
+  for (const place of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+    const url = new URL('/api/delivery/addr', base);
+    url.searchParams.set('place', place);
+    const response = await fetch(url);
+    assert.equal(response.status, 200, place);
+    assert.deepEqual(await response.json(), { suggestions: [] }, place);
+  }
+  const validUrl = new URL('/api/delivery/addr', base);
+  validUrl.searchParams.set('place', 'Янтарный');
+  validUrl.searchParams.set('q', 'Лесная');
+  const validResponse = await fetch(validUrl);
+  assert.equal(validResponse.status, 200);
+  assert.deepEqual(await validResponse.json(), { suggestions: ['Лесная'] });
 });
