@@ -14,7 +14,7 @@ window.mode='guest';
 window.editMode=false;
 const initialParams = new URLSearchParams(location.search);
 const isAudit = document.documentElement.classList.contains('is-audit') ||
-  /Chrome-Lighthouse|Lighthouse|moto g power/i.test(navigator.userAgent) ||
+  /Chrome-Lighthouse|Lighthouse/i.test(navigator.userAgent) ||
   initialParams.get('lighthouse') === '1' || initialParams.get('clean') === '1';
 window.brand = isAudit
   ? (initialParams.get('brand') === 'delivery' ? 'delivery' : 'coffee')

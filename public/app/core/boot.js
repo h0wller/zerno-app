@@ -10,8 +10,9 @@ showBadge/initChatPointer (chat.js), maybeAskReview (review.js), openAuth (auth.
 
 /* Детектор режима аудита Lighthouse для предотвращения перехвата LCP баннерами */
 const isAudit = (typeof document !== 'undefined' && document.documentElement.classList.contains('is-audit')) ||
-  /Chrome-Lighthouse|Lighthouse|moto g power/i.test(navigator.userAgent) ||
-  location.search.includes('lighthouse=1');
+  /Chrome-Lighthouse|Lighthouse/i.test(navigator.userAgent) ||
+  new URLSearchParams(location.search).get('lighthouse') === '1' ||
+  new URLSearchParams(location.search).get('clean') === '1';
 
 /* Missing dish media uses the card emoji; only brand marks have WebP→SVG pairs. */
 document.addEventListener('error', function (e) {
