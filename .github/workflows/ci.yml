@@ -21,10 +21,16 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - name: Normalize dependency lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
+      - name: Verify native Linux libc lock metadata
+        run: node scripts/check-lockfile-libc.mjs
+      - name: Verify npm ci did not rewrite package-lock
+        run: git diff --exit-code -- package-lock.json
       - name: Run Static Audits & Linters
         run: npm run check && npm run pretest && npm run lint:code && npm run lint:dup && npm run lint:dead && npm run lint:layers
       - name: Benchmark staff customer exact-phone lookup
@@ -97,8 +103,10 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - name: Normalize dependency lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Build client bundle
@@ -160,8 +168,10 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - name: Normalize dependency lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Install Playwright Chromium
@@ -294,8 +304,10 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - name: Normalize dependency lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Build client bundle
@@ -329,8 +341,10 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - name: Normalize dependency lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Build base client bundle
@@ -465,8 +479,10 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-      - name: Normalize dependency lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Build client bundle
@@ -523,6 +539,10 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
       - name: Install dependencies
         run: npm ci
       - name: Install Chromium and OS dependencies
