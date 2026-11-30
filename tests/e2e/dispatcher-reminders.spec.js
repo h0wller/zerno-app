@@ -153,7 +153,7 @@ test('dispatcher reminders fit a short landscape viewport', async ({ page }, tes
   });
 });
 
-test('new-order tone waits for the first user gesture when autoplay is blocked', async ({ page }) => {
+test('new-order tone waits for a trusted user gesture when autoplay is blocked', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const staff = await page.request.post('/__test/staff-session', {
     data: { role: 'dispatch', name: 'Dispatcher Audio E2E' },
@@ -174,7 +174,9 @@ test('new-order tone waits for the first user gesture when autoplay is blocked',
       state = 'suspended';
       currentTime = 0;
       destination = {};
-      async resume() { this.state = 'running'; }
+      async resume() {
+        if (navigator.userActivation?.isActive) this.state = 'running';
+      }
       createOscillator() {
         return {
           type: 'sine', frequency: { value: 0 }, connect() {},
@@ -207,7 +209,7 @@ test('new-order tone waits for the first user gesture when autoplay is blocked',
   orders = [...orders, order('audio-new-order', 911, 'new', 0)];
   await page.evaluate(() => window.renderOrders());
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(0);
-  await page.locator('body').dispatchEvent('pointerdown');
+  await page.locator('#dispatchAttentionCount').click();
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(2);
   await page.evaluate(() => window.renderOrders());
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(2);
