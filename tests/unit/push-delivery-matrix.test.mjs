@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { createECDH } from 'node:crypto';
 import { createPushSender } from '../../server/services/push.js';
 
 const endpoint = 'https://push.example.invalid/subscription';
-const p256dh = Buffer.from([4, ...Array(64).fill(7)]).toString('base64url');
+const ecdh = createECDH('prime256v1');
+ecdh.generateKeys();
+const p256dh = ecdh.getPublicKey('base64url', 'uncompressed');
 const auth = Buffer.alloc(16, 9).toString('base64url');
 
 function validSubscription(overrides = {}) {
@@ -138,6 +141,7 @@ test('structurally invalid Web Push subscriptions are removed before provider in
     { endpoint, keys: {} },
     { endpoint, keys: { p256dh: 42, auth } },
     { endpoint, keys: { p256dh: 'not*base64url', auth } },
+    { endpoint, keys: { p256dh: Buffer.from([4, ...Array(64).fill(7)]).toString('base64url'), auth } },
     { endpoint, keys: { p256dh, auth: 'short' } },
     { endpoint: 'http://push.example.invalid/subscription', keys: { p256dh, auth } },
     { endpoint, keys: [p256dh, auth] },
