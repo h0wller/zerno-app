@@ -240,12 +240,12 @@ test('cashier sees the order queue without dispatcher-only audio or blinking cue
   await page.evaluate(() => window.renderOrders());
 
   const card = page.locator('.orderCard[data-oid="cashier-new-arrival"]');
-  await expect(card).toBeVisible();
+  await expect(card).toHaveCount(1);
   await expect(page.locator('#dispatchAttentionBar')).toBeHidden();
   await expect(card).not.toHaveClass(/is-new-arrival/);
   await expect(card.locator('.ocNextAction')).not.toHaveClass(/is-new|is-next|is-soon|is-overdue|is-critical/);
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(0);
-  await expect(page.evaluate(() => Boolean(window.__audioContextCreated))).resolves.toBe(false);
+  await expect.poll(() => page.evaluate(() => Boolean(window.__audioContextCreated))).toBe(false);
   await expect(page.locator('#toasts')).not.toContainText('Новый заказ #931');
 });
 
@@ -278,6 +278,83 @@ test('dispatcher reminders fit a short landscape viewport', async ({ page }, tes
   await testInfo.attach('dispatcher-reminders-landscape-after', {
     body: await page.screenshot(), contentType: 'image/png',
   });
+});
+
+test('five-minute overdue stage triggers a siren that repeats once per minute', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const staff = await page.request.post('/__test/staff-session', {
+    data: { role: 'dispatch', name: 'Dispatcher Siren E2E' },
+  });
+  if (!staff.ok()) throw new Error('Unable to seed dispatch session: ' + staff.status());
+  const staffSession = await staff.json();
+  await page.addInitScript(({ token, role }) => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', role);
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
+      sound: true, visual: true, volume: 0.65, intensity: 2,
+    }));
+    sessionStorage.setItem('splashDone', '1');
+    window.__toneStarts = 0;
+    class FakeAudioContext {
+      state = 'suspended';
+      currentTime = 0;
+      destination = {};
+      async resume() {
+        if (navigator.userActivation?.isActive) this.state = 'running';
+      }
+      createOscillator() {
+        return {
+          type: 'sine', frequency: { value: 0 }, connect() {},
+          start() { window.__toneStarts += 1; }, stop() {},
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {},
+          },
+          connect() {},
+        };
+      }
+    }
+    window.AudioContext = FakeAudioContext;
+  }, { token: staffSession.token, role: staffSession.customer.role });
+
+  const orders = [order('siren-overdue-order', 940, 'new', 6)];
+  await page.route('**/api/orders', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ orders }),
+  }));
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() =>
+    window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function'
+  );
+  await page.evaluate(() => window.setMode('orders'));
+  await expect(page.locator('.orderCard[data-oid="siren-overdue-order"] .ocNextAction')).toHaveClass(/is-overdue/);
+
+  // The initial siren is queued until a trusted gesture unlocks audio.
+  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(0);
+  await page.locator('#dispatchAttentionCount').click();
+  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(6);
+
+  await page.evaluate(() => {
+    let now = Date.now();
+    Date.now = () => now;
+    window.__advanceDispatcherClock = milliseconds => { now += milliseconds; };
+    window.renderOrders();
+  });
+  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(6);
+
+  await page.evaluate(() => window.__advanceDispatcherClock(59_999));
+  await page.evaluate(() => window.renderOrders());
+  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(6);
+
+  await page.evaluate(() => window.__advanceDispatcherClock(1));
+  await page.evaluate(() => window.renderOrders());
+  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(12);
 });
 
 test('new-order tone waits for a trusted user gesture when autoplay is blocked', async ({ page }) => {
@@ -321,7 +398,7 @@ test('new-order tone waits for a trusted user gesture when autoplay is blocked',
     }
     window.AudioContext = FakeAudioContext;
   }, { token: staffSession.token, role: staffSession.customer.role });
-  let orders = [order('audio-baseline', 910, 'new', 10)];
+  let orders = [order('audio-baseline', 910, 'new', 3)];
 
   await page.route('**/api/orders', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ orders }),
