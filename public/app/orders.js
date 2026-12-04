@@ -53,7 +53,7 @@ function saveDispatchPrefs() {
 
 function syncDispatchControls() {
   const attentionBar = document.getElementById('dispatchAttentionBar');
-  if (attentionBar) attentionBar.hidden = !isDispatcherRole();
+  if (attentionBar) attentionBar.hidden = !isDispatchScreenActive();
   const toggle = document.getElementById('dispatchSoundToggle');
   const visual = document.getElementById('dispatchVisualAlerts');
   const volume = document.getElementById('dispatchVolume');
@@ -139,7 +139,7 @@ function scheduleDispatchTone(kind) {
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
   if (!dispatchPrefs.sound || document.hidden || !AudioCtor) return false;
   // Keep one pending cue until the browser permits audio after a user gesture.
-  if (!pendingDispatchTone || kind === 'new') pendingDispatchTone = kind;
+  if (!pendingDispatchTone || kind === 'siren' || (kind === 'new' && pendingDispatchTone !== 'siren')) pendingDispatchTone = kind;
   return true;
 }
 
