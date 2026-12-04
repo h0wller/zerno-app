@@ -19,7 +19,7 @@ test('stampBar рисует 9 ячеек и ограничивает значе�
   const full = '🫘'.repeat(9);
   const empty = '⚪'.repeat(9);
   assert.equal(stampBar(0), empty);
-  assert.equal(stampBar(3), '🫘🫘🫘' + '⚪'.repeat(7));
+  assert.equal(stampBar(3), '🫘🫘🫘' + '⚪'.repeat(6));
   assert.equal(stampBar(9), full);
   assert.equal(stampBar(15), full);
   assert.equal(stampBar(-2), empty);
