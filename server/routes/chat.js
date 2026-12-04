@@ -232,7 +232,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
   })) {
     const roles = staffRolesForChatContext(authorized.ctx);
     const staff = roles.length
-      ? db.prepare('SELECT id FROM customers WHERE role IN (?,?)').all(...roles)
+      ? db.prepare('SELECT id, role FROM customers WHERE role IN (?,?)').all(...roles)
       : [];
     const base = process.env.APP_URL || 'https://friday.andcoffee.online';
     const kb = {
@@ -241,8 +241,10 @@ chatRouter.post('/api/chat/send', (req, res) => {
         web_app: { url: base + '/?src=tg&brand=' + authorized.ctx + '&staffChat=' + encodeURIComponent(key) }
       }]]
     };
-    const notification = formatStaffChatNotification(authorized.ctx, messageText);
     for (const person of staff) {
+      const notification = formatStaffChatNotification(authorized.ctx, messageText, {
+        urgent: person.role === 'dispatch',
+      });
       Promise.resolve(sendPush(person.id, notification, kb)).catch(() => {});
     }
   }
