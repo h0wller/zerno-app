@@ -9,7 +9,7 @@ export const DEFAULT_BONUS_DAYS = 30;
 export const DEFAULT_BONUS_CFG = {
   days: DEFAULT_BONUS_DAYS,
   kinds: {
-    // Регистрация: 10 штампов (карта кофейни = 1 напиток) и первая доставка бесплатно.
+    // Регистрация: 9 штампов (карта кофейни = 1 напиток) и первая доставка бесплатно.
     // QR-регистрация получает то же самое: гость по QR не должен получать меньше обычного.
     signup: { coffee: 9, delivery: 0, freeFirstDelivery: 1 },
     qr: { coffee: 9, delivery: 0, freeFirstDelivery: 1 },
