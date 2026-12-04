@@ -15,12 +15,12 @@ test('cupWord склоняет слово «чашка» по числу', () =>
   assert.equal(cupWord(111), 'чашек');
 });
 
-test('stampBar рисует 10 ячеек и ограничивает значения', () => {
-  const full = '🫘'.repeat(10);
-  const empty = '⚪'.repeat(10);
+test('stampBar рисует 9 ячеек и ограничивает значения', () => {
+  const full = '🫘'.repeat(9);
+  const empty = '⚪'.repeat(9);
   assert.equal(stampBar(0), empty);
   assert.equal(stampBar(3), '🫘🫘🫘' + '⚪'.repeat(7));
-  assert.equal(stampBar(10), full);
+  assert.equal(stampBar(9), full);
   assert.equal(stampBar(15), full);
   assert.equal(stampBar(-2), empty);
 });
