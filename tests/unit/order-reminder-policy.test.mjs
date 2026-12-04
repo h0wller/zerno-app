@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getOrderReminderState, getOrderCookingThresholdMs, ORDER_REMINDER_THRESHOLDS_MS } from '../../public/app/core/order-reminder-policy.js';
+import { getOrderReminderState, getOrderCookingThresholdMs, shouldRepeatOrderSiren, ORDER_REMINDER_SIREN_REPEAT_MS, ORDER_REMINDER_THRESHOLDS_MS } from '../../public/app/core/order-reminder-policy.js';
 
 const NOW = new Date('2026-11-29T12:00:00.000Z');
 
@@ -113,6 +113,16 @@ test('cooking reminder uses the calculated order workload deadline', () => {
   assert.equal(beforeDeadline.thresholdMs, 120 * 60_000);
   assert.equal(beforeDeadline.level, 'normal');
   assert.equal(atDeadline.level, 'overdue');
+});
+
+
+test('overdue dispatcher siren repeats once per minute until the stage changes', () => {
+  const startedAt = 10_000;
+
+  assert.equal(ORDER_REMINDER_SIREN_REPEAT_MS, 60_000);
+  assert.equal(shouldRepeatOrderSiren(null, startedAt), true);
+  assert.equal(shouldRepeatOrderSiren(startedAt, startedAt + 59_999), false);
+  assert.equal(shouldRepeatOrderSiren(startedAt, startedAt + 60_000), true);
 });
 
 test('future preorders do not become overdue before the start of their slot', () => {
