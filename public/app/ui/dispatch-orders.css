@@ -28,3 +28,37 @@
 @media(prefers-reduced-motion:reduce){
   #ordersList .orderCard[data-reminder-level]{transition:none}
 }
+
+/* A new order stays visually prominent until the dispatcher accepts it. */
+#ordersList .orderCard.is-new-arrival{border:2px solid var(--flame,#C03B2A);box-shadow:0 8px 24px rgba(192,59,42,.2);background:var(--card)}
+#ordersList .orderCard.is-new-arrival .ocHead{align-items:center}
+.ocNewFlag{display:inline-flex;align-items:center;min-height:24px;padding:3px 8px;border-radius:7px;background:var(--flame,#C03B2A);color:#fff;font-size:10px;font-weight:900;letter-spacing:.04em}
+.ocProgress{display:flex;align-items:flex-start;gap:4px;margin:12px 0 8px;padding:0;list-style:none}
+.ocProgressStep{position:relative;display:flex;flex:1 1 0;min-width:0;flex-direction:column;align-items:center;gap:5px;text-align:center;color:var(--soft);font-size:10px;line-height:1.15}
+.ocProgressStep:not(:last-child)::after{position:absolute;top:7px;left:calc(50% + 10px);right:calc(-50% + 10px);height:2px;background:var(--line);content:""}
+.ocProgressDot{z-index:1;width:14px;height:14px;border:2px solid var(--line);border-radius:50%;background:var(--card)}
+.ocProgressStep.is-complete{color:var(--ink);font-weight:700}
+.ocProgressStep.is-complete .ocProgressDot{border-color:var(--status-success,#27845B);background:var(--status-success,#27845B)}
+.ocProgressStep.is-complete::after{background:var(--status-success,#27845B)}
+.ocProgressStep.is-current{color:var(--flame,#C03B2A);font-weight:900}
+.ocProgressStep.is-current .ocProgressDot{border:3px solid var(--flame,#C03B2A);background:var(--card);box-shadow:0 0 0 3px color-mix(in srgb,var(--flame,#C03B2A) 16%,transparent)}
+.ocNextStep{display:flex;flex:1 1 100%;min-width:0;flex-direction:column;gap:5px}
+.ocNextHint{font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--soft)}
+.ocNextAction{width:100%;min-height:48px;padding:10px 14px;font-size:15px;font-weight:900;line-height:1.2}
+#ordersList .orderCard.is-new-arrival .ocNextAction{min-height:54px;font-size:16px;box-shadow:0 5px 16px rgba(192,59,42,.28)}
+#ordersList .ocActs{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#ordersList .ocActs .ocNextStep{flex:1 1 100%}
+#ordersList .ocActs>[data-os="cancel"]{min-height:38px}
+@media(max-width:420px){
+  .ocProgress{gap:2px}
+  .ocProgressStep{font-size:9px}
+  .ocProgressLabel{overflow-wrap:anywhere}
+  .ocNextAction{min-height:50px}
+}
+@media(prefers-reduced-motion:no-preference){
+  #ordersList .orderCard.is-new-arrival{animation:dispatcherNewOrderIn .38s ease-out both}
+}
+@keyframes dispatcherNewOrderIn{0%{transform:translateY(8px);box-shadow:0 0 0 0 rgba(192,59,42,0)}100%{transform:translateY(0);box-shadow:0 8px 24px rgba(192,59,42,.2)}}
+@media(prefers-reduced-motion:reduce){
+  #ordersList .orderCard.is-new-arrival{animation:none}
+}
