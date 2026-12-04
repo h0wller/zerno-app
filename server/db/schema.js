@@ -269,6 +269,30 @@ CREATE TABLE IF NOT EXISTS fcm(
       ON order_review_attempts(review_id, attempt_no DESC);
   `);
 
+  /* Перевод карты лояльности с 10 на 9 оплаченных штампов.
+     Исторические профили с уже собранными 9 штампами получают обещанный бесплатный кофе
+     один раз; повторный запуск защищён маркером в meta. */
+  if (!db.prepare("SELECT 1 FROM meta WHERE key='loyalty_nine_stamp_reward_v1'").get()) {
+    const migrateLoyalty = db.transaction(() => {
+      const rows = db.prepare('SELECT id, stamps FROM customers WHERE stamps>=9').all();
+      const update = db.prepare('UPDATE customers SET stamps=?, free=free+? WHERE id=? AND stamps=?');
+      const history = db.prepare('INSERT INTO history(cid,ts,a,by) VALUES(?,?,?,?)');
+      const ts = new Date().toISOString();
+      for (const row of rows) {
+        const previousStamps = Number(row.stamps) || 0;
+        const rewards = Math.floor(previousStamps / 9);
+        const remainder = previousStamps % 9;
+        if (rewards <= 0) continue;
+        const result = update.run(remainder, rewards, row.id, previousStamps);
+        if (result.changes) {
+          history.run(row.id, ts, '🎁 Переход на карту 9/9: бесплатный кофе начислен ×' + rewards, 'Система');
+        }
+      }
+      db.prepare("INSERT INTO meta(key,value) VALUES('loyalty_nine_stamp_reward_v1',?)").run(ts);
+    });
+    migrateLoyalty();
+  }
+
   /* ── Бэкфилл bonus_grants только для профилей с признаками уже использованного бонуса ──
      Нельзя помечать все профили: это блокирует приветственный бонус у неактивированных гостей.
      Для signup/qr достаточно одного из признаков использования профиля; install не блокируем
