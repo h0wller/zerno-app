@@ -48,17 +48,17 @@ const cfgWelcome = () => setBonusConfig({
   days: 30,
   kinds: {
     signup: { coffee: 9, freeFirstDelivery: 1 },
-    qr: { coffee: 10, freeFirstDelivery: 1 },
+    qr: { coffee: 9, freeFirstDelivery: 1 },
     install: { coffee: 0 },
   },
 });
 const cfgStampsOnly = () => setBonusConfig({
   days: 30,
-  kinds: { signup: { coffee: 10 }, qr: { coffee: 3 }, install: { coffee: 3 } },
+  kinds: { signup: { coffee: 9 }, qr: { coffee: 3 }, install: { coffee: 3 } },
 });
 cfgWelcome();
 
-test('splitStamps: 10 штампов складываются в подарок, остаток на карте', () => {
+test('splitStamps: 9 штампов складываются в подарок, остаток на карте', () => {
   assert.deepEqual(splitStamps(0, 0, 9), { stamps: 0, free: 1, addedFree: 1, gotFree: true });
   assert.deepEqual(splitStamps(7, 0, 9), { stamps: 7, free: 1, addedFree: 1, gotFree: true });
   assert.deepEqual(splitStamps(0, 2, 25), { stamps: 7, free: 4, addedFree: 2, gotFree: true });
@@ -69,7 +69,7 @@ test('splitStamps: 10 штампов складываются в подарок,
   assert.deepEqual(splitStamps(-3, -1, -8), { stamps: 0, free: 0, addedFree: 0, gotFree: false });
 });
 
-test('grantStamps: один UPDATE, одна запись в истории, cups не трогает, подарок при 10', () => {
+test('grantStamps: один UPDATE, одна запись в истории, cups не трогает, подарок при 9', () => {
   const id = makeCustomer({ stamps: 4 });
   const r = grantStamps(id, 5, 'Тест');
   assert.equal(r.ten, true);
@@ -219,7 +219,7 @@ test('grantBonus: профиль с активностью не считаетс
     assert.deepEqual(grants(id), []);
     assert.equal(hist(id).length, 0);
   }
-  // install не привязан к «новичку»: 3 штампа, подарка нет (3 < 10)
+  // install не привязан к «новичку»: 3 штампа, подарка нет (3 < 9)
   const id = makeCustomer({ cups: 4 });
   const r = grantBonus(id, 'install');
   assert.ok(r);
