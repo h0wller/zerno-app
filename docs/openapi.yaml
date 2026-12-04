@@ -47,7 +47,7 @@ components:
       type: object
       description: Бонус одного вида для кофейни и доставки
       properties:
-        coffee: { type: integer, minimum: 0, maximum: 10, description: "Штампы в кофейне" }
+        coffee: { type: integer, minimum: 0, maximum: 9, description: "Оплаченные штампы до бесплатного кофе" }
         delivery: { type: integer, minimum: 0, maximum: 5000, description: "Скидка ₽ в доставке" }
     Customer:
       type: object
@@ -56,7 +56,7 @@ components:
         id:          { type: string, description: 'Идентификатор профиля; сервер генерирует u + 10 hex-символов' }
         name:        { type: string, maxLength: 24 }
         phone:       { type: string }
-        stamps:      { type: integer, minimum: 0, maximum: 10 }
+        stamps:      { type: integer, minimum: 0, maximum: 9 }
         free:        { type: integer, minimum: 0 }
         cups:        { type: integer, minimum: 0 }
         qr:          { type: string, description: 'Код Z-XXXXXX' }
@@ -1212,6 +1212,7 @@ paths:
     post:
       tags: [Orders]
       summary: Изменить статус заказа
+      description: 'Допускается только следующий этап: доставка new → accept → cook → way → done; самовывоз new → accept → cook → done. Из активных статусов также доступна отмена. Пропуск этапа возвращает 409.'
       security: [{ BearerAuth: [] }]
       x-authorization:
         guard: dispatchGuard
@@ -2371,7 +2372,7 @@ paths:
     get:
       tags: [Admin]
       summary: Настройки бонусов (регистрация, регистрация по QR, установка приложения)
-      description: "Для каждого вида отдельно: штампы в кофейне (0–10) и скидка ₽ в доставке (0–5000) по одноразовому промокоду. 0 — выключено."
+      description: "Для каждого вида отдельно: штампы в кофейне (0–9 оплаченных штампов) и скидка ₽ в доставке (0–5000) по одноразовому промокоду. 0 — выключено."
       security: [{ BearerAuth: [] }]
       responses:
         '200': { description: OK }
