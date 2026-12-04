@@ -347,7 +347,7 @@ test('visual audit: coffee profile loyalty without duplicate progress UI at 390p
   await help.locator('summary').click();
   await expect(help).toHaveAttribute('open', '');
   await expect(help.locator('.profile-loyalty-help-content')).toBeVisible();
-  await expect(help).toContainText('10 штампов — бесплатный кофе');
+  await expect(help).toContainText('9 штампов — бесплатный кофе');
   await expect(help.getByRole('link', { name: 'Telegram-бота' })).toHaveCount(0);
   await page.screenshot({
     path: path.join(OUT, 'COFFEE-PROFILE-LOYALTY-390-EXPANDED.png'),
