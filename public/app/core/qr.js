@@ -98,7 +98,7 @@ function openQRFull() {
     const fullCv = document.getElementById('qrFull');
     if (fullCv) drawQR(fullCv, me.qr || 'guest');
     $('#qrName').textContent = me.name || 'Гость';
-    $('#qrMeta').textContent = `${me.phone || ''} · штампов: ${me.stamps || 0} из 10` + (me.free ? ` · 🎁 подарок: ${me.free}` : '');
+    $('#qrMeta').textContent = `${me.phone || ''} · штампов: ${me.stamps || 0} из 9` + (me.free ? ` · 🎁 подарок: ${me.free}` : '');
     $('#qrModal').classList.add('show');
     syncOverlay();
     requestScreenWakeLock();
