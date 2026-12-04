@@ -111,8 +111,8 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), бейджи, поллинг треда | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
-| `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), бар подсказок `#chatHintsBar`, создание и выбор `#supportChooseOverlay` для `support=choose`, fetch-контракт чата: Bearer владельца или `X-Chat-Access-Token` анонимного треда; вызов сотрудника предлагается только при активной пользовательской сессии | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay` |
+| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), список обращений и 10-секундный таймер обновления счётчиков | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
+| `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), `#chatHintsBar`, `#supportChooseOverlay`, fetch-контракт чата, брендовые счётчики непрочитанных обращений и визуально-звуковые сигналы для кассы/диспетчера | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay`, `window.updateStaffBadge` |
 | `core/chat-head.js` | Стабильные классы шапки чата (`.chatHead`/`.chName`) | — |
 | `core/chat-state.js` | Мост контекста чата (`window.chatState`); views.js держит дубль `__fvChatState` для легаси | `window.chatState` |
 
