@@ -285,7 +285,7 @@ CREATE TABLE IF NOT EXISTS fcm(
         if (rewards <= 0) continue;
         const result = update.run(remainder, rewards, row.id, previousStamps);
         if (result.changes) {
-          history.run(row.id, ts, '🎁 Переход на карту 9/9: бесплатный кофе начислен ×' + rewards, 'Система');
+          history.run(row.id, ts, '🎁 Переход на карту 9/9: 9 штампов — бесплатный кофе начислен ×' + rewards, 'Система');
         }
       }
       db.prepare("INSERT INTO meta(key,value) VALUES('loyalty_nine_stamp_reward_v1',?)").run(ts);
