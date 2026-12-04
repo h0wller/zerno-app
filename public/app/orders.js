@@ -1,6 +1,6 @@
 /* public/app/orders.js — dispatcher queue, order age and attention cues */
 
-import { getOrderReminderState } from './core/order-reminder-policy.js';
+import { getOrderReminderState, shouldRepeatOrderSiren } from './core/order-reminder-policy.js';
 
 (function attachDispatchStylesheet() {
   if (document.getElementById('dispatchOrdersStyles')) return;
@@ -14,7 +14,6 @@ import { getOrderReminderState } from './core/order-reminder-policy.js';
 
 const DISPATCH_PREFS_KEY = 'zt_dispatch_reminder_prefs';
 const DISPATCH_KNOWN_KEY = 'zt_dispatch_known_order_ids';
-const DISPATCH_ALERTED_KEY = 'zt_dispatch_alerted_stages';
 const DEFAULT_DISPATCH_PREFS = Object.freeze({ sound: true, visual: true, volume: 0.65, intensity: 2 });
 let dispatchPrefs = loadDispatchPrefs();
 let audioContext = null;
@@ -22,7 +21,7 @@ let pendingDispatchTone = null;
 let dispatchBaselineReady = false;
 let lastRenderedOrders = null;
 const dispatchKnownOrderIds = new Set(readStoredIds(DISPATCH_KNOWN_KEY));
-const dispatchAlertedStageIds = new Set(readStoredIds(DISPATCH_ALERTED_KEY));
+const dispatchSirenLastAt = new Map();
 const dispatchFreshOrderIds = new Set();
 
 function rememberDispatchId(set, id) {
@@ -66,10 +65,12 @@ function syncDispatchControls() {
   if (intensity) intensity.value = String(dispatchPrefs.intensity);
 }
 
+function isDispatcherRole() {
+  return String(window.me?.role || '') === 'dispatch';
+}
+
 function isDispatchScreenActive() {
-  return window.mode === 'orders' &&
-    window.me &&
-    ['cashier', 'dispatch', 'admin'].includes(String(window.me.role || ''));
+  return window.mode === 'orders' && isDispatcherRole();
 }
 
 async function unlockDispatchAudio(flushPending = true) {
@@ -95,21 +96,29 @@ document.addEventListener('pointerdown', unlockDispatchAudio, { capture: true, p
 document.addEventListener('keydown', unlockDispatchAudio, { capture: true });
 
 function playDispatchTone(kind) {
-  if (!dispatchPrefs.sound || !audioContext || audioContext.state !== 'running' || document.hidden) return false;
+  if (!dispatchPrefs.sound || !isDispatchScreenActive() || !audioContext || audioContext.state !== 'running' || document.hidden) return false;
   try {
     const now = audioContext.currentTime;
     const isNewOrder = kind === 'new';
-    const notes = isNewOrder
-      ? [{ hz: 880, at: 0 }, { hz: 660, at: 0.18 }, { hz: 1046, at: 0.36 }]
-      : [{ hz: 520, at: 0 }];
+    const isSiren = kind === 'siren';
+    const notes = isSiren
+      ? [
+          { hz: 640, at: 0 }, { hz: 980, at: 0.34 },
+          { hz: 640, at: 0.68 }, { hz: 980, at: 1.02 },
+          { hz: 640, at: 1.36 }, { hz: 980, at: 1.70 },
+        ]
+      : isNewOrder
+        ? [{ hz: 880, at: 0 }, { hz: 660, at: 0.18 }, { hz: 1046, at: 0.36 }]
+        : [{ hz: 520, at: 0 }];
     for (const note of notes) {
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
-      const duration = isNewOrder ? 0.22 : 0.26;
+      const duration = isSiren ? 0.30 : isNewOrder ? 0.22 : 0.26;
+      const volume = dispatchPrefs.volume * (isSiren ? 0.78 : isNewOrder ? 0.42 : 0.18);
       oscillator.type = 'sine';
       oscillator.frequency.value = note.hz;
       gain.gain.setValueAtTime(0.0001, now + note.at);
-      gain.gain.linearRampToValueAtTime(dispatchPrefs.volume * (isNewOrder ? 0.42 : 0.18), now + note.at + 0.03);
+      gain.gain.linearRampToValueAtTime(volume, now + note.at + 0.03);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + duration);
       oscillator.connect(gain);
       gain.connect(audioContext.destination);
@@ -123,6 +132,7 @@ function playDispatchTone(kind) {
 }
 
 function scheduleDispatchTone(kind) {
+  if (!isDispatchScreenActive()) return false;
   if (playDispatchTone(kind)) return true;
   const AudioCtor = window.AudioContext || window.webkitAudioContext;
   if (!dispatchPrefs.sound || document.hidden || !AudioCtor) return false;
@@ -171,27 +181,40 @@ function processNewOrderSignals(list) {
 
   currentIds.forEach(id => rememberDispatchId(dispatchKnownOrderIds, id));
   if (fresh.length) {
-    fresh.forEach(order => dispatchFreshOrderIds.add(String(order.id)));
+    if (isDispatcherRole()) {
+      fresh.forEach(order => dispatchFreshOrderIds.add(String(order.id)));
+      toast(fresh.length === 1 ? 'Новый заказ #' + fresh[0].no : 'Новых заказов: ' + fresh.length, '🍕');
+      scheduleDispatchTone('new');
+    }
     writeStoredIds(DISPATCH_KNOWN_KEY, [...dispatchKnownOrderIds]);
-    toast(fresh.length === 1 ? 'Новый заказ #' + fresh[0].no : 'Новых заказов: ' + fresh.length, '🍕');
-    scheduleDispatchTone('new');
   } else if (currentIds.length) {
     writeStoredIds(DISPATCH_KNOWN_KEY, [...dispatchKnownOrderIds]);
   }
 }
 
-function processOverdueSignals(list) {
-  if (!dispatchPrefs.sound) return;
-  let sounded = false;
-  for (const order of list) {
-    const state = getOrderReminderState(order, Date.now(), dispatchPrefs.intensity);
+function processOverdueSignals(list, now = Date.now()) {
+  if (!dispatchPrefs.sound || !isDispatchScreenActive()) return;
+  const overdue = [];
+  for (const order of list || []) {
+    const state = getOrderReminderState(order, now, dispatchPrefs.intensity);
     if (!state || !['overdue', 'critical'].includes(state.level)) continue;
-    const key = String(order.id) + ':' + order.status;
-    if (dispatchAlertedStageIds.has(key)) continue;
-    if (!sounded && scheduleDispatchTone('reminder')) sounded = true;
-    if (sounded) rememberDispatchId(dispatchAlertedStageIds, key);
+    const key = String(order.id) + ':' + order.status + ':' + state.startsAt;
+    if (shouldRepeatOrderSiren(dispatchSirenLastAt.get(key), now)) overdue.push(key);
   }
-  if (dispatchAlertedStageIds.size) writeStoredIds(DISPATCH_ALERTED_KEY, [...dispatchAlertedStageIds]);
+
+  // One siren covers the current overdue queue; each overdue stage is then
+  // silenced for one minute, but keeps escalating until its status advances.
+  if (overdue.length && scheduleDispatchTone('siren')) {
+    overdue.forEach(key => dispatchSirenLastAt.set(key, now));
+  }
+
+  const activeKeys = new Set((list || []).map(order => {
+    const state = getOrderReminderState(order, now, dispatchPrefs.intensity);
+    return state ? String(order.id) + ':' + order.status + ':' + state.startsAt : null;
+  }).filter(Boolean));
+  dispatchSirenLastAt.forEach((_value, key) => {
+    if (!activeKeys.has(key)) dispatchSirenLastAt.delete(key);
+  });
 }
 
 function renderDispatchAttention(list) {
@@ -199,6 +222,11 @@ function renderDispatchAttention(list) {
   const countNode = document.getElementById('dispatchAttentionCount');
   const detailNode = document.getElementById('dispatchAttentionDetail');
   if (!host || !countNode || !detailNode) return;
+  if (!isDispatchScreenActive()) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
   const states = list.map(order => ({
     order,
     reminder: getOrderReminderState(order, Date.now(), dispatchPrefs.intensity),
@@ -302,7 +330,7 @@ function orderStatusProgress(o) {
 }
 
 function orderCard(o, includeDate = false) {
-  const reminder = includeDate ? null : getOrderReminderState(o, Date.now(), dispatchPrefs.intensity);
+  const reminder = includeDate || !isDispatcherRole() ? null : getOrderReminderState(o, Date.now(), dispatchPrefs.intensity);
   const reminderLevel = dispatchPrefs.visual && reminder ? reminder.level : 'normal';
   const ageText = reminder?.level === 'scheduled'
     ? 'Напоминания с начала слота · через ' + formatElapsed(reminder.remainingMs)
@@ -326,7 +354,14 @@ function orderCard(o, includeDate = false) {
     done: o.method === 'pickup' ? '✅ Заказ выдан гостю' : '🏁 Подтвердить доставку',
   };
   const isTerminal = o.status === 'cancel' || o.status === 'done';
-  const isFresh = !includeDate && o.status === 'new' && dispatchFreshOrderIds.has(String(o.id));
+  const isFresh = !includeDate && isDispatcherRole() && o.status === 'new' && dispatchFreshOrderIds.has(String(o.id));
+  const nextActionAttention = !dispatchPrefs.visual ? ''
+    : reminder?.level === 'critical' ? ' is-critical'
+    : reminder?.level === 'overdue' ? ' is-overdue'
+    : reminder?.level === 'soon' ? ' is-soon' : '';
+  const nextActionHint = reminder?.level === 'critical' || reminder?.level === 'overdue'
+    ? 'ПРОСРОЧЕНО · НАЖАТЬ СЕЙЧАС'
+    : reminder?.level === 'soon' ? 'СРОК СКОРО ИСТЕКАЕТ' : 'Следующий обязательный шаг';
 
   // Рендер позиций заказа с вложенными модификаторами для кухни и диспетчера.
   var items = (o.items || []).map(function(i) {
@@ -374,7 +409,7 @@ function orderCard(o, includeDate = false) {
       (o.fee ? ' · доставка ' + fmt(o.fee) : '') + '</div>' +
     (o.comment ? '<div class="ocComment">💬 ' + esc(o.comment) + '</div>' : '') +
     '<div class="ocActs">' + (isTerminal ? '' : next.map(function(stage) {
-      return '<div class="ocNextStep"><span class="ocNextHint">Следующий обязательный шаг</span><button type="button" class="btn fire ocNextAction" data-os="' + stage + '">' + actionLabels[stage] + '</button></div>';
+      return '<div class="ocNextStep"><span class="ocNextHint">' + nextActionHint + '</span><button type="button" class="btn fire ocNextAction' + nextActionAttention + '" data-os="' + stage + '" aria-label="' + (nextActionAttention ? 'Срочно: ' : '') + actionLabels[stage] + '">' + actionLabels[stage] + '</button></div>';
     }).join('') +
     '<button type="button" class="btn ghost danger" data-os="cancel">❌ Отменить заказ</button>') + '</div>' +
     (isTerminal ? '' :
@@ -421,6 +456,14 @@ document.addEventListener('click', async function (e) {
 }, true);
 
 $('#ordersRefresh').onclick = () => renderOrders();
+
+// The stage clock runs independently from network polling so a stable order
+// still escalates at its deadline without waiting for another server change.
+setInterval(() => {
+  if (!isDispatchScreenActive() || !Array.isArray(lastRenderedOrders)) return;
+  processOverdueSignals(lastRenderedOrders);
+  rerenderDispatchVisuals();
+}, 15_000);
 
 
 /* ── История заказов диспетчера: запрос только после явного поиска ── */
