@@ -27,9 +27,12 @@ test('delivery support messages reach dispatcher and admin, while loud cues stay
 });
 
 test('staff push clearly identifies the matching brand and clips message text', () => {
-  const delivery = formatStaffChatNotification('delivery', 'Где мой заказ?');
+  const delivery = formatStaffChatNotification('delivery', 'Где мой заказ?', { urgent: true });
   assert.match(delivery.title, /ПЯТНИЦА/);
   assert.match(delivery.title, /НОВОЕ СООБЩЕНИЕ/);
+  const adminDelivery = formatStaffChatNotification('delivery', 'Где мой заказ?');
+  assert.match(adminDelivery.title, /Гость написал/);
+  assert.doesNotMatch(adminDelivery.title, /НОВОЕ СООБЩЕНИЕ/);
   assert.match(delivery.text, /Где мой заказ/);
 
   const coffee = formatStaffChatNotification('coffee', 'Когда работает кофейня?');
