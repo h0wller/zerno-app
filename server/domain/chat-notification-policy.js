@@ -8,7 +8,7 @@ export function shouldNotifyStaffForGuestMessage({
 }
 
 export function staffRolesForChatContext(context) {
-  if (context === 'delivery') return ['dispatch'];
+  if (context === 'delivery') return ['dispatch', 'admin'];
   if (context === 'coffee') return ['cashier', 'admin'];
   return [];
 }
