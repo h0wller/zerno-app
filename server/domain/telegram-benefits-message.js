@@ -19,7 +19,7 @@ export function formatTelegramBenefitsMessage({ customer, freeDeliveryCode, deli
 
   return [
     '☕ <b>«…и кофе»</b>',
-    'Карта: <b>' + stamps + '/10</b> штампов; бесплатных кофе: <b>' + freeCoffee + '</b>.',
+    'Карта: <b>' + stamps + '/9</b> штампов; бесплатных кофе: <b>' + freeCoffee + '</b>.',
     coffeeGift,
     '',
     '🍕 <b>«Пятница»</b>',
