@@ -17,7 +17,7 @@ export function formatStaffChatNotification(context, messageText) {
   const brand = context === 'delivery' ? '🍕 ПЯТНИЦА' : '☕ …и кофе';
   const text = ('Гость: ' + String(messageText || '').trim()).slice(0, 200);
   return {
-    title: brand + ' · НОВОЕ СООБЩЕНИЕ',
+    title: context === 'delivery' ? brand + ' · НОВОЕ СООБЩЕНИЕ' : brand + ' · Гость написал',
     text,
   };
 }
