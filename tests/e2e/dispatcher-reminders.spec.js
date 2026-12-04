@@ -146,7 +146,7 @@ test('dispatcher sees animated next-action button in the 30-to-120-minute cookin
   }, { token: staffSession.token, role: staffSession.customer.role });
 
   const orders = [
-    order('new-arrival-visual', 920, 'new', 0),
+    order('new-arrival-visual', 920, 'new', 1),
     order('five-minute-overdue-visual', 921, 'new', 6),
     order('large-cooking-visual', 922, 'cook', 110, {
       items: [{ qty: 10, name: 'Пицца', modifiers: [] }],
