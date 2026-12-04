@@ -40,7 +40,7 @@ export function grant(cid, by) {
   } else if (f.stamps === LOYALTY_STAMP_GOAL - 1) {
     sendPush(
       cid,
-      { title: '🔥 Осталась одна чашка до подарка!', text: `${stampBar(f.stamps, LOYALTY_STAMP_GOAL)} ${f.stamps}/${LOYALTY_STAMP_GOAL}\n\nУ вас ${f.stamps} из ${LOYALTY_STAMP_GOAL} оплаченных штампов. Следующий, 10-й кофе — бесплатно! Ждём вас у моря 🌊` },
+      { title: '🔥 Ещё один оплаченный кофе до подарка!', text: `${stampBar(f.stamps, LOYALTY_STAMP_GOAL)} ${f.stamps}/${LOYALTY_STAMP_GOAL}\n\nДо бесплатного кофе осталось 2 кофе: ещё один оплаченный кофе со штампом, затем 10-й кофе — за наш счёт! 🌊` },
       bonusKb
     );
   } else {
@@ -52,7 +52,7 @@ export function grant(cid, by) {
       bonusKb
     );
   }
-  return { customer: cust(f), ten, msg: ten ? '10-й штамп! Начислен бесплатный кофе' : `+1 штамп → ${f.stamps} из ${LOYALTY_STAMP_GOAL}` };
+  return { customer: cust(f), ten, msg: ten ? '10-й кофе — бесплатный подарок начислен' : `+1 штамп → ${f.stamps} из ${LOYALTY_STAMP_GOAL}` };
   
 }
 /**
