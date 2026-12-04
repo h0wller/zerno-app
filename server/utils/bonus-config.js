@@ -11,13 +11,13 @@ export const DEFAULT_BONUS_CFG = {
   kinds: {
     // Регистрация: 10 штампов (карта кофейни = 1 напиток) и первая доставка бесплатно.
     // QR-регистрация получает то же самое: гость по QR не должен получать меньше обычного.
-    signup: { coffee: 10, delivery: 0, freeFirstDelivery: 1 },
-    qr: { coffee: 10, delivery: 0, freeFirstDelivery: 1 },
+    signup: { coffee: 9, delivery: 0, freeFirstDelivery: 1 },
+    qr: { coffee: 9, delivery: 0, freeFirstDelivery: 1 },
     install: { coffee: 0, delivery: 0, freeFirstDelivery: 0 },
   },
 };
 
-export const LIMITS = { coffee: [0, 10], delivery: [0, 5000], days: [1, 365], freeFirstDelivery: [0, 1] };
+export const LIMITS = { coffee: [0, 9], delivery: [0, 5000], days: [1, 365], freeFirstDelivery: [0, 1] };
 
 const clampInt = (v, [min, max], fallback) => {
   const n = parseInt(v, 10);
@@ -51,7 +51,13 @@ export function cleanBonusConfig(input = {}) {
 export function mergeBonusConfig(saved = {}) {
   const kinds = {};
   for (const k of BONUS_KINDS) {
-    kinds[k] = { ...DEFAULT_BONUS_CFG.kinds[k], ...((saved.kinds || {})[k] || {}) };
+    const source = (saved.kinds || {})[k] || {};
+    const defaults = DEFAULT_BONUS_CFG.kinds[k];
+    kinds[k] = {
+      coffee: clampInt(source.coffee, LIMITS.coffee, defaults.coffee),
+      delivery: clampInt(source.delivery, LIMITS.delivery, defaults.delivery),
+      freeFirstDelivery: clampInt(source.freeFirstDelivery, LIMITS.freeFirstDelivery, defaults.freeFirstDelivery),
+    };
   }
   const days = clampInt(saved.days, LIMITS.days, DEFAULT_BONUS_DAYS);
   return { days, kinds };
