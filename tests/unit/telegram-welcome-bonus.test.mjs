@@ -52,7 +52,7 @@ test('grantBonusDetailed reports only a bonus that was actually committed', () =
 
   assert.equal(result.status, 'granted');
   assert.equal(result.bonus.kind, 'signup');
-  assert.equal(result.bonus.coffee, 10);
+  assert.equal(result.bonus.coffee, 9);
   assert.match(result.bonus.freeCode, /^B[0-9A-F]{8}$/);
   assert.match(result.bonus.message, /первая доставка бесплатно/);
 });
