@@ -5,8 +5,9 @@ var foundRefreshing = false;
 
 function dotsHTML(u, last) {
   let h = '';
-  for (let i = 0; i < 10; i++)
+  for (let i = 0; i < 9; i++)
     h += `<span class="cdot ${i < u.stamps ? 'f' : ''} ${i === last ? 'last' : ''}">${i < u.stamps ? stampIcon(i) : ''}</span>`;
+  h += '<span class="cdot cdot-gift" aria-label="Десятый кофе бесплатно">🎁</span>';
   return h;
 }
 
@@ -22,13 +23,16 @@ function showCust(u, last = null) {
   $('#custName').textContent = u.name;
   $('#custPhone').textContent = u.phone + ' · профиль по номеру';
   $('#custDots').innerHTML = dotsHTML(u, last);
-  $('#custNote').textContent = `Штампов: ${u.stamps} из 10` + (u.free ? ` · бесплатных кофе: ${u.free}` : '');
+  $('#custNote').textContent = `Штампов: ${u.stamps} из 9` + (u.free ? ` · бесплатных кофе: ${u.free}` : '');
   const fb = $('#custFree');
   if (fb) { fb.hidden = u.free < 1; const fn = $('#custFreeN'); if (fn) fn.textContent = u.free; }
   $('#custHist').innerHTML = (u.history || []).map(hrow).join('') || '<div class="hmini">История пуста</div>';
-  $('#giveStampBtn').textContent = u.stamps === 9
-    ? '☕ Пробить 10-й штамп → кофе в подарок'
-    : `🫘 Пробить штамп · будет ${u.stamps + 1} из 10`;
+  $('#giveStampBtn').disabled = Number(u.stamps) >= 9;
+  $('#giveStampBtn').textContent = u.stamps >= 9
+    ? '🎁 Бесплатный кофе уже доступен'
+    : u.stamps === 8
+      ? '☕ Пробить 9-й штамп → 10-й кофе в подарок'
+      : `🫘 Пробить штамп · будет ${u.stamps + 1} из 9`;
   $('#redeemBtn').hidden = !(Number(u.free) > 0);
   renderBonus();
 }

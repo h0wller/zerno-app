@@ -223,6 +223,13 @@ button.cta,
 .cdot.last{
   animation: stampin 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
+.cdot.cdot-gift{
+  border: 1px solid var(--status-success, var(--line));
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+}
 .cust .acts{
   display: flex;
   flex-direction: column;

@@ -5,7 +5,7 @@
 //   install — установка приложения на телефон
 // Доставка: скидка ₽ (delivery) и/или флаг freeFirstDelivery — одноразовый код kind='freeship' (fee = 0).
 // Настройки лежат в meta.bonus_cfg; умолчания — в server/utils/bonus-config.js
-// (регистрация и регистрация по QR: 10 штампов = напиток + первая доставка бесплатно).
+// (регистрация и регистрация по QR: 9 штампов = напиток + первая доставка бесплатно).
 // Каждый вид бонуса начисляется гостю один раз (таблица bonus_grants) и только подтверждённому профилю.
 // signup и qr — это ОДИН приветственный бонус на два канала: получил по одному каналу, по второму уже нельзя.
 // Дополнительно signup/qr требуют «свежего» профиля — см. profileWasUsed(). install от новичка не зависит.
@@ -118,8 +118,8 @@ export function grantBonus(cid, kind, { notify = true } = {}) {
     if (k.coffee > 0) {
       const st = applyStamps(cid, k.coffee);
       if (st) {
-        logEv(st.name, `бонус «${BONUS_TITLES[kind]}»: +${k.coffee} штампов → ${st.stamps}/10`);
-        parts.push(k.coffee >= 10 ? 'приветственный напиток в кофейне (10 штампов)' : `+${k.coffee} штамп(а) в кофейне`);
+        logEv(st.name, `бонус «${BONUS_TITLES[kind]}»: +${k.coffee} штампов → ${st.stamps}/9`);
+        parts.push(k.coffee >= 9 ? 'приветственный кофе в кофейне (9 штампов)' : `+${k.coffee} штамп(а) в кофейне`);
       }
     }
 

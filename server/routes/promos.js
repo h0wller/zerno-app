@@ -58,7 +58,7 @@ promosRouter.post('/api/promo/redeem', userGuard, (req, res) => {
   if (result.status) return res.status(result.status).json({ error: result.error });
 
   const message = result.promo.kind === 'stamp'
-    ? `Промокод ${result.promo.code}: +${result.value} штамп(а). Сейчас ${result.currentStamps}/10.`
+    ? `Промокод ${result.promo.code}: +${result.value} штамп(а). Сейчас ${result.currentStamps}/9.`
     : `Промокод ${result.promo.code}: +${result.value} бесплатный кофе.`;
   sendPush(req.user.id, { title: '🎁 Промокод активирован', text: message }).catch(() => {});
 

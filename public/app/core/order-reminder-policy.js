@@ -1,15 +1,59 @@
+export const ORDER_REMINDER_SIREN_REPEAT_MS = 60 * 1_000;
+
+export function shouldRepeatOrderSiren(lastSirenAt, nowValue = Date.now()) {
+  const now = Number(nowValue);
+  const last = Number(lastSirenAt);
+  return lastSirenAt === null || lastSirenAt === undefined || !Number.isFinite(now) || !Number.isFinite(last)
+    || now - last >= ORDER_REMINDER_SIREN_REPEAT_MS;
+}
+
 export const ORDER_REMINDER_THRESHOLDS_MS = Object.freeze({
-  new: 3 * 60_000,
+  new: 5 * 60_000,
   accept: 5 * 60_000,
-  cook: 25 * 60_000,
+  cook: 30 * 60_000,
   way: 45 * 60_000,
 });
+
+const COOKING_WORKLOAD_THRESHOLDS = Object.freeze([
+  { max: 2, minutes: 30 },
+  { max: 4, minutes: 45 },
+  { max: 6, minutes: 60 },
+  { max: 9, minutes: 90 },
+]);
 const KALININGRAD_OFFSET_MS = 2 * 60 * 60_000;
 const SLOT_PATTERN = /^(\d{2})\.(\d{2})\s*\|\s*(\d{2}):(\d{2})/;
 
 function parseTime(value) {
   const time = Date.parse(value || '');
   return Number.isFinite(time) ? time : null;
+}
+
+/**
+ * Estimates kitchen workload from quantity, distinct item lines and modifiers.
+ * The result is deliberately capped at two hours and never below thirty minutes.
+ */
+export function getOrderCookingThresholdMs(order) {
+  const items = Array.isArray(order?.items) ? order.items : [];
+  let totalQuantity = 0;
+  let modifierCount = 0;
+
+  for (const item of items) {
+    const quantity = Number(item?.qty);
+    totalQuantity += Number.isFinite(quantity) && quantity > 0
+      ? Math.min(50, Math.ceil(quantity))
+      : 1;
+    if (Array.isArray(item?.modifiers)) modifierCount += Math.min(20, item.modifiers.length);
+  }
+
+  const workload = Math.max(totalQuantity, items.length, 1) + Math.ceil(modifierCount / 2);
+  const match = COOKING_WORKLOAD_THRESHOLDS.find(step => workload <= step.max);
+  const minutes = match?.minutes ?? 120;
+  return minutes * 60_000;
+}
+
+export function getOrderStageThresholdMs(order) {
+  if (order?.status === 'cook') return getOrderCookingThresholdMs(order);
+  return ORDER_REMINDER_THRESHOLDS_MS[order?.status] ?? null;
 }
 
 function localYear(now) {
@@ -43,15 +87,18 @@ export function getOrderReminderState(order, nowValue = Date.now(), intensity = 
   const now = nowValue instanceof Date ? nowValue : new Date(nowValue);
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs) || !order || ['done', 'cancel'].includes(order.status)) return null;
-  const thresholdMs = ORDER_REMINDER_THRESHOLDS_MS[order.status];
+  const thresholdMs = getOrderStageThresholdMs(order);
   if (!thresholdMs) return null;
   const statusAt = parseTime(order.status_changed_at) ?? parseTime(order.updated) ?? parseTime(order.created);
   if (statusAt === null) return null;
 
   const slotStart = preorderStart(order, now);
   if (slotStart !== null && nowMs < slotStart) {
-    return { level: 'scheduled', elapsedMs: 0, thresholdMs, startsAt: Math.max(statusAt, slotStart),
-      remainingMs: slotStart - nowMs, slotStart };
+    const startsAt = Math.max(statusAt, slotStart);
+    return {
+      level: 'scheduled', elapsedMs: 0, thresholdMs, startsAt,
+      dueAt: startsAt + thresholdMs, remainingMs: slotStart - nowMs, slotStart,
+    };
   }
 
   const startsAt = Math.max(statusAt, slotStart ?? statusAt);
@@ -64,5 +111,10 @@ export function getOrderReminderState(order, nowValue = Date.now(), intensity = 
   if (ratio >= criticalRatio) level = 'critical';
   else if (ratio >= 1) level = 'overdue';
   else if (ratio >= soonRatio) level = 'soon';
-  return { level, elapsedMs, thresholdMs, startsAt, remainingMs: Math.max(0, thresholdMs - elapsedMs), slotStart };
+  return {
+    level, elapsedMs, thresholdMs, startsAt,
+    dueAt: startsAt + thresholdMs,
+    remainingMs: Math.max(0, thresholdMs - elapsedMs),
+    slotStart,
+  };
 }

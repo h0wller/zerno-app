@@ -311,7 +311,7 @@ test('visual audit: coffee profile loyalty without duplicate progress UI at 390p
   await expect(page.locator('#profileBox')).toBeVisible();
   await expect(page.locator('#profileCoffeeSection')).toBeVisible();
   await expect(page.locator('#bonusBox')).toBeVisible();
-  await expect(page.locator('#bonusCount')).toHaveText('6/10');
+  await expect(page.locator('#bonusCount')).toHaveText('6/9');
   await expect(page.locator('#stampGrid .stamp')).toHaveCount(10);
   await expect(page.locator('#freeSlot .freeCard')).toContainText('Бесплатный кофе ×1');
   await expect(page.locator('#profileCoffeeSection .profile-qr-access')).toBeVisible();
@@ -347,7 +347,7 @@ test('visual audit: coffee profile loyalty without duplicate progress UI at 390p
   await help.locator('summary').click();
   await expect(help).toHaveAttribute('open', '');
   await expect(help.locator('.profile-loyalty-help-content')).toBeVisible();
-  await expect(help).toContainText('10 штампов — бесплатный кофе');
+  await expect(help).toContainText('9 штампов — бесплатный кофе');
   await expect(help.getByRole('link', { name: 'Telegram-бота' })).toHaveCount(0);
   await page.screenshot({
     path: path.join(OUT, 'COFFEE-PROFILE-LOYALTY-390-EXPANDED.png'),

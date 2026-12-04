@@ -71,8 +71,8 @@
 | --- | --- | --- |
 | `order-tracking.js` | Модалка `#orderTrackModal`, state-specific delivery/pickup/cancel state, items/modifiers/gifts/fees/discounts/eta; перерисовка только при изменении данных | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
 | `core/order-reorder.js` | Чистое восстановление позиций заказа: выбранные варианты, модификаторы и ключи корзины; общий helper для deep link и tracking | `restoreOrderItems` (ESM export) |
-| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal` (поиск и постраничная история терминальных заказов), `#dispatchAttentionBar` (счётчик срочности, звуковые настройки и возраст этапов), подключение `ui/dispatch-orders.css`, обработчики статусов/задержек; «Активация гостей» (`loadPending`); инжект redeems в дашборд | `window.renderOrders`, `window.loadPending` |
-| `core/order-reminder-policy.js` | Чистая браузерная политика возраста этапов и временного исключения будущих предзаказов; используется только владельцем очереди `orders.js` | `getOrderReminderState`, `ORDER_REMINDER_THRESHOLDS_MS` |
+| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal`, `#dispatchAttentionBar` (срочность, звуковые настройки и возраст этапов только для роли dispatch), пятиминутный deadline принятия, повторная сирена и анимация следующей кнопки статуса; подключение `ui/dispatch-orders.css`; статусы/задержки; «Активация гостей» (`loadPending`); inject redeems в дашборд | `window.renderOrders`, `window.loadPending` |
+| `core/order-reminder-policy.js` | Чистая браузерная политика сроков этапов, workload-based cooking estimate, минутного repeat cadence сирены и исключения будущих предзаказов; runtime-потребитель — только `orders.js` | `getOrderReminderState`, `getOrderCookingThresholdMs`, `shouldRepeatOrderSiren`, `ORDER_REMINDER_THRESHOLDS_MS`, `ORDER_REMINDER_SIREN_REPEAT_MS` |
 | `live.js` | Fallback polling заказов (15 с) и профиля (45 с), быстрый refresh по `zpush`, pageshow/visibilitychange/focus | — |
 
 ## 6. Профиль, бонусы, QR, отзывы
@@ -111,8 +111,8 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), бейджи, поллинг треда | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
-| `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), бар подсказок `#chatHintsBar`, создание и выбор `#supportChooseOverlay` для `support=choose`, fetch-контракт чата: Bearer владельца или `X-Chat-Access-Token` анонимного треда; вызов сотрудника предлагается только при активной пользовательской сессии | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay` |
+| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), список обращений и 10-секундный таймер обновления счётчиков | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
+| `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), `#chatHintsBar`, `#supportChooseOverlay`, fetch-контракт чата, брендовые счётчики непрочитанных обращений и визуально-звуковые сигналы для кассы/диспетчера | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay`, `window.updateStaffBadge` |
 | `core/chat-head.js` | Стабильные классы шапки чата (`.chatHead`/`.chName`) | — |
 | `core/chat-state.js` | Мост контекста чата (`window.chatState`); views.js держит дубль `__fvChatState` для легаси | `window.chatState` |
 

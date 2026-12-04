@@ -428,6 +428,8 @@ jobs:
               await page.setViewportSize({ width: viewport.width, height: viewport.height });
               await enterStaff(page, 'dispatch', 'delivery');
               await expect(page.locator('#ordersList .orderCard')).toHaveCount(4);
+              await expect(page.locator('#toasts .toast')).toHaveCount(0, { timeout: 5000 });
+              await page.waitForTimeout(500);
               const path = join('artifacts/dispatcher-feedback-before', 'dispatcher-' + viewport.label + '.png');
               mkdirSync('artifacts/dispatcher-feedback-before', { recursive: true });
               await page.screenshot({ path, fullPage: false });
@@ -443,6 +445,8 @@ jobs:
                 await expect(page.locator('#dashModal')).toHaveClass(/show/);
                 await page.locator('#dashTabs [data-dtab="delivery"]').click();
                 await expect(page.locator('#dashOrders')).toBeVisible();
+                await expect(page.locator('#toasts .toast')).toHaveCount(0, { timeout: 5000 });
+                await page.waitForTimeout(500);
                 const path = join('artifacts/dispatcher-feedback-before',
                   'owner-' + brand + '-' + viewport.label + '.png');
                 mkdirSync('artifacts/dispatcher-feedback-before', { recursive: true });

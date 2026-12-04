@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getOrderReminderState, ORDER_REMINDER_THRESHOLDS_MS } from '../../public/app/core/order-reminder-policy.js';
+import { getOrderReminderState, getOrderCookingThresholdMs, shouldRepeatOrderSiren, ORDER_REMINDER_SIREN_REPEAT_MS, ORDER_REMINDER_THRESHOLDS_MS } from '../../public/app/core/order-reminder-policy.js';
 
 const NOW = new Date('2026-11-29T12:00:00.000Z');
 
@@ -22,13 +22,13 @@ test('reminder timer is based on the current status timestamp, not order creatio
 });
 
 test('status-specific thresholds escalate gradually without changing the order', () => {
-  const warning = getOrderReminderState(order({ updated: '2026-11-29T11:57:30.000Z' }), NOW);
-  const overdue = getOrderReminderState(order({ updated: '2026-11-29T11:56:59.000Z' }), NOW);
-  const critical = getOrderReminderState(order({ updated: '2026-11-29T11:52:00.000Z' }), NOW);
+  const warning = getOrderReminderState(order({ updated: '2026-11-29T11:56:00.000Z' }), NOW);
+  const overdue = getOrderReminderState(order({ updated: '2026-11-29T11:55:00.000Z' }), NOW);
+  const critical = getOrderReminderState(order({ updated: '2026-11-29T11:45:00.000Z' }), NOW);
   assert.equal(warning.level, 'soon');
   assert.equal(overdue.level, 'overdue');
   assert.equal(critical.level, 'critical');
-  assert.equal(ORDER_REMINDER_THRESHOLDS_MS.new, 3 * 60_000);
+  assert.equal(ORDER_REMINDER_THRESHOLDS_MS.new, 5 * 60_000);
 });
 
 test('delay changes do not reset status age when the explicit status timestamp is available', () => {
@@ -46,8 +46,83 @@ test('delay changes do not reset status age when the explicit status timestamp i
 
 test('each operational stage has its own threshold', () => {
   assert.equal(getOrderReminderState(order({ status: 'accept', updated: '2026-11-29T11:54:00.000Z' }), NOW).level, 'overdue');
-  assert.equal(getOrderReminderState(order({ status: 'cook', updated: '2026-11-29T11:40:00.000Z' }), NOW).level, 'soon');
+  assert.equal(getOrderReminderState(order({ status: 'cook', updated: '2026-11-29T11:35:00.000Z' }), NOW).level, 'soon');
   assert.equal(getOrderReminderState(order({ status: 'way', updated: '2026-11-29T11:24:00.000Z' }), NOW).level, 'soon');
+});
+
+
+test('new order must be accepted within five minutes', () => {
+  const beforeDeadline = getOrderReminderState(order({
+    created: '2026-11-29T11:55:01.000Z',
+    updated: '2026-11-29T11:55:01.000Z',
+  }), NOW);
+  const atDeadline = getOrderReminderState(order({
+    created: '2026-11-29T11:55:00.000Z',
+    updated: '2026-11-29T11:55:00.000Z',
+  }), NOW);
+
+  assert.equal(ORDER_REMINDER_THRESHOLDS_MS.new, 5 * 60_000);
+  assert.equal(beforeDeadline.level, 'soon');
+  assert.equal(beforeDeadline.remainingMs, 1_000);
+  assert.equal(atDeadline.level, 'overdue');
+  assert.equal(atDeadline.remainingMs, 0);
+});
+
+test('cooking time scales from thirty minutes to two hours by order workload', () => {
+  const cases = [
+    { items: [{ qty: 1, modifiers: [] }], minutes: 30 },
+    { items: [{ qty: 4, modifiers: [] }], minutes: 45 },
+    { items: [{ qty: 5, modifiers: [] }], minutes: 60 },
+    { items: [{ qty: 8, modifiers: [] }], minutes: 90 },
+    { items: [{ qty: 10, modifiers: [] }], minutes: 120 },
+  ];
+
+  for (const sample of cases) {
+    assert.equal(getOrderCookingThresholdMs({ items: sample.items }), sample.minutes * 60_000);
+  }
+});
+
+test('different item lines and modifiers count towards preparation workload', () => {
+  const orderWithManyLines = {
+    items: [
+      { qty: 1, modifiers: [] },
+      { qty: 1, modifiers: [] },
+      { qty: 1, modifiers: [] },
+    ],
+  };
+  const orderWithModifiers = {
+    items: [{ qty: 2, modifiers: [{}, {}, {}, {}] }],
+  };
+
+  assert.equal(getOrderCookingThresholdMs(orderWithManyLines), 45 * 60_000);
+  assert.equal(getOrderCookingThresholdMs(orderWithModifiers), 45 * 60_000);
+});
+
+test('cooking reminder uses the calculated order workload deadline', () => {
+  const largeOrder = order({
+    status: 'cook',
+    created: '2026-11-29T09:00:00.000Z',
+    updated: '2026-11-29T10:00:00.000Z',
+    status_changed_at: '2026-11-29T10:00:00.000Z',
+    items: [{ qty: 10, modifiers: [] }],
+  });
+
+  const beforeDeadline = getOrderReminderState(largeOrder, new Date('2026-11-29T11:59:59.000Z'));
+  const atDeadline = getOrderReminderState(largeOrder, new Date('2026-11-29T12:00:00.000Z'));
+
+  assert.equal(beforeDeadline.thresholdMs, 120 * 60_000);
+  assert.equal(beforeDeadline.level, 'soon');
+  assert.equal(atDeadline.level, 'overdue');
+});
+
+
+test('overdue dispatcher siren repeats once per minute until the stage changes', () => {
+  const startedAt = 10_000;
+
+  assert.equal(ORDER_REMINDER_SIREN_REPEAT_MS, 60_000);
+  assert.equal(shouldRepeatOrderSiren(null, startedAt), true);
+  assert.equal(shouldRepeatOrderSiren(startedAt, startedAt + 59_999), false);
+  assert.equal(shouldRepeatOrderSiren(startedAt, startedAt + 60_000), true);
 });
 
 test('future preorders do not become overdue before the start of their slot', () => {

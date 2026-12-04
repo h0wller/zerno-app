@@ -206,7 +206,7 @@
     if (/где вы|адрес|до скольки|часы работы|во сколько/.test(q))
       return "Мы у моря: п. Янтарный, Советская ул., 70г. Ежедневно май–сен 8:00–21:00, окт–апр 8:00–20:00 🌊";
     if (/штамп|бонус|карта гостя|10-й|десят/.test(q))
-      return "Каждый 10-й кофе — бесплатно: покажите кассиру QR из профиля, он начислит штамп. На 10-м штампе кофе в подарок 🎁";
+      return "Каждый 10-й кофе — бесплатно: за первые 9 покупок кассир начисляет штампы по QR. После 9-го штампа бесплатный кофе появится в профиле — покажите QR кассиру 🎁";
     if (/промокод/.test(q))
       return "Промокод вводится в «Бонусах» → «Есть промокод?» — штампы или подарок начислятся сразу.";
     return null;
@@ -485,6 +485,76 @@
     }
   };
 
+  var staffChatSeenUnread = new Map();
+  var staffChatUnreadBaselineReady = false;
+  var staffChatAudioContext = null;
+  var staffChatPendingTone = null;
+
+  function playStaffChatTone(context) {
+    if (document.hidden || me?.role !== 'dispatch' || context !== 'delivery') return;
+    if (!staffChatAudioContext || staffChatAudioContext.state !== "running") {
+      staffChatPendingTone = context;
+      return;
+    }
+    try {
+      var now = staffChatAudioContext.currentTime;
+      var notes = context === "delivery"
+        ? [{ hz: 620, at: 0 }, { hz: 930, at: 0.16 }, { hz: 1240, at: 0.32 }]
+        : [{ hz: 740, at: 0 }, { hz: 988, at: 0.18 }];
+      notes.forEach(function (note) {
+        var oscillator = staffChatAudioContext.createOscillator();
+        var gain = staffChatAudioContext.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = note.hz;
+        gain.gain.setValueAtTime(0.0001, now + note.at);
+        gain.gain.linearRampToValueAtTime(0.2, now + note.at + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + 0.2);
+        oscillator.connect(gain);
+        gain.connect(staffChatAudioContext.destination);
+        oscillator.start(now + note.at);
+        oscillator.stop(now + note.at + 0.22);
+      });
+    } catch (e) {}
+  }
+
+  async function unlockStaffChatAudio() {
+    if (me?.role !== 'dispatch') return;
+    var AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    try {
+      if (!staffChatAudioContext) staffChatAudioContext = new AudioCtor();
+      if (staffChatAudioContext.state === "suspended") await staffChatAudioContext.resume();
+      if (staffChatAudioContext.state === "running" && staffChatPendingTone) {
+        var pending = staffChatPendingTone;
+        staffChatPendingTone = null;
+        playStaffChatTone(pending);
+      }
+    } catch (e) {}
+  }
+
+  document.addEventListener("pointerdown", unlockStaffChatAudio, true);
+  document.addEventListener("keydown", unlockStaffChatAudio, true);
+
+  function signalIncomingStaffChat(context, count) {
+    if (me?.role !== "dispatch" || context !== "delivery") return;
+    var brandName = "Пятница";
+    var button = document.getElementById("chatsToggleD");
+    if (button) {
+      button.dataset.chatBrand = context;
+      button.setAttribute("aria-live", "assertive");
+      button.setAttribute("aria-label", "Новое сообщение от гостя · " + brandName);
+      button.classList.add("chat-needs-attention");
+      button.classList.remove("chat-new-signal");
+      void button.offsetWidth;
+      button.classList.add("chat-new-signal");
+      window.setTimeout(function () { button.classList.remove("chat-new-signal"); }, 1600);
+    }
+    if (typeof window.toast === "function") {
+      window.toast("Новое сообщение · " + brandName + (count > 1 ? " · " + count : ""), "🍕");
+    }
+    playStaffChatTone(context);
+  }
+
   window.updateStaffBadge = async function () {
     if (!me || !["admin", "cashier", "dispatch"].includes(me.role)) return;
     try {
@@ -492,19 +562,57 @@
       var list = r.threads || [];
       var cntCoffee = 0;
       var cntDelivery = 0;
+      var newCoffee = 0;
+      var newDelivery = 0;
+      var currentKeys = new Set();
+
       list.forEach(function (t) {
-        var isDel = (t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee")) === "delivery";
-        var weight = (+t.unread || 0) > 0 ? (+t.unread) : (t.human ? 1 : 0);
-        if (isDel) cntDelivery += weight;
+        var context = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
+        var key = String(t.key || "");
+        var unread = Math.max(0, Number(t.unread) || 0);
+        var previous = staffChatSeenUnread.get(key) || 0;
+        currentKeys.add(key);
+        if (staffChatUnreadBaselineReady && unread > previous) {
+          if (context === "delivery") newDelivery += unread - previous;
+          else newCoffee += unread - previous;
+        }
+        staffChatSeenUnread.set(key, unread);
+        var weight = unread > 0 ? unread : (t.human ? 1 : 0);
+        if (context === "delivery") cntDelivery += weight;
         else cntCoffee += weight;
       });
+
+      staffChatSeenUnread.forEach(function (_value, key) {
+        if (!currentKeys.has(key)) staffChatSeenUnread.delete(key);
+      });
+
       var cntAll = cntCoffee + cntDelivery;
-      var c1 = document.getElementById("chatsToggle"),
-        c2 = document.getElementById("chatsToggle2"),
-        c3 = document.getElementById("chatsToggleD");
-      if (c1) c1.textContent = cntCoffee ? "💬 Чаты гостей · " + cntCoffee : "💬 Чаты гостей";
-      if (c2) c2.textContent = cntAll ? "💬 Чаты гостей · " + cntAll : "💬 Чаты гостей";
-      if (c3) c3.textContent = cntDelivery ? "💬 Чаты гостей · " + cntDelivery : "💬 Чаты гостей";
+      var c1 = document.getElementById("chatsToggle");
+      var c2 = document.getElementById("chatsToggle2");
+      var c3 = document.getElementById("chatsToggleD");
+      if (c1) {
+        c1.textContent = cntCoffee ? "☕ Чаты гостей · " + cntCoffee : "☕ Чаты гостей";
+        c1.dataset.chatBrand = "coffee";
+        c1.classList.remove("chat-needs-attention", "chat-new-signal");
+        c1.setAttribute("aria-label", cntCoffee ? "Непрочитанные сообщения кофейни · " + cntCoffee : "Чаты гостей кофейни");
+      }
+      if (c2) {
+        c2.textContent = cntAll ? "💬 Чаты гостей · " + cntAll : "💬 Чаты гостей";
+        c2.dataset.chatBrand = cntDelivery && !cntCoffee ? "delivery" : cntCoffee && !cntDelivery ? "coffee" : "all";
+        c2.classList.toggle("chat-needs-attention", me.role === "dispatch" && cntDelivery > 0);
+        c2.setAttribute("aria-label", cntAll ? "Непрочитанные сообщения · " + cntAll : "Все чаты гостей");
+      }
+      if (c3) {
+        c3.textContent = cntDelivery ? "🍕 Пятница · " + cntDelivery : "🍕 Пятница · чаты";
+        c3.dataset.chatBrand = "delivery";
+        c3.classList.toggle("chat-needs-attention", me.role === "dispatch" && cntDelivery > 0);
+        c3.setAttribute("aria-label", cntDelivery ? "Непрочитанные сообщения доставки · " + cntDelivery : "Чаты доставки Пятница");
+      }
+
+      if (staffChatUnreadBaselineReady && me.role === "dispatch" && newDelivery > 0) {
+        signalIncomingStaffChat("delivery", newDelivery);
+      }
+      staffChatUnreadBaselineReady = true;
     } catch (e) {}
   };
 

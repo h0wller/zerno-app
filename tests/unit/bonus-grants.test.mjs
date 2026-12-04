@@ -1,6 +1,6 @@
 // Приветственные бонусы: одно начисление = один UPDATE + одна запись в истории + один пуш.
 // Проверяем защиту от повторного вызова, от сотрудника и от «старого» профиля,
-// а также арифметику штампов (10 → подарок, меньше 10 → просто штампы).
+// а также арифметику штампов (9 → подарок, меньше 9 → просто штампы).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -47,35 +47,35 @@ const events = () => db.prepare('SELECT a FROM events ORDER BY id').all().map(r 
 const cfgWelcome = () => setBonusConfig({
   days: 30,
   kinds: {
-    signup: { coffee: 10, freeFirstDelivery: 1 },
-    qr: { coffee: 10, freeFirstDelivery: 1 },
+    signup: { coffee: 9, freeFirstDelivery: 1 },
+    qr: { coffee: 9, freeFirstDelivery: 1 },
     install: { coffee: 0 },
   },
 });
 const cfgStampsOnly = () => setBonusConfig({
   days: 30,
-  kinds: { signup: { coffee: 10 }, qr: { coffee: 3 }, install: { coffee: 3 } },
+  kinds: { signup: { coffee: 9 }, qr: { coffee: 3 }, install: { coffee: 3 } },
 });
 cfgWelcome();
 
-test('splitStamps: 10 штампов складываются в подарок, остаток на карте', () => {
-  assert.deepEqual(splitStamps(0, 0, 10), { stamps: 0, free: 1, addedFree: 1, gotFree: true });
-  assert.deepEqual(splitStamps(7, 0, 10), { stamps: 7, free: 1, addedFree: 1, gotFree: true });
-  assert.deepEqual(splitStamps(0, 2, 25), { stamps: 5, free: 4, addedFree: 2, gotFree: true });
+test('splitStamps: 9 штампов складываются в подарок, остаток на карте', () => {
+  assert.deepEqual(splitStamps(0, 0, 9), { stamps: 0, free: 1, addedFree: 1, gotFree: true });
+  assert.deepEqual(splitStamps(7, 0, 9), { stamps: 7, free: 1, addedFree: 1, gotFree: true });
+  assert.deepEqual(splitStamps(0, 2, 25), { stamps: 7, free: 4, addedFree: 2, gotFree: true });
   assert.deepEqual(splitStamps(3, 1, 4), { stamps: 7, free: 1, addedFree: 0, gotFree: false });
-  assert.deepEqual(splitStamps(9, 0, 0), { stamps: 9, free: 0, addedFree: 0, gotFree: false });
+  assert.deepEqual(splitStamps(8, 0, 0), { stamps: 8, free: 0, addedFree: 0, gotFree: false });
   // мусор на входе не ломает арифметику и не уводит счётчики в минус
   assert.deepEqual(splitStamps(NaN, undefined, '5'), { stamps: 5, free: 0, addedFree: 0, gotFree: false });
   assert.deepEqual(splitStamps(-3, -1, -8), { stamps: 0, free: 0, addedFree: 0, gotFree: false });
 });
 
-test('grantStamps: один UPDATE, одна запись в истории, cups не трогает, подарок при 10', () => {
+test('grantStamps: один UPDATE, одна запись в истории, cups не трогает, подарок при 9', () => {
   const id = makeCustomer({ stamps: 4 });
-  const r = grantStamps(id, 6, 'Тест');
+  const r = grantStamps(id, 5, 'Тест');
   assert.equal(r.ten, true);
   assert.equal(r.addedFree, 1);
   assert.deepEqual(row(id), { stamps: 0, free: 1, cups: 0, role: 'guest' });
-  assert.deepEqual(hist(id), ['Начислено 6 шт. → 0/10, подарок(ов): +1']);
+  assert.deepEqual(hist(id), ['Начислено 5 шт. → 0/9, подарок(ов): +1']);
 });
 
 test('grantStamps: n <= 0 и неизвестный клиент — null, база не тронута', () => {
@@ -89,18 +89,18 @@ test('grantStamps: n <= 0 и неизвестный клиент — null, ба�
 
 test('applyStamps: ядро без истории — историю пишет вызывающий', () => {
   const id = makeCustomer({ stamps: 8 });
-  const r = applyStamps(id, 5);
-  assert.deepEqual({ ten: r.ten, addedFree: r.addedFree, stamps: r.stamps, free: r.free }, { ten: true, addedFree: 1, stamps: 3, free: 1 });
+  const r = applyStamps(id, 1);
+  assert.deepEqual({ ten: r.ten, addedFree: r.addedFree, stamps: r.stamps, free: r.free }, { ten: true, addedFree: 1, stamps: 0, free: 1 });
   assert.equal(hist(id).length, 0, 'ядро не пишет историю');
   assert.equal(applyStamps(id, 0), null);
 });
 
-test('grantBonus signup: 10 штампов = 1 подарок, одна запись в bonus_grants и одна в истории', () => {
+test('grantBonus signup: 9 штампов = 1 подарок, одна запись в bonus_grants и одна в истории', () => {
   const id = makeCustomer();
   const r = grantBonus(id, 'signup');
   assert.ok(r, 'бонус начислен');
   assert.equal(r.kind, 'signup');
-  assert.equal(r.coffee, 10);
+  assert.equal(r.coffee, 9);
   assert.match(r.freeCode, /^B[0-9A-F]{8}$/, 'персональный код первой бесплатной доставки');
   assert.deepEqual(row(id), { stamps: 0, free: 1, cups: 0, role: 'guest' });
   assert.deepEqual(grants(id), ['signup']);
@@ -108,9 +108,9 @@ test('grantBonus signup: 10 штампов = 1 подарок, одна запи
   assert.equal(h.length, 1, 'ровно одна сводная запись на всё начисление');
   assert.match(h[0], /🎁 Бонус «Регистрация»/);
   assert.match(h[0], /первая доставка бесплатно/, 'в истории виден и бонус доставки');
-  assert.ok(!h.some(x => /Штамп \d+ из 10/.test(x)), 'цикл grant() больше не вызывается');
+  assert.ok(!h.some(x => /Штамп \d+ из 9/.test(x)), 'цикл grant() больше не вызывается');
   assert.ok(
-    events().some(x => /бонус «Регистрация»: \+10 штампов/.test(x)),
+    events().some(x => /бонус «Регистрация»: \+9 штампов/.test(x)),
     'событие для админ-журнала записано'
   );
   assert.equal(
@@ -219,7 +219,7 @@ test('grantBonus: профиль с активностью не считаетс
     assert.deepEqual(grants(id), []);
     assert.equal(hist(id).length, 0);
   }
-  // install не привязан к «новичку»: 3 штампа, подарка нет (3 < 10)
+  // install не привязан к «новичку»: 3 штампа, подарка нет (3 < 9)
   const id = makeCustomer({ cups: 4 });
   const r = grantBonus(id, 'install');
   assert.ok(r);
@@ -295,6 +295,25 @@ test('бэкфилл: неподтверждённый профиль не по�
   initSchema();
   assert.deepEqual(grants(id), [], 'неподтверждённые профили исключены из бэкфилла');
   assert.equal(grantBonus(id, 'signup'), null, 'бонус нельзя начислить неподтверждённому профилю');
+});
+
+test('миграция 9-го штампа начисляет подарок существующим гостям ровно один раз', () => {
+  const id = makeCustomer({ stamps: 9, free: 2 });
+  db.prepare("DELETE FROM meta WHERE key='loyalty_nine_stamp_reward_v1'").run();
+
+  initSchema();
+  assert.deepEqual(row(id), { stamps: 0, free: 3, cups: 0, role: 'guest' });
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS c FROM history WHERE cid=? AND a LIKE '%9 штампов — бесплатный кофе%'").get(id).c,
+    1
+  );
+
+  initSchema();
+  assert.deepEqual(row(id), { stamps: 0, free: 3, cups: 0, role: 'guest' });
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS c FROM history WHERE cid=? AND a LIKE '%9 штампов — бесплатный кофе%'").get(id).c,
+    1
+  );
 });
 
 test('чистка: временная БД теста удаляется', () => {

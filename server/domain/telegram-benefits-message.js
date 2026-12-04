@@ -1,7 +1,7 @@
 // Telegram summary of current benefits across both Zerno App brands.
 // Values are read from the persisted customer profile and active personal delivery code.
 export function formatTelegramBenefitsMessage({ customer, freeDeliveryCode, deliveryStatus = 'known' }) {
-  const stamps = Math.max(0, Math.min(10, Number(customer?.stamps) || 0));
+  const stamps = Math.max(0, Math.min(9, Number(customer?.stamps) || 0));
   const freeCoffee = Math.max(0, Number(customer?.free) || 0);
 
   const coffeeGift = freeCoffee > 0
@@ -19,7 +19,7 @@ export function formatTelegramBenefitsMessage({ customer, freeDeliveryCode, deli
 
   return [
     '☕ <b>«…и кофе»</b>',
-    'Карта: <b>' + stamps + '/10</b> штампов; бесплатных кофе: <b>' + freeCoffee + '</b>.',
+    'Карта: <b>' + stamps + '/9</b> штампов; бесплатных кофе: <b>' + freeCoffee + '</b>.',
     coffeeGift,
     '',
     '🍕 <b>«Пятница»</b>',
