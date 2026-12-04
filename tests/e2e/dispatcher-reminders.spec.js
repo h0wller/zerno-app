@@ -179,11 +179,19 @@ test('dispatcher sees animated next-action button in the 30-to-120-minute cookin
   await testInfo.attach('dispatcher-next-action-deadline-mobile-390x844', {
     body: await page.screenshot(), contentType: 'image/png',
   });
+  await fresh.locator('.ocNextAction').scrollIntoViewIfNeeded();
+  await testInfo.attach('dispatcher-next-action-button-mobile-390x844', {
+    body: await page.screenshot(), contentType: 'image/png',
+  });
+
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.setViewportSize({ width: 844, height: 390 });
+  await overdue.locator('.ocNextAction').scrollIntoViewIfNeeded();
   await testInfo.attach('dispatcher-next-action-deadline-landscape-844x390', {
     body: await page.screenshot(), contentType: 'image/png',
   });
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => window.scrollTo(0, 0));
   await testInfo.attach('dispatcher-next-action-deadline-desktop-1440x900', {
     body: await page.screenshot(), contentType: 'image/png',
   });
