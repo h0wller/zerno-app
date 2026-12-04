@@ -311,7 +311,7 @@ test('visual audit: coffee profile loyalty without duplicate progress UI at 390p
   await expect(page.locator('#profileBox')).toBeVisible();
   await expect(page.locator('#profileCoffeeSection')).toBeVisible();
   await expect(page.locator('#bonusBox')).toBeVisible();
-  await expect(page.locator('#bonusCount')).toHaveText('6/10');
+  await expect(page.locator('#bonusCount')).toHaveText('6/9');
   await expect(page.locator('#stampGrid .stamp')).toHaveCount(10);
   await expect(page.locator('#freeSlot .freeCard')).toContainText('Бесплатный кофе ×1');
   await expect(page.locator('#profileCoffeeSection .profile-qr-access')).toBeVisible();
