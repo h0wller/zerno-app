@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.use({ serviceWorkers: 'block' });
 
-test('dispatcher cards render one cancel action for active orders and none for terminal orders', async ({ page }) => {
+test('dispatcher cards show the next required stage, one cancel action and no shortcuts', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
@@ -44,6 +44,13 @@ test('dispatcher cards render one cancel action for active orders and none for t
   const active = page.locator('.orderCard[data-oid="active-order"]');
   const cancelled = page.locator('.orderCard[data-oid="cancelled-order"]');
   await expect(active).toBeVisible();
+  await expect(active.locator('.ocProgressStep')).toHaveCount(5);
+  await expect(active.locator('.ocProgressStep').nth(0)).toContainText('Новый');
+  await expect(active.locator('.ocProgressStep').nth(1)).toContainText('Принят');
+  await expect(active.locator('.ocProgressStep').nth(2)).toContainText('Готовится');
+  await expect(active.locator('.ocProgressStep').nth(3)).toContainText('В пути');
+  await expect(active.locator('.ocNextStep')).toHaveCount(1);
+  await expect(active.locator('.ocNextAction')).toContainText('Принять заказ');
   await expect(active.locator('[data-os="cancel"]')).toHaveCount(1);
   await expect(active.getByRole('button', { name: /Отменить/ })).toHaveCount(1);
   await expect(active.locator('[data-os="accept"]')).toHaveCount(1);
