@@ -65,12 +65,12 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
         if (!mbBtn) return;
         var stamps = (window.me && typeof window.me.stamps === 'number') ? window.me.stamps : 0;
         var free = (window.me && typeof window.me.free === 'number') ? window.me.free : 0;
-        mbBtn.dataset.st = stamps + "/10";
+        mbBtn.dataset.st = stamps + "/9";
 
         var stNum = document.getElementById("mbonusSt");
-        if (stNum) stNum.textContent = stamps + "/10";
+        if (stNum) stNum.textContent = stamps + "/9";
         var bonusCount = document.getElementById("bonusCount");
-        if (bonusCount) bonusCount.textContent = stamps + "/10";
+        if (bonusCount) bonusCount.textContent = stamps + "/9";
 
         var beanEl = mbBtn.querySelector('.mb-bean');
         if (beanEl && !beanEl.querySelector('svg')) {
@@ -99,10 +99,10 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
         var count = document.getElementById("bonusCount");
         var stampGrid = document.getElementById("stampGrid");
         var freeSlot = document.getElementById("freeSlot");
-        var stampCount = me ? Math.max(0, Math.min(10, Number(me.stamps) || 0)) : 0;
+        var stampCount = me ? Math.max(0, Math.min(9, Number(me.stamps) || 0)) : 0;
         var freeCount = me ? Math.max(0, Number(me.free) || 0) : 0;
 
-        if (count) count.textContent = stampCount + "/10";
+        if (count) count.textContent = stampCount + "/9";
         if (!me) {
             if (stampGrid) stampGrid.replaceChildren();
             if (freeSlot) freeSlot.replaceChildren();
@@ -308,7 +308,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
             );
             refreshPushBtn();
             $("#stCups").textContent = me.cups;
-            $("#stStamps").textContent = me.stamps + "/10";
+            $("#stStamps").textContent = me.stamps + "/9";
             $("#stFree").textContent = me.free;
             renderBonus();
             renderHistory();
