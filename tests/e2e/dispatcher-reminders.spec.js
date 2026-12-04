@@ -172,6 +172,9 @@ test('dispatcher sees animated next-action button in the 30-to-120-minute cookin
   await expect(overdue.locator('.ocNextHint')).toContainText('ПРОСРОЧЕНО');
   await expect(cooking.locator('.ocNextAction')).toHaveClass(/is-soon/);
   await expect(cooking.locator('.ocNextHint')).toContainText('СРОК СКОРО ИСТЕКАЕТ');
+  // Do not capture the mode-change toast or the first transition frame.
+  await expect(page.locator('#toasts .toast')).toHaveCount(0, { timeout: 5000 });
+  await page.waitForTimeout(500);
 
   await testInfo.attach('dispatcher-next-action-deadline-mobile-390x844', {
     body: await page.screenshot(), contentType: 'image/png',
