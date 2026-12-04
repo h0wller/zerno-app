@@ -214,5 +214,5 @@ test('new-order tone waits for a trusted user gesture when autoplay is blocked',
   await page.locator('#dispatchAttentionCount').click();
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(3);
   await page.evaluate(() => window.renderOrders());
-  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(2);
+  await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(3);
 });
