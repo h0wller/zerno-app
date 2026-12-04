@@ -20,8 +20,8 @@ test('ordinary bot conversation does not alert the staff', () => {
   assert.equal(shouldNotifyStaffForGuestMessage({ humanRequested: false, activeHumanRequest: false }), false);
 });
 
-test('delivery chat notifications are routed only to dispatcher', () => {
-  assert.deepEqual(staffRolesForChatContext('delivery'), ['dispatch']);
+test('delivery support messages reach dispatcher and admin, while loud cues stay client-side dispatcher-only', () => {
+  assert.deepEqual(staffRolesForChatContext('delivery'), ['dispatch', 'admin']);
   assert.deepEqual(staffRolesForChatContext('coffee'), ['cashier', 'admin']);
   assert.deepEqual(staffRolesForChatContext('unknown'), []);
 });
