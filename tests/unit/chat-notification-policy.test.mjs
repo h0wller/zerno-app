@@ -34,7 +34,8 @@ test('staff push clearly identifies the matching brand and clips message text', 
 
   const coffee = formatStaffChatNotification('coffee', 'Когда работает кофейня?');
   assert.match(coffee.title, /…и кофе/);
-  assert.match(coffee.title, /НОВОЕ СООБЩЕНИЕ/);
+  assert.match(coffee.title, /Гость написал/);
+  assert.doesNotMatch(coffee.title, /НОВОЕ СООБЩЕНИЕ/);
   assert.match(coffee.text, /Когда работает кофейня/);
   assert.equal(formatStaffChatNotification('coffee', 'x'.repeat(500)).text.length, 200);
 });
