@@ -8,7 +8,7 @@ test('reports current coffee stamps and directs an available free coffee to cash
     freeDeliveryCode: null,
   });
 
-  assert.match(message, /7\/10/);
+  assert.match(message, /7\/9/);
   assert.match(message, /бесплатных кофе: <b>1<\/b>/);
   assert.match(message, /покажите QR кассиру/);
   assert.match(message, /Персонального кода бесплатной доставки сейчас нет/);
