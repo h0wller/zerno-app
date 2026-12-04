@@ -164,7 +164,7 @@ export function buildOrderCustomerText(o, encode = value => String(value ?? ''))
 function orderNotifyStaff(o) {
   const telegramHtml = buildOrderStaffText(o, escapeTelegramHtml);
   const pushText = telegramHtmlToPlainText(telegramHtml);
-  const staff = db.prepare("SELECT id, tg FROM customers WHERE role='dispatch'").all();
+  const staff = db.prepare("SELECT id, tg FROM customers WHERE role IN ('cashier','admin','dispatch')").all();
   const sentTg = new Set();
 
   const buyer = db.prepare('SELECT tg FROM customers WHERE id=?').get(o.cid);
