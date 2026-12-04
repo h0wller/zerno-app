@@ -10,7 +10,7 @@ export function cupWord(n) {
 
 export const LOYALTY_STAMP_GOAL = 9;
 
-export function stampBar(stamps, total = 10) {
+export function stampBar(stamps, total = LOYALTY_STAMP_GOAL) {
   const s = Math.max(0, Math.min(stamps, total));
   return '🫘'.repeat(s) + '⚪'.repeat(total - s);
 }
