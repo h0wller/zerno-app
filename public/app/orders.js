@@ -163,6 +163,8 @@ function writeStoredIds(key, value) {
 }
 
 function processNewOrderSignals(list) {
+  // Cashier/admin may open the shared queue, but must never consume the dispatcher's arrival baseline.
+  if (!isDispatcherRole()) return;
   const currentIds = list.map(order => String(order.id));
   let fresh;
 
