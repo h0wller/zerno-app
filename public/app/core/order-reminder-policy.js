@@ -3,7 +3,8 @@ export const ORDER_REMINDER_SIREN_REPEAT_MS = 60 * 1_000;
 export function shouldRepeatOrderSiren(lastSirenAt, nowValue = Date.now()) {
   const now = Number(nowValue);
   const last = Number(lastSirenAt);
-  return !Number.isFinite(now) || !Number.isFinite(last) || now - last >= ORDER_REMINDER_SIREN_REPEAT_MS;
+  return lastSirenAt === null || lastSirenAt === undefined || !Number.isFinite(now) || !Number.isFinite(last)
+    || now - last >= ORDER_REMINDER_SIREN_REPEAT_MS;
 }
 
 export const ORDER_REMINDER_THRESHOLDS_MS = Object.freeze({
