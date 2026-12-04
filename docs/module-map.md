@@ -71,8 +71,8 @@
 | --- | --- | --- |
 | `order-tracking.js` | Модалка `#orderTrackModal`, state-specific delivery/pickup/cancel state, items/modifiers/gifts/fees/discounts/eta; перерисовка только при изменении данных | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
 | `core/order-reorder.js` | Чистое восстановление позиций заказа: выбранные варианты, модификаторы и ключи корзины; общий helper для deep link и tracking | `restoreOrderItems` (ESM export) |
-| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal` (поиск и постраничная история терминальных заказов), `#dispatchAttentionBar` (счётчик срочности, звуковые настройки и возраст этапов), подключение `ui/dispatch-orders.css`, обработчики статусов/задержек; «Активация гостей» (`loadPending`); инжект redeems в дашборд | `window.renderOrders`, `window.loadPending` |
-| `core/order-reminder-policy.js` | Чистая браузерная политика возраста этапов и временного исключения будущих предзаказов; используется только владельцем очереди `orders.js` | `getOrderReminderState`, `ORDER_REMINDER_THRESHOLDS_MS` |
+| `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal`, `#dispatchAttentionBar` (срочность, звуковые настройки и возраст этапов только для роли dispatch), пятиминутный deadline принятия, повторная сирена и анимация следующей кнопки статуса; подключение `ui/dispatch-orders.css`; статусы/задержки; «Активация гостей» (`loadPending`); inject redeems в дашборд | `window.renderOrders`, `window.loadPending` |
+| `core/order-reminder-policy.js` | Чистая браузерная политика сроков этапов, workload-based cooking estimate, минутного repeat cadence сирены и исключения будущих предзаказов; runtime-потребитель — только `orders.js` | `getOrderReminderState`, `getOrderCookingThresholdMs`, `shouldRepeatOrderSiren`, `ORDER_REMINDER_THRESHOLDS_MS`, `ORDER_REMINDER_SIREN_REPEAT_MS` |
 | `live.js` | Fallback polling заказов (15 с) и профиля (45 с), быстрый refresh по `zpush`, pageshow/visibilitychange/focus | — |
 
 ## 6. Профиль, бонусы, QR, отзывы
