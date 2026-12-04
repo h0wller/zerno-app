@@ -52,6 +52,8 @@ function saveDispatchPrefs() {
 }
 
 function syncDispatchControls() {
+  const attentionBar = document.getElementById('dispatchAttentionBar');
+  if (attentionBar) attentionBar.hidden = !isDispatcherRole();
   const toggle = document.getElementById('dispatchSoundToggle');
   const visual = document.getElementById('dispatchVisualAlerts');
   const volume = document.getElementById('dispatchVolume');
@@ -354,11 +356,12 @@ function orderCard(o, includeDate = false) {
     done: o.method === 'pickup' ? '✅ Заказ выдан гостю' : '🏁 Подтвердить доставку',
   };
   const isTerminal = o.status === 'cancel' || o.status === 'done';
-  const isFresh = !includeDate && isDispatcherRole() && o.status === 'new' && dispatchFreshOrderIds.has(String(o.id));
-  const nextActionAttention = !dispatchPrefs.visual ? ''
+  const isFresh = !includeDate && dispatchPrefs.visual && isDispatcherRole() && o.status === 'new' && dispatchFreshOrderIds.has(String(o.id));
+  const nextActionAttention = !dispatchPrefs.visual || !isDispatcherRole() ? ''
     : reminder?.level === 'critical' ? ' is-critical'
     : reminder?.level === 'overdue' ? ' is-overdue'
-    : reminder?.level === 'soon' ? ' is-soon' : '';
+    : reminder?.level === 'soon' ? ' is-soon'
+    : isFresh ? ' is-new' : ' is-next';
   const nextActionHint = reminder?.level === 'critical' || reminder?.level === 'overdue'
     ? 'ПРОСРОЧЕНО · НАЖАТЬ СЕЙЧАС'
     : reminder?.level === 'soon' ? 'СРОК СКОРО ИСТЕКАЕТ' : 'Следующий обязательный шаг';
@@ -463,7 +466,7 @@ setInterval(() => {
   if (!isDispatchScreenActive() || !Array.isArray(lastRenderedOrders)) return;
   processOverdueSignals(lastRenderedOrders);
   rerenderDispatchVisuals();
-}, 15_000);
+}, 5_000);
 
 
 /* ── История заказов диспетчера: запрос только после явного поиска ── */
