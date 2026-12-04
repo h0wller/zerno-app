@@ -491,7 +491,7 @@
   var staffChatPendingTone = null;
 
   function playStaffChatTone(context) {
-    if (document.hidden) return;
+    if (document.hidden || me?.role !== 'dispatch' || context !== 'delivery') return;
     if (!staffChatAudioContext || staffChatAudioContext.state !== "running") {
       staffChatPendingTone = context;
       return;
@@ -518,6 +518,7 @@
   }
 
   async function unlockStaffChatAudio() {
+    if (me?.role !== 'dispatch') return;
     var AudioCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtor) return;
     try {
@@ -592,25 +593,24 @@
       if (c1) {
         c1.textContent = cntCoffee ? "☕ Чаты гостей · " + cntCoffee : "☕ Чаты гостей";
         c1.dataset.chatBrand = "coffee";
-        c1.classList.toggle("chat-needs-attention", cntCoffee > 0);
+        c1.classList.remove("chat-needs-attention", "chat-new-signal");
         c1.setAttribute("aria-label", cntCoffee ? "Непрочитанные сообщения кофейни · " + cntCoffee : "Чаты гостей кофейни");
       }
       if (c2) {
         c2.textContent = cntAll ? "💬 Чаты гостей · " + cntAll : "💬 Чаты гостей";
         c2.dataset.chatBrand = cntDelivery && !cntCoffee ? "delivery" : cntCoffee && !cntDelivery ? "coffee" : "all";
-        c2.classList.toggle("chat-needs-attention", cntAll > 0);
+        c2.classList.toggle("chat-needs-attention", me.role === "dispatch" && cntDelivery > 0);
         c2.setAttribute("aria-label", cntAll ? "Непрочитанные сообщения · " + cntAll : "Все чаты гостей");
       }
       if (c3) {
         c3.textContent = cntDelivery ? "🍕 Пятница · " + cntDelivery : "🍕 Пятница · чаты";
         c3.dataset.chatBrand = "delivery";
-        c3.classList.toggle("chat-needs-attention", cntDelivery > 0);
+        c3.classList.toggle("chat-needs-attention", me.role === "dispatch" && cntDelivery > 0);
         c3.setAttribute("aria-label", cntDelivery ? "Непрочитанные сообщения доставки · " + cntDelivery : "Чаты доставки Пятница");
       }
 
-      if (staffChatUnreadBaselineReady) {
-        if (newCoffee > 0) signalIncomingStaffChat("coffee", newCoffee);
-        if (newDelivery > 0) signalIncomingStaffChat("delivery", newDelivery);
+      if (staffChatUnreadBaselineReady && me.role === "dispatch" && newDelivery > 0) {
+        signalIncomingStaffChat("delivery", newDelivery);
       }
       staffChatUnreadBaselineReady = true;
     } catch (e) {}
