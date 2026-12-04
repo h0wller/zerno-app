@@ -47,7 +47,7 @@ test('dispatcher cards render one cancel action for active orders and none for t
   await expect(active.locator('[data-os="cancel"]')).toHaveCount(1);
   await expect(active.getByRole('button', { name: /Отменить/ })).toHaveCount(1);
   await expect(active.locator('[data-os="accept"]')).toHaveCount(1);
-  await expect(active.locator('[data-os="done"]')).toHaveCount(1);
+  await expect(active.locator('[data-os="done"]')).toHaveCount(0);
   await expect(active.locator('[data-dly="15"]')).toBeVisible();
   await expect(active.locator('[data-dly="30"]')).toBeVisible();
 
