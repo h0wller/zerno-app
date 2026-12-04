@@ -536,9 +536,9 @@
   document.addEventListener("keydown", unlockStaffChatAudio, true);
 
   function signalIncomingStaffChat(context, count) {
-    var isDelivery = context === "delivery";
-    var brandName = isDelivery ? "Пятница" : "…и кофе";
-    var button = document.getElementById(isDelivery ? "chatsToggleD" : "chatsToggle");
+    if (me?.role !== "dispatch" || context !== "delivery") return;
+    var brandName = "Пятница";
+    var button = document.getElementById("chatsToggleD");
     if (button) {
       button.dataset.chatBrand = context;
       button.setAttribute("aria-live", "assertive");
@@ -550,7 +550,7 @@
       window.setTimeout(function () { button.classList.remove("chat-new-signal"); }, 1600);
     }
     if (typeof window.toast === "function") {
-      window.toast("Новое сообщение · " + brandName + (count > 1 ? " · " + count : ""), isDelivery ? "🍕" : "☕");
+      window.toast("Новое сообщение · " + brandName + (count > 1 ? " · " + count : ""), "🍕");
     }
     playStaffChatTone(context);
   }
