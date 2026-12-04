@@ -13,11 +13,11 @@ export function staffRolesForChatContext(context) {
   return [];
 }
 
-export function formatStaffChatNotification(context, messageText) {
+export function formatStaffChatNotification(context, messageText, { urgent = false } = {}) {
   const brand = context === 'delivery' ? '🍕 ПЯТНИЦА' : '☕ …и кофе';
   const text = ('Гость: ' + String(messageText || '').trim()).slice(0, 200);
   return {
-    title: context === 'delivery' ? brand + ' · НОВОЕ СООБЩЕНИЕ' : brand + ' · Гость написал',
+    title: context === 'delivery' && urgent ? brand + ' · НОВОЕ СООБЩЕНИЕ' : brand + ' · Гость написал',
     text,
   };
 }
