@@ -198,7 +198,7 @@ test('coffee profile keeps one QR action and avoids a duplicate large QR on the 
   await expect(page.locator('#panel')).not.toHaveClass(/swipe-hint/);
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute('data-brand'))).toBe('coffee');
   await expect(page.locator('#bonusBox')).toBeVisible();
-  await expect(page.locator('#bonusCount')).toHaveText('6/10');
+  await expect(page.locator('#bonusCount')).toHaveText('6/9');
   await expect(page.locator('#qrOpenProfile')).toBeVisible();
   await expect(page.locator('#qrOpenProfile')).toHaveCount(1);
   await expect(page.locator('#tabBonus, #tabProfile, #pvBonus, #qrMain, #qrMini')).toHaveCount(0);
@@ -331,7 +331,7 @@ test('coffee profile keeps one QR action and avoids a duplicate large QR on the 
   await page.locator('.profile-promo-details summary').click();
   await page.locator('#promoInput').fill('MORE10');
   await page.locator('#promoBtn').click();
-  await expect(page.locator('#bonusCount')).toHaveText('7/10');
+  await expect(page.locator('#bonusCount')).toHaveText('7/9');
   await expect(page.locator('#promoInput')).toHaveValue('');
   await expect(page.locator('#qrOpenProfile')).toHaveText('Показать QR');
 
