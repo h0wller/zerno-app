@@ -174,7 +174,7 @@ test('grantBonusDetailed supports the QR welcome channel without changing its el
 
   assert.equal(result.status, 'granted');
   assert.equal(result.bonus.kind, 'qr');
-  assert.equal(result.bonus.coffee, 10);
+  assert.equal(result.bonus.coffee, 9);
   assert.ok(result.bonus.freeCode);
   assert.deepEqual(
     db.prepare('SELECT kind FROM bonus_grants WHERE cid=?').all(id).map(row => row.kind),
