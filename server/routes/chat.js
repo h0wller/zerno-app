@@ -5,6 +5,11 @@ import { db } from '../db/connection.js';
 import { authUser, chatGuard } from '../middleware/auth.js';
 import { nowISO } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
+import {
+  shouldNotifyStaffForGuestMessage,
+  staffRolesForChatContext,
+  formatStaffChatNotification,
+} from '../domain/chat-notification-policy.js';
 
 const chatRouter = Router();
 const MAX_KEY_LENGTH = 80;
@@ -216,9 +221,19 @@ chatRouter.post('/api/chat/send', (req, res) => {
   `).run(key, authorized.ctx);
   pruneThread(key);
 
-  if (human) {
-    const roles = authorized.ctx === 'delivery' ? "('dispatch','admin')" : "('cashier','admin')";
-    const staff = db.prepare(`SELECT id FROM customers WHERE role IN ${roles}`).all();
+  const activeHumanRequest = Boolean(db.prepare(
+    "SELECT 1 FROM chat WHERE key=? AND who='guest' AND human=1 LIMIT 1"
+  ).get(key));
+  const staffConnected = Boolean(db.prepare('SELECT staff_in FROM chat_meta WHERE key=?').get(key)?.staff_in);
+  if (shouldNotifyStaffForGuestMessage({
+    humanRequested: human,
+    activeHumanRequest,
+    staffConnected,
+  })) {
+    const roles = staffRolesForChatContext(authorized.ctx);
+    const staff = roles.length
+      ? db.prepare('SELECT id FROM customers WHERE role IN (?,?)').all(...roles)
+      : [];
     const base = process.env.APP_URL || 'https://friday.andcoffee.online';
     const kb = {
       inline_keyboard: [[{
@@ -226,12 +241,9 @@ chatRouter.post('/api/chat/send', (req, res) => {
         web_app: { url: base + '/?src=tg&brand=' + authorized.ctx + '&staffChat=' + encodeURIComponent(key) }
       }]]
     };
+    const notification = formatStaffChatNotification(authorized.ctx, messageText);
     for (const person of staff) {
-      Promise.resolve(sendPush(
-        person.id,
-        { title: authorized.ctx === 'delivery' ? '💬 Вопрос по доставке' : '💬 Вопрос по кофейне', text: messageText.slice(0, 200) },
-        kb
-      )).catch(() => {});
+      Promise.resolve(sendPush(person.id, notification, kb)).catch(() => {});
     }
   }
   res.json({ ok: true });
