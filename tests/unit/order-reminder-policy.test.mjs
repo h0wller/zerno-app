@@ -62,7 +62,7 @@ test('new order must be accepted within five minutes', () => {
   }), NOW);
 
   assert.equal(ORDER_REMINDER_THRESHOLDS_MS.new, 5 * 60_000);
-  assert.equal(beforeDeadline.level, 'normal');
+  assert.equal(beforeDeadline.level, 'soon');
   assert.equal(beforeDeadline.remainingMs, 1_000);
   assert.equal(atDeadline.level, 'overdue');
   assert.equal(atDeadline.remainingMs, 0);
