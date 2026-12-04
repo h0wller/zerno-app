@@ -336,7 +336,12 @@ function orderCard(o, includeDate = false) {
   const reminderLevel = dispatchPrefs.visual && reminder ? reminder.level : 'normal';
   const ageText = reminder?.level === 'scheduled'
     ? 'Напоминания с начала слота · через ' + formatElapsed(reminder.remainingMs)
-    : reminder ? 'На этапе: ' + formatElapsed(reminder.elapsedMs) : '';
+    : reminder
+      ? 'На этапе: ' + formatElapsed(reminder.elapsedMs) + ' из ' + formatElapsed(reminder.thresholdMs) +
+        (reminder.remainingMs > 0
+          ? ' · осталось ' + formatElapsed(reminder.remainingMs)
+          : ' · просрочка ' + formatElapsed(reminder.elapsedMs - reminder.thresholdMs))
+      : '';
   const urgencyText = !dispatchPrefs.visual ? ''
     : reminder?.level === 'scheduled' ? 'Ожидает времени предзаказа'
     : reminder?.level === 'soon' ? 'Скоро проверить'
