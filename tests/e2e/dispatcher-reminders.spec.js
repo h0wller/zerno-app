@@ -291,6 +291,9 @@ test('five-minute overdue stage triggers a siren that repeats once per minute', 
   if (!staff.ok()) throw new Error('Unable to seed dispatch session: ' + staff.status());
   const staffSession = await staff.json();
   await page.addInitScript(({ token, role }) => {
+    let dispatchClock = Date.now();
+    Date.now = () => dispatchClock;
+    window.__advanceDispatcherClock = milliseconds => { dispatchClock += milliseconds; };
     localStorage.setItem('zt_user', token);
     localStorage.setItem('zt_role', role);
     localStorage.setItem('zt_onb', '1');
@@ -343,12 +346,7 @@ test('five-minute overdue stage triggers a siren that repeats once per minute', 
   await page.locator('#dispatchAttentionCount').click();
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(6);
 
-  await page.evaluate(() => {
-    let now = Date.now();
-    Date.now = () => now;
-    window.__advanceDispatcherClock = milliseconds => { now += milliseconds; };
-    window.renderOrders();
-  });
+  await page.evaluate(() => window.renderOrders());
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(6);
 
   await page.evaluate(() => window.__advanceDispatcherClock(59_999));
