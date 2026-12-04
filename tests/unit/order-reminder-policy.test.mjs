@@ -111,7 +111,7 @@ test('cooking reminder uses the calculated order workload deadline', () => {
   const atDeadline = getOrderReminderState(largeOrder, new Date('2026-11-29T12:00:00.000Z'));
 
   assert.equal(beforeDeadline.thresholdMs, 120 * 60_000);
-  assert.equal(beforeDeadline.level, 'normal');
+  assert.equal(beforeDeadline.level, 'soon');
   assert.equal(atDeadline.level, 'overdue');
 });
 
