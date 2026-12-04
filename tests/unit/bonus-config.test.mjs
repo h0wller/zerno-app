@@ -69,7 +69,7 @@ test('cleanBonusConfig: строковые числа приводятся, др
 
 test('cleanBonusConfig: граничные значения лимитов допустимы', () => {
   const r = cleanBonusConfig({
-    days: 365, kinds: { install: { coffee: 9, delivery: 5000 } },
+    days: 365, kinds: { install: { coffee: 10, delivery: 5000 } },
   });
   assert.equal(r.days, 365);
   assert.deepEqual(r.kinds.install, { coffee: 9, delivery: 5000, freeFirstDelivery: 0 });
@@ -86,6 +86,12 @@ test('mergeBonusConfig: неизвестные виды из базы не по�
   const r = mergeBonusConfig({ kinds: { legacy: { coffee: 5, delivery: 5 } } });
   assert.equal('legacy' in r.kinds, false);
   assert.deepEqual(Object.keys(r.kinds).sort(), [...BONUS_KINDS].sort());
+});
+
+test('mergeBonusConfig clamps legacy saved ten-stamp bonuses to nine', () => {
+  const r = mergeBonusConfig({ kinds: { signup: { coffee: 10 }, qr: { coffee: 10 } } });
+  assert.equal(r.kinds.signup.coffee, 9);
+  assert.equal(r.kinds.qr.coffee, 9);
 });
 
 test('cleanBonusConfig: freeFirstDelivery — флаг 0/1', () => {
