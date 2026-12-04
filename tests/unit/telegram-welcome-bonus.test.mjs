@@ -38,8 +38,8 @@ function configureWelcome(overrides = {}) {
   setBonusConfig({
     days: 30,
     kinds: {
-      signup: { coffee: 10, freeFirstDelivery: 1, ...(overrides.signup || {}) },
-      qr: { coffee: 10, freeFirstDelivery: 1, ...(overrides.qr || {}) },
+      signup: { coffee: 9, freeFirstDelivery: 1, ...(overrides.signup || {}) },
+      qr: { coffee: 9, freeFirstDelivery: 1, ...(overrides.qr || {}) },
       install: { coffee: 0, delivery: 0, freeFirstDelivery: 0 },
     },
   });
@@ -145,10 +145,10 @@ test('grantBonusDetailed reports unverified profiles as ineligible', () => {
 test('welcome Telegram copy lists only the committed grant details', () => {
   const result = {
     status: 'granted',
-    bonus: { message: '10 штампов в кофейне; первая доставка бесплатно' },
+    bonus: { message: '9 штампов в кофейне; первая доставка бесплатно' },
   };
   const message = formatWelcomeBonusMessage(result);
-  assert.match(message, /10 штампов в кофейне/);
+  assert.match(message, /9 штампов в кофейне/);
   assert.match(message, /первая доставка бесплатно/);
 });
 
