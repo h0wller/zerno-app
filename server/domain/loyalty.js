@@ -2,7 +2,7 @@ import { db } from '../db/connection.js';
 import { addHist, logEv, cust } from './helpers.js';
 import { sendPush } from '../services/push.js';
 import { APP_URL } from '../services/telegram.js';
-import { stampBar, cupWord, splitStamps } from '../utils/loyalty-helpers.js';
+import { stampBar, cupWord, splitStamps, LOYALTY_STAMP_GOAL } from '../utils/loyalty-helpers.js';
 
 export { stampBar, cupWord };
 
@@ -11,14 +11,14 @@ export function grant(cid, by) {
   if (!c) return null;
   c.stamps++; c.cups++;
   db.prepare('UPDATE customers SET stamps=?,cups=? WHERE id=?').run(c.stamps, c.cups, cid);
-  addHist(cid, `Штамп ${c.stamps} из 10`, by);
+  addHist(cid, `Штамп ${c.stamps} из ${LOYALTY_STAMP_GOAL}`, by);
   let ten = false;
-  if (c.stamps >= 10) {
+  if (c.stamps >= LOYALTY_STAMP_GOAL) {
     c.stamps = 0; c.free++; ten = true;
     db.prepare('UPDATE customers SET stamps=?,free=? WHERE id=?').run(0, c.free, cid);
     addHist(cid, '🎉 10-й кофе — подарок начислен', 'Система');
   }
-  logEv(c.name, ten ? '10-й кофе — подарок начислен' : `+1 штамп → ${c.stamps} из 10`);
+  logEv(c.name, ten ? '10-й кофе — подарок начислен' : `+1 штамп → ${c.stamps} из ${LOYALTY_STAMP_GOAL}`);
   const f = db.prepare('SELECT * FROM customers WHERE id=?').get(cid);
   const baseAppUrl = APP_URL || 'https://friday.andcoffee.online';
   const bonusKb = {
@@ -30,28 +30,29 @@ export function grant(cid, by) {
   if (ten) {
     sendPush(
       cid,
-      { title: '🎁 Бесплатный кофе ваш!', text: `${stampBar(10)} 10/10\n\nВы собрали 10 штампов! Заходите в «…и кофе» — напиток за наш счёт ☕🎉` },
+      { title: '🎁 Бесплатный кофе ваш!', text: `${stampBar(LOYALTY_STAMP_GOAL, LOYALTY_STAMP_GOAL)} ${LOYALTY_STAMP_GOAL}/${LOYALTY_STAMP_GOAL}\n\nВы собрали ${LOYALTY_STAMP_GOAL} штампов. Следующий, 10-й кофе — за наш счёт! Покажите QR кассиру ☕🎉` },
       {
         inline_keyboard: [[
           { text: '📱 Показать QR кассиру', web_app: { url: baseAppUrl + '/?src=tg&brand=coffee&tab=bonus' } }
         ]]
       }
     );
-  } else if (f.stamps === 9) {
+  } else if (f.stamps === LOYALTY_STAMP_GOAL - 1) {
     sendPush(
       cid,
-      { title: '🔥 Осталась всего одна чашка!', text: `${stampBar(9)} 9/10\n\nУ вас 9 из 10 штампов. Следующий кофе — бесплатно! Ждём вас у моря 🌊` },
+      { title: '🔥 Осталась одна чашка до подарка!', text: `${stampBar(f.stamps, LOYALTY_STAMP_GOAL)} ${f.stamps}/${LOYALTY_STAMP_GOAL}\n\nУ вас ${f.stamps} из ${LOYALTY_STAMP_GOAL} оплаченных штампов. Следующий, 10-й кофе — бесплатно! Ждём вас у моря 🌊` },
       bonusKb
     );
   } else {
-    const left = 10 - f.stamps;
+    const paidCoffeesLeft = LOYALTY_STAMP_GOAL - f.stamps;
+    const totalCoffeesLeft = paidCoffeesLeft + 1;
     sendPush(
       cid,
-      { title: '☕ Вам начислен штамп!', text: `${stampBar(f.stamps)} ${f.stamps}/10\n\nШтампов: ${f.stamps} из 10. До подарка осталось: ${left} ${cupWord(left)} 🌊` },
+      { title: '☕ Вам начислен штамп!', text: `${stampBar(f.stamps, LOYALTY_STAMP_GOAL)} ${f.stamps}/${LOYALTY_STAMP_GOAL}\n\nДо бесплатного кофе осталось ${totalCoffeesLeft} кофе: ещё ${paidCoffeesLeft} ${cupWord(paidCoffeesLeft)} с покупкой, затем следующий кофе — за наш счёт 🌊` },
       bonusKb
     );
   }
-  return { customer: cust(f), ten, msg: ten ? '10-й штамп! Начислен бесплатный кофе' : `+1 штамп → ${f.stamps} из 10` };
+  return { customer: cust(f), ten, msg: ten ? '10-й штамп! Начислен бесплатный кофе' : `+1 штамп → ${f.stamps} из ${LOYALTY_STAMP_GOAL}` };
   
 }
 /**
@@ -73,7 +74,7 @@ export function applyStamps(cid, n) {
 }
 
 /**
- * Начисляет n штампов одним UPDATE в транзакции: 10 и больше — складываются в подарки,
+ * Начисляет n штампов одним UPDATE в транзакции: 9 и больше — складываются в подарки,
  * остаток остаётся на карте. cups не трогает (это счётчик реально выпитых чашек, его пишет grant).
  * Пишет ровно одну запись в историю и НЕ отправляет пуш: текст уведомления знает только вызывающий.
  * @param {string} cid - id клиента.
@@ -86,8 +87,8 @@ export function grantStamps(cid, n, by = 'Система') {
   const apply = db.transaction(() => {
     r = applyStamps(cid, n);
     if (!r) return;
-    addHist(cid, `Начислено ${r.added} шт. → ${r.stamps}/10${r.addedFree ? `, подарок(ов): +${r.addedFree}` : ''}`, by);
-    logEv(r.name, `+${r.added} штампов → ${r.stamps}/10`);
+    addHist(cid, `Начислено ${r.added} шт. → ${r.stamps}/${LOYALTY_STAMP_GOAL}${r.addedFree ? `, подарок(ов): +${r.addedFree}` : ''}`, by);
+    logEv(r.name, `+${r.added} штампов → ${r.stamps}/${LOYALTY_STAMP_GOAL}`);
   });
   apply();
   if (!r) return null;
@@ -130,6 +131,6 @@ export function grantWelcome(cid, _by) {
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(cid);
   if (!c || c.welcome) return null;
   db.prepare('UPDATE customers SET welcome=1, verified=1 WHERE id=?').run(cid);
-  // Приветственные бонусы (10 штампов = напиток, первая доставка бесплатно) выдаёт grantBonus по настройке админа.
+  // Приветственные бонусы (9 оплаченных штампов = напиток, первая доставка бесплатно) выдаёт grantBonus по настройке админа.
   return { customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(cid)) };
 }
