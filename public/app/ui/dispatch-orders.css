@@ -62,3 +62,31 @@
 @media(prefers-reduced-motion:reduce){
   #ordersList .orderCard.is-new-arrival{animation:none}
 }
+
+/* The dispatcher is guided to one next action; that button keeps a visible motion cue. */
+#dispatchAttentionBar[hidden]{display:none}
+#ordersList .ocNextAction.is-next{border:2px solid var(--status-alert);box-shadow:0 0 0 2px var(--tint-alert)}
+#ordersList .ocNextAction.is-new{border:2px solid var(--status-alert);box-shadow:0 0 0 3px var(--tint-alert)}
+#ordersList .ocNextAction.is-soon{border:2px solid var(--status-alert);background:var(--tint-alert);color:var(--ink);box-shadow:0 0 0 3px var(--tint-alert)}
+#ordersList .ocNextAction.is-overdue{border:2px solid var(--status-alert);background:var(--tint-alert);color:var(--status-alert);box-shadow:0 0 0 4px var(--tint-alert)}
+#ordersList .ocNextAction.is-critical{border:2px solid var(--status-danger);background:var(--tint-danger);color:var(--status-danger);box-shadow:0 0 0 4px var(--tint-danger)}
+.orderCard[data-reminder-level="overdue"] .ocNextHint{color:var(--status-alert);font-weight:900}
+.orderCard[data-reminder-level="critical"] .ocNextHint{color:var(--status-danger);font-weight:900}
+@media(prefers-reduced-motion:no-preference){
+  #ordersList .ocNextAction.is-next{animation:dispatcherNextIdle 2.4s ease-in-out infinite}
+  #ordersList .ocNextAction.is-new{animation:dispatcherNextNew 1.25s ease-in-out infinite}
+  #ordersList .ocNextAction.is-soon{animation:dispatcherNextSoon 1s ease-in-out infinite}
+  #ordersList .ocNextAction.is-overdue{animation:dispatcherNextOverdue .72s ease-in-out infinite}
+  #ordersList .ocNextAction.is-critical{animation:dispatcherNextOverdue .52s ease-in-out infinite}
+}
+@keyframes dispatcherNextIdle{0%,100%{transform:translateY(0)}50%{transform:translateY(-1px)}}
+@keyframes dispatcherNextNew{0%,100%{transform:scale(1);box-shadow:0 0 0 2px var(--tint-alert)}50%{transform:scale(1.015);box-shadow:0 0 0 6px var(--tint-alert)}}
+@keyframes dispatcherNextSoon{0%,100%{transform:scale(1)}50%{transform:scale(1.018)}}
+@keyframes dispatcherNextOverdue{0%,100%{transform:scale(1);filter:saturate(1)}50%{transform:scale(1.025);filter:saturate(1.3)}}
+@media(prefers-reduced-motion:reduce){
+  #ordersList .ocNextAction.is-next,
+  #ordersList .ocNextAction.is-new,
+  #ordersList .ocNextAction.is-soon,
+  #ordersList .ocNextAction.is-overdue,
+  #ordersList .ocNextAction.is-critical{animation:none}
+}
