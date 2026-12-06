@@ -266,6 +266,11 @@ for (const brand of ['coffee', 'delivery']) {
     });
     await page.goto('/?brand=' + brand);
     await page.waitForFunction(() => typeof window.openPanel === 'function');
+    await page.waitForFunction(() => {
+      const sheets = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+        .filter(link => link.href.includes('/app/ui/theme/'));
+      return sheets.length > 0 && sheets.every(link => link.media !== 'print' && link.sheet !== null);
+    });
     await page.evaluate(() => window.openPanel());
     const panel = page.locator('#panel');
     await expect(panel).toHaveClass(/open/);

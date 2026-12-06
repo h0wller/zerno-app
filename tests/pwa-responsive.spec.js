@@ -105,10 +105,26 @@ test.describe('PWA Responsive Layout Audit', () => {
           });
 
           test('Оверлеи (#panel) помещаются во вьюпорт', async ({ page }) => {
+            const customer = { id: 'responsive-guest', name: 'Тестер', phone: '+79999991111', role: 'guest', verified: 1, stamps: 2 };
+            await page.addInitScript(() => {
+              localStorage.setItem('zt_brand', 'coffee');
+              localStorage.setItem('zt_inst_hide', '1');
+              sessionStorage.setItem('splashDone', '1');
+            });
+            await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
             await page.goto(pg.url, { waitUntil: 'domcontentloaded' });
+            await page.waitForFunction(() => typeof window.openPanel === 'function' && typeof window.setUser === 'function' && document.documentElement.getAttribute('data-staff-ready') === '1');
+            await page.evaluate(user => {
+              window.setUser('responsive-guest-token', user);
+              window.__profileMeReady?.();
+              window.renderProfile?.();
+            }, customer);
             await ensureNoModal(page);
-
-            await page.waitForFunction(() => typeof window.openPanel === 'function');
+            await page.waitForFunction(() => {
+              const sheets = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+                .filter(link => link.href.includes('/app/ui/theme/'));
+              return sheets.length > 0 && sheets.every(link => link.media !== 'print' && link.sheet !== null);
+            });
             const panel = page.locator('#panel');
             if (vp.width <= 1180) {
               const panelToggle = page.locator('#profileTopBtn');
