@@ -85,16 +85,7 @@ addEventListener("popstate", () => {
   }
   if (!histPushed) return;
   histPushed = false;
-  closePanel();
-  closeEditor();
-  closeAuth();
-  closePin();
-  closeQRFull();
-  closePromo();
-  closeDash();
-  if (typeof closeStaffChat === "function") closeStaffChat();
-  const cartPanel = document.getElementById("cartPanel");
-  if (cartPanel) cartPanel.classList.remove("open");
+  if (typeof window.TgUx?.closeTop === "function") window.TgUx.closeTop();
 });
 
 $("#overlay").onclick = () => {
@@ -281,36 +272,60 @@ function ensureTgEnvironment() {
 
   function closeTop() {
     haptic("light");
-    const addrSheet = document.getElementById("addrBookSheet");
-    if (addrSheet && !addrSheet.hidden && addrSheet.classList.contains("open")) {
-      addrSheet.hidden = true;
-      addrSheet.classList.remove("open");
-    } else {
-      const openModal = document.querySelector("#orderTrackModal.show, #ordersModal.show, #qrModal.show, #redeemPick.show, .modal.show");
-      if (openModal) {
-        openModal.classList.remove("show");
-      } else {
-        const cartPanel = document.getElementById("cartPanel");
-        if (cartPanel && cartPanel.classList.contains("open")) {
-          cartPanel.classList.remove("open");
-        } else {
-          const panel = document.getElementById("panel");
-          if (panel && panel.classList.contains("open")) {
-            panel.classList.remove("open");
-          } else {
-            const chatPanel = document.getElementById("chatPanel");
-            if (chatPanel && chatPanel.classList.contains("open")) {
-              chatPanel.classList.remove("open");
-            }
-          }
-        }
-      }
+
+    // Native dialogs are in the browser's top layer, above CSS z-index.
+    const dialogs = document.querySelectorAll("dialog[open]");
+    if (dialogs.length) {
+      dialogs[dialogs.length - 1].close();
+      syncOverlay();
+      return;
     }
 
-    if (typeof window.syncOverlay === "function") {
-      window.syncOverlay();
+    const addrSheet = document.getElementById("addrBookSheet");
+    if (addrSheet && !addrSheet.hidden && addrSheet.classList.contains("open")) {
+      window.AddressBook?.close();
+      syncOverlay();
+      return;
     }
-    updateMainButton();
+
+    // Selector-list order is not paint order. For body-level modals use the
+    // computed stacking level, with later DOM siblings winning equal levels.
+    let top = null;
+    let topZ = -Infinity;
+    for (const modal of document.querySelectorAll(".modal.show, #ordersModal.show, #redeemPick.show")) {
+      const z = Number.parseInt(getComputedStyle(modal).zIndex, 10) || 0;
+      if (z >= topZ) { top = modal; topZ = z; }
+    }
+    if (top) {
+      const closeById = {
+        authModal: window.closeAuth,
+        emModal: window.closeEditor,
+        pinModal: window.closePin,
+        setPinModal: window.closeSetPin,
+        qrModal: window.closeQRFull,
+        promoModal: window.closePromo,
+        dashModal: window.closeDash,
+        staffChatModal: window.closeStaffChat,
+        settingsModal: window.closeProfileSettings,
+        ordersModal: window.closeOrdersModal,
+        orderTrackModal: window.closeOrderTrackModal,
+        redeemPick: window.closeRedeemPicker,
+      };
+      const close = closeById[top.id];
+      if (typeof close === "function") close();
+      return;
+    }
+
+    if (document.getElementById("cartPanel")?.classList.contains("open")) {
+      window.closeCartPanel();
+    } else if (document.getElementById("panel")?.classList.contains("open")) {
+      window.closePanel();
+    } else if (document.getElementById("chatPanel")?.classList.contains("open")) {
+      document.getElementById("chatClose")?.click();
+      syncOverlay();
+    } else {
+      syncOverlay();
+    }
   }
 
   function bindBackButton() {

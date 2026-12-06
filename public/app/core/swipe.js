@@ -15,14 +15,26 @@ var p=document.getElementById('panel');if(!p)return;
 var ov=document.getElementById('overlay');
 var sx=0,sy=0,dx=0,dy=0,axis=null,tracking=false,active=false,lastX=0,lastT=0,vel=0;
 var cachedWidth = 0;
+var settleTimer = null;
 
 function setT(x){p.style.setProperty('transform','translateX('+x+'px)','important');}
 function setOv(op){if(ov){ov.style.transition='none';ov.style.opacity=String(op);}}
 function cleanup(){p.style.removeProperty('transform');p.style.transition='';if(ov){ov.style.transition='';ov.style.opacity='';}}
 
+function cancelGesture() {
+  if (!tracking && !active && settleTimer === null) return;
+  if (settleTimer !== null) clearTimeout(settleTimer);
+  settleTimer = null;
+  tracking = false; active = false; axis = null; dx = 0; dy = 0; vel = 0;
+  cleanup();
+}
+
+p.addEventListener('touchcancel', cancelGesture, { passive: true });
+
 p.addEventListener('touchstart', function(e) {
   if (window.innerWidth > 820 || !p.classList.contains('open')) return;
-  if (e.touches.length !== 1) return;
+  if (e.touches.length !== 1) { cancelGesture(); return; }
+  if (settleTimer !== null) return;
   cachedWidth = p.offsetWidth || innerWidth; // Замер 1 раз при старте жеста
   var t = e.touches[0]; sx = t.clientX; sy = t.clientY; lastX = sx; lastT = Date.now();
   dx = 0; dy = 0; axis = null; active = false; tracking = true; vel = 0;
@@ -30,6 +42,7 @@ p.addEventListener('touchstart', function(e) {
 
 p.addEventListener('touchmove', function(e) {
   if (!tracking) return;
+  if (e.touches.length !== 1 || !p.classList.contains('open')) { cancelGesture(); return; }
   var t = e.touches[0]; dx = t.clientX - sx; dy = t.clientY - sy;
   if (!axis) {
     if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
@@ -60,7 +73,8 @@ p.addEventListener('touchend', function() {
   if (ov) ov.style.transition = 'opacity .32s';
   if (shouldClose) {
     setT(w + 24); setOv(0);
-    setTimeout(function() {
+    settleTimer = setTimeout(function() {
+      settleTimer = null;
       if (typeof window.closePanel === 'function') {
         window.closePanel();
       } else {
@@ -71,7 +85,7 @@ p.addEventListener('touchend', function() {
     }, 330);
   } else {
     setT(0); setOv(1);
-    setTimeout(cleanup, 330);
+    settleTimer = setTimeout(function() { settleTimer = null; cleanup(); }, 330);
   }
 }, { passive: true });
 

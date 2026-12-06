@@ -1080,12 +1080,16 @@ function renderCartBase() {
     });
   }
   var cPanel = document.getElementById("cartPanel");
-  function handleCartCloseClick(e, panel) {
+  function closeCartPanel() {
+    if (cPanel) cPanel.classList.remove("open");
+    if (typeof window.syncOverlay === "function") window.syncOverlay();
+  }
+  window.closeCartPanel = closeCartPanel;
+
+  function handleCartCloseClick(e) {
     if (!e.target.closest("#cartTopClose") && !e.target.closest("#cartClose")) return false;
     e.preventDefault();
-    panel.classList.remove("open");
-    if (typeof syncOverlay === "function") syncOverlay();
-    if (window.TgUx) window.TgUx.sync();
+    closeCartPanel();
     return true;
   }
 
@@ -1223,7 +1227,7 @@ function renderCartBase() {
   }
 
   function handleCartPanelClick(e) {
-    if (handleCartCloseClick(e, cPanel)) return;
+    if (handleCartCloseClick(e)) return;
     if (handleCartAddonTabClick(e)) return;
     if (handleCartModifiersToggleClick(e)) return;
     if (handleCartModifierChipClick(e)) return;

@@ -158,6 +158,8 @@
             ordersModalOpener = null;
         }
 
+        window.closeOrdersModal = close;
+
         modal.addEventListener('click', function (event) {
             if (event.target === modal || event.target.closest('.omClose')) close();
         });
