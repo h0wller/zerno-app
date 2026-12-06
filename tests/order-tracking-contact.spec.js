@@ -322,3 +322,52 @@ test('карточка трекинга различает отмену и са�
   await expect(modal).toContainText('Доставка:');
   await expect(modal).toContainText('Советская, 10');
 });
+
+test('a late terminal response for a closed order cannot replace or stop tracking a newer order', async ({ page }) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const originalApi = window.api;
+    const first = { id: 'late-a', no: 901, status: 'new', method: 'delivery', total: 500, items: [] };
+    const second = { ...first, id: 'current-b', no: 902 };
+    window.__trackRace = { first, second, pending: [], current: second };
+    window.api = function (path, ...args) {
+      if (path !== '/orders/mine') return originalApi.call(this, path, ...args);
+      return new Promise(resolve => window.__trackRace.pending.push(resolve));
+    };
+    window.openOrderTrackModal(first);
+  });
+  const modal = page.locator('#orderTrackModal');
+  await expect(modal.locator('.ot-title')).toContainText('#901');
+  await page.clock.runFor(5000);
+  await expect.poll(() => page.evaluate(() => window.__trackRace.pending.length)).toBe(1);
+  await page.evaluate(async () => {
+    const race = window.__trackRace;
+    window.closeOrderTrackModal();
+    window.openOrderTrackModal(race.second);
+    race.pending.shift()({ orders: [{ ...race.first, status: 'done' }] });
+    await Promise.resolve();
+  });
+  await expect(modal.locator('.ot-title')).toContainText('#902');
+  await page.clock.runFor(5000);
+  await expect.poll(() => page.evaluate(() => window.__trackRace.pending.length)).toBe(1);
+  await page.evaluate(async () => {
+    const race = window.__trackRace;
+    race.pending.shift()({ orders: [{ ...race.second, status: 'way' }] });
+    await Promise.resolve();
+  });
+  await expect(modal.locator('.ot-title')).toContainText('#902');
+  await expect(modal).toContainText('Курьер выехал');
+});
+
+test('opening another order with identical details updates the order number', async ({ page }) => {
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const order = { id: 'same-a', no: 903, status: 'new', method: 'delivery', total: 500, items: [] };
+    window.openOrderTrackModal(order);
+    window.openOrderTrackModal({ ...order, id: 'same-b', no: 904 });
+  });
+  await expect(page.locator('#orderTrackModal .ot-title')).toContainText('#904');
+});

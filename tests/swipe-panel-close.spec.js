@@ -255,3 +255,40 @@ for (const viewport of [
     expect(bounds.width).toBeLessThanOrEqual(400 + 1);
   });
 }
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: cancelled touch restores the profile drawer and backdrop`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      localStorage.setItem('zt_inst_hide', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.goto('/?brand=' + brand);
+    await page.waitForFunction(() => typeof window.openPanel === 'function');
+    await page.evaluate(() => window.openPanel());
+    const panel = page.locator('#panel');
+    await expect(panel).toHaveClass(/open/);
+    await expect.poll(() => panel.evaluate(node =>
+      Math.abs(node.getBoundingClientRect().right - innerWidth)
+    )).toBeLessThanOrEqual(1);
+    const client = await page.context().newCDPSession(page);
+    const rect = await panel.boundingBox();
+    const x = Math.ceil(rect.x + 15);
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x, y: 300, id: 1 }],
+    });
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: x + 80, y: 300, id: 1 }],
+    });
+    await expect.poll(() => panel.evaluate(node => node.style.transform)).toContain('translateX(');
+    await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await client.detach();
+    await expect(panel).toHaveClass(/open/);
+    await expect.poll(() => panel.evaluate(node => node.style.transform)).toBe('');
+    await expect.poll(() => page.locator('#overlay').evaluate(node => node.style.opacity)).toBe('');
+    await expect.poll(() => panel.evaluate(node =>
+      Math.abs(node.getBoundingClientRect().right - innerWidth)
+    )).toBeLessThanOrEqual(1);
+  });
+}

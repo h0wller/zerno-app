@@ -225,6 +225,31 @@ test.describe('Модуль заказов профиля', () => {
 
 
 
+  test('Telegram back restores settings focus and closes only the top order dialog', async ({ page }) => {
+    const gear = page.locator('#profileSettingsBtn');
+    await gear.click();
+    await expect(page.locator('#settingsModal #setClose')).toBeFocused();
+    await page.evaluate(() => window.TgUx.closeTop());
+    await expect(page.locator('#settingsModal')).not.toHaveClass(/show/);
+    await expect(gear).toHaveAttribute('aria-expanded', 'false');
+    await expect(gear).toBeFocused();
+    await expect(page.locator('#panel')).toHaveClass(/open/);
+
+    await page.locator('#myOrdersBtn').click();
+    const history = page.locator('#ordersModal');
+    const order = history.locator('[data-open-track="profile-order-1"]');
+    await order.click();
+    await expect(page.locator('#orderTrackModal')).toHaveClass(/show/);
+    await page.evaluate(() => window.TgUx.closeTop());
+    await expect(page.locator('#orderTrackModal')).not.toHaveClass(/show/);
+    await expect(history).toHaveClass(/show/);
+    await expect(order).toBeFocused();
+    await page.evaluate(() => window.TgUx.closeTop());
+    await expect(history).not.toHaveClass(/show/);
+    await expect(page.locator('#myOrdersBtn')).toBeFocused();
+    await expect(page.locator('#panel')).toHaveClass(/open/);
+  });
+
   test('настройки возвращают фокус на шестерёнку при закрытии', async ({ page }) => {
     const gear = page.locator('#profileSettingsBtn');
     await gear.click();
