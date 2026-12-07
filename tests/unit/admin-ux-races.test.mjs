@@ -5,7 +5,7 @@ import { createContext, runInContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 
 function fixture(file, storage = new Map()) {
-  const elements = new Map(), pending = [], toasts = [];
+  const elements = new Map(), pending = [], toasts = [], events = new Map();
   function node(selector) {
     const id = selector.replace(/^#/, '');
     if (!elements.has(id)) {
@@ -22,7 +22,7 @@ function fixture(file, storage = new Map()) {
     return elements.get(id);
   }
   const context = createContext({
-    $: node, document: { getElementById: node, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body'), addEventListener() {} },
+    $: node, document: { getElementById: id => ['tickerTrack','brandMark','brandSeg'].includes(id) ? null : node(id), querySelector: () => null, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body'), addEventListener() {} },
     URLSearchParams, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)), crypto: webcrypto,
     sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key,value) => storage.set(key,value), removeItem: key => storage.delete(key) },
     me: { id: 'admin', role: 'admin', name: 'Admin' }, USER_TOKEN: 'token', __authSessionRevision: 1,
@@ -30,6 +30,7 @@ function fixture(file, storage = new Map()) {
     edit: null, editMode: false, cat: '', query: '', dcat: '', syncOverlay() {}, renderZone() {}, renderRail() {},
     renderMenu() {}, renderDeliveryMenu() {}, loadMenu: async () => {}, loadDelivery: async () => {},
     closeEditor() { node('emModal').classList.remove('show'); },
+    ztBus: { on(event, fn) { if (!events.has(event)) events.set(event, []); events.get(event).push(fn); }, emit(event, value) { for (const fn of events.get(event) || []) fn(value); } },
     setTimeout() {}, refreshPushBtn() {}, renderBonus() {}, renderProfile() {}, confetti() {}, fmtTs: String, toast: msg => toasts.push(msg), confirm: () => true, loadPromos: async () => {},
     api(path, options) { return new Promise((resolve, reject) => pending.push({ path, options, resolve, reject })); },
   });
@@ -249,4 +250,75 @@ test('promotion retry restores original settings and does not create a fresh not
   assert.deepEqual(JSON.parse(JSON.stringify(b.pending[1].options.body)), original);
   b.pending[1].resolve({ ok: true, replayed: true }); await retry;
   assert.equal(b.context.adminIntent.read('week-promo'), null);
+});
+
+test('promo list keeps newest response and clears private rows when session changes', async () => {
+  const f = fixture('admin-extra.js');
+  f.node('promoModal').classList.add('show');
+  const first = f.context.loadPromos(), second = f.context.loadPromos();
+  assert.equal(f.pending.length, 2);
+  f.pending[1].resolve({ promos: [{ id: 'B', code: 'NEW_CODE', kind: 'stamp', value: 1 }] }); await second;
+  f.pending[0].resolve({ promos: [{ id: 'A', code: 'OLD_CODE', kind: 'stamp', value: 1 }] }); await first;
+  assert.match(f.node('pmList').innerHTML, /NEW_CODE/);
+  assert.doesNotMatch(f.node('pmList').innerHTML, /OLD_CODE/);
+  f.context.me = { id: 'guest', role: 'guest' }; f.context.__authSessionRevision++;
+  f.context.ztBus.emit('auth:user-changed');
+  assert.doesNotMatch(f.node('pmList').innerHTML, /NEW_CODE/);
+});
+
+test('failed promo list load shows an explicit error rather than an empty success state', async () => {
+  const f = fixture('admin-extra.js');
+  f.node('promoModal').classList.add('show');
+  const load = f.context.loadPromos();
+  f.pending[0].reject(new Error('offline')); await load;
+  assert.match(f.node('pmList').innerHTML, /Не удалось/);
+});
+
+test('subscribers late response from old session cannot overwrite current report', async () => {
+  const f = fixture('core/dash.js');
+  f.node('dashModal').classList.add('show');
+  const old = f.context.loadSubs();
+  f.context.me = { id: 'next', role: 'admin' }; f.context.__authSessionRevision++;
+  f.context.ztBus.emit('auth:user-changed');
+  f.node('dashModal').classList.add('show');
+  const fresh = f.context.loadSubs();
+  f.pending[1].resolve({ subs: [{ name: 'NEW_SUB', phone: '22' }], tg: [] }); await fresh;
+  f.pending[0].resolve({ subs: [{ name: 'OLD_SUB', phone: '11' }], tg: [] }); await old;
+  assert.match(f.node('pushSubs').innerHTML, /NEW_SUB/);
+  assert.doesNotMatch(f.node('pushSubs').innerHTML, /OLD_SUB/);
+});
+
+test('coffee report cache and in-flight response are scoped to the current account', async () => {
+  const f = fixture('core/dash.js');
+  f.node('dashModal').classList.add('show');
+  f.node('dashCoffeeMonth').value = '2026-12';
+  const first = f.context.loadCoffeeStats();
+  f.pending[0].resolve({ total: 1 });
+  f.pending[1].resolve({ month: '2026-12', items: [{ name: 'OLD_REPORT', qty: 1 }] });
+  await first;
+  f.context.me = { id: 'next', role: 'admin' }; f.context.__authSessionRevision++;
+  f.context.ztBus.emit('auth:user-changed');
+  assert.doesNotMatch(f.node('dashTop').innerHTML, /OLD_REPORT/);
+  f.node('dashModal').classList.add('show');
+  const fresh = f.context.loadCoffeeStats();
+  assert.equal(f.pending.length, 4);
+  f.pending[2].resolve({ total: 2 });
+  f.pending[3].resolve({ month: '2026-12', items: [{ name: 'NEW_REPORT', qty: 1 }] });
+  await fresh;
+  assert.match(f.node('dashTop').innerHTML, /NEW_REPORT/);
+});
+
+test('delivery report permits a new account request and discards the old response', async () => {
+  const f = fixture('core/dash-orders.js');
+  f.node('dashModal').classList.add('show');
+  const first = f.context.loadOrdersStats();
+  f.context.me = { id: 'next', role: 'admin' }; f.context.__authSessionRevision++;
+  f.context.ztBus.emit('auth:user-changed');
+  f.node('dashModal').classList.add('show');
+  const fresh = f.context.loadOrdersStats();
+  assert.equal(f.pending.length, 2);
+  f.pending[1].resolve({ week: { guest: { top: [{ name: 'NEW_ORDERS', qty: 1 }] } } }); await fresh;
+  f.pending[0].resolve({ week: { guest: { top: [{ name: 'OLD_ORDERS', qty: 1 }] } } }); await first;
+  assert.match(f.node('dashOrders').innerHTML, /NEW_ORDERS/);
+  assert.doesNotMatch(f.node('dashOrders').innerHTML, /OLD_ORDERS/);
 });
