@@ -655,3 +655,32 @@ test('account deletion waits for active fulfillment without losing customer or o
   assert.equal(db.prepare('SELECT cid FROM orders WHERE id=?').get(order.id).cid, '');
   assert.equal((await request('/me', { token })).status, 401);
 });
+
+test('oversized delivery addresses are rejected and historical oversized rows are flagged in list responses', async () => {
+  const token = await registerVerified('Address Guest', '+7 900 200-03-28');
+  const staff = await registerVerified('Address Dispatcher', '+7 900 200-03-29');
+  await activateStaff(staff, 'integration-order-verification-dispatch-2026');
+  const body = orderBody('address-limit-001');
+  for (const extra of [
+    {street:'x'.repeat(121),house:'1'},
+    {street:'Советская',house:'1'.repeat(21)},
+    {addr:'x'.repeat(501)}
+  ]) {
+    const rejected = await request('/orders', {method:'POST',token,body:{...body,...extra}});
+    assert.equal(rejected.status,400,JSON.stringify(rejected.json));
+    assert.equal(rejected.json.code,'ADDRESS_TOO_LONG');
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0);
+  const created = await request('/orders',{method:'POST',token,body});
+  assert.equal(created.status,200);
+  const id = created.json.order.id;
+  const legacy = 'x'.repeat(501);
+  db.prepare('UPDATE orders SET addr=? WHERE id=?').run(legacy,id);
+  const queue = await request('/orders',{token:staff});
+  const found = queue.json.orders.find(o=>o.id===id);
+  assert.ok(found.addr.length<=500);
+  assert.equal(found.address_truncated,true);
+  const mine = await request('/orders/mine?id='+encodeURIComponent(id),{token});
+  assert.equal(mine.json.orders[0].address_truncated,true);
+  assert.equal(db.prepare('SELECT addr FROM orders WHERE id=?').get(id).addr,legacy);
+});
