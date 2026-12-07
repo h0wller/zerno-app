@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 
 function fixture(file) {
-  const elements = new Map(), pending = [], events = new Map(), toasts = [];
+  const elements = new Map(), pending = [], events = new Map(), toasts = [], intervals = new Map();
   function node(selector) {
     const id = selector.replace(/^#/, '');
     if (!elements.has(id)) elements.set(id, {
@@ -17,21 +17,21 @@ function fixture(file) {
   let subscription = { toJSON: () => ({ endpoint: 'https://push.invalid/device' }) };
   let getSubscription = async () => subscription;
   const reg = { pushManager: { getSubscription: () => getSubscription(), subscribe: async () => subscription } };
-  const store = new Map();
+  const store = new Map([['zt_user','token-a']]);
   const context = createContext({
-    $: node, document: { getElementById: node }, console,
+    $: node, document: { getElementById: id => id === 'pushHint' ? elements.get(id) || null : node(id), visibilityState: 'visible', addEventListener() {} }, console,
     USER_TOKEN: 'token-a', __authSessionRevision: 1, me: customer,
     Notification: { permission: 'granted' }, PushManager: {},
-    navigator: { userAgent: 'Chrome', serviceWorker: { ready: Promise.resolve(reg) } },
+    navigator: { userAgent: 'Chrome', serviceWorker: { ready: Promise.resolve(reg), addEventListener() {} } },
     matchMedia: () => ({ matches: false }), localStorage: { getItem: key => store.get(key) || null, setItem: (key,v) => store.set(key,v) },
-    setTimeout() { return 1; }, clearTimeout() {}, confirm: () => true,
+    setTimeout() { return 1; }, clearTimeout() {}, setInterval(fn, ms) { intervals.set(ms, fn); return ms; }, clearInterval() {}, addEventListener() {}, confirm: () => true,
     toast: msg => toasts.push(msg),
     ztBus: { on(event, handler) { if (!events.has(event)) events.set(event, []); events.get(event).push(handler); } },
     api(path, options) { return new Promise((resolve, reject) => pending.push({ path, options, resolve, reject })); },
   });
   context.window = context;
   runInContext(readFileSync(new URL('../../public/app/core/' + file, import.meta.url), 'utf8'), context);
-  return { context, node, pending, toasts, setSubscriptionGetter(fn) { getSubscription = fn; },
+  return { context, node, pending, toasts, pollProfile() { return intervals.get(45000)(); }, loadLive() { runInContext(readFileSync(new URL('../../public/app/live.js', import.meta.url), 'utf8'), context); }, setSubscriptionGetter(fn) { getSubscription = fn; },
     switchAccount() {
       context.USER_TOKEN = 'token-b'; context.__authSessionRevision++;
       context.me = { id: 'B', role: 'admin', notify_tg: 1, notify_web: 1 };
@@ -112,4 +112,33 @@ test('admin broadcast is single-flight across both send actions', async () => {
   await Promise.all([first, second]);
   assert.equal(count, 1);
   assert.equal(f.node('pushSend').disabled, false);
+});
+
+test('unconfirmed write and failed reconciliation lock preferences until explicit retry succeeds', async () => {
+  const f = fixture('notify.js');
+  const first = f.context.applyNotify(false, false);
+  f.pending[0].reject(new Error('response lost'));
+  await turn();
+  f.pending[1].reject(new Error('offline')); await first;
+  assert.equal(f.node('notifySettingsStatus').hidden, false);
+  assert.equal(f.node('notifySettingsRetry').hidden, false);
+  assert.equal(f.node('ntWeb2').disabled, true);
+  await f.context.applyNotify(true, true);
+  assert.equal(f.pending.length, 2);
+  const retry = f.context.refreshNotifySettings();
+  f.pending[2].resolve({ customer: { id: 'A', notify_tg: 0, notify_web: 1 } }); await retry;
+  assert.equal(f.node('notifySettingsStatus').hidden, true);
+  assert.equal(f.node('ntWeb2').disabled, false);
+  assert.equal(f.node('ntTg2').checked, false);
+});
+
+test('older live profile response cannot overwrite a completed preference write', async () => {
+  const f = fixture('notify.js');
+  f.loadLive();
+  const old = f.pollProfile();
+  const save = f.context.applyNotify(false, false);
+  f.pending[1].resolve({ customer: { id: 'A', notify_tg: 0, notify_web: 0 } }); await save;
+  f.pending[0].resolve({ customer: { id: 'A', notify_tg: 1, notify_web: 1 } }); await old;
+  assert.equal(f.context.me.notify_web, 0);
+  assert.equal(f.node('ntWeb2').checked, false);
 });

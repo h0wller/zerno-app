@@ -1,7 +1,7 @@
 /* public/app/core/notify.js — единое управление каналами уведомлений профиля. */
 (function () {
     'use strict';
-    let pending = null, unknown = false;
+    let pending = null, unknown = false, notifyRevision = 0;
     const sessionKey = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null]);
     let session = sessionKey();
     function isCurrent(operation) {
@@ -48,6 +48,7 @@
         if (!window.me || !window.USER_TOKEN || pending?.session === sessionKey()) return;
         const operation = { session: sessionKey() };
         pending = operation;
+        notifyRevision++;
         syncNotifyAll();
         try {
             await readPreferences(operation);
@@ -57,13 +58,19 @@
                 toast(error.message, '⚠️');
             }
         } finally {
-            if (isCurrent(operation)) { pending = null; syncNotifyAll(); }
+            if (isCurrent(operation)) {
+                pending = null;
+                notifyRevision++;
+                syncNotifyAll();
+                if (!unknown && typeof window.refreshPushBtn === 'function') window.refreshPushBtn();
+            }
         }
     }
     async function applyNotify(telegram, browser) {
         if (!window.me || !window.USER_TOKEN || unknown || pending?.session === sessionKey()) return;
         const operation = { session: sessionKey() };
         pending = operation;
+        notifyRevision++;
         syncNotifyAll();
         try {
             const response = await api('/me/notify', {
@@ -82,6 +89,7 @@
         } finally {
             if (isCurrent(operation)) {
                 pending = null;
+                notifyRevision++;
                 syncNotifyAll();
                 if (!unknown && typeof window.refreshPushBtn === 'function') window.refreshPushBtn();
             }
@@ -90,10 +98,12 @@
     window.ztBus?.on('auth:user-changed', () => {
         if (session === sessionKey()) return;
         session = sessionKey();
+        notifyRevision++;
         pending = null;
         unknown = false;
         syncNotifyAll();
     });
+    window.getNotifyRevision = () => notifyRevision;
     window.syncNotifyAll = syncNotifyAll;
     window.syncNotifyUI = syncNotifyAll;
     window.applyNotify = applyNotify;

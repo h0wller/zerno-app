@@ -86,7 +86,7 @@
 | `core/qr.js` | `drawQR`, единственная полноэкранная QR-модалка `#qrModal`, открытие QR из профиля, wake lock | `window.drawQR`, `window.openQRFull`, `window.closeQRFull` |
 | `core/review.js` | `#reviewBtn`, `maybeAskReview` для публичного отзыва на Картах; это не хранилище отзывов по заказам | `window.maybeAskReview` |
 | `core/preorder-timer.js` | Таймеры «Предзаказ» в карточках заказов профиля | `window.PreorderTimer` |
-| `core/notify.js` | Единое состояние каналов уведомлений в настройках профиля: блокировка во время записи, сверка при неизвестном результате, `#notifySettingsStatus` и `#notifySettingsRetry`, привязка к сессии | `window.syncNotifyAll`, `window.applyNotify`, `window.syncNotifyUI`, `window.refreshNotifySettings` |
+| `core/notify.js` | Единое состояние каналов уведомлений в настройках профиля: блокировка во время записи, сверка при неизвестном результате, `#notifySettingsStatus` и `#notifySettingsRetry`, привязка к сессии | `window.syncNotifyAll`, `window.applyNotify`, `window.syncNotifyUI`, `window.refreshNotifySettings`, `window.getNotifyRevision` (live.js rejects profile responses that crossed a settings write) |
 
 ## 7. Авторизация и доступ
 
