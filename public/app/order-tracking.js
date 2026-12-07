@@ -54,14 +54,10 @@ import { restoreOrderItems } from './core/order-reorder.js';
 
   function statusStepIndex(status, isPickup) {
     if (status === "cancel") return -1;
-    if (status === "done") return 3;
-    if (isPickup) {
-      if (status === "cook") return 2;
-      if (status === "accept") return 1;
-      return 0;
-    }
-    if (status === "way") return 2;
-    if (status === "cook" || status === "accept") return 1;
+    if (status === "done") return isPickup ? 3 : 4;
+    if (status === "cook") return 2;
+    if (status === "accept") return 1;
+    if (!isPickup && status === "way") return 3;
     return 0;
   }
 
@@ -118,13 +114,14 @@ import { restoreOrderItems } from './core/order-reorder.js';
   async function repeatTrackedOrder() {
     var order = activeTrackOrder;
     var generation = trackGeneration;
+    var sessionRevision = window.__authSessionRevision;
     if (!order || !Array.isArray(order.items)) return;
     if ((!Array.isArray(window.DMENU) || !window.DMENU.length) &&
         order.items.some(function (item) { return item.opt && !Number.isInteger(item.oi); }) &&
         typeof window.loadDelivery === "function") {
       await window.loadDelivery();
     }
-    if (generation !== trackGeneration) return;
+    if (generation !== trackGeneration || sessionRevision !== window.__authSessionRevision) return;
     var repeatedItems = restoreOrderItems(order.items, window.DMENU);
     if (repeatedItems.some(function (item) { return item.opt && item.oi < 0; })) {
       window.toast("Не удалось восстановить вариант одной из позиций. Проверьте меню и повторите заказ.", "⚠️");
@@ -165,8 +162,22 @@ import { restoreOrderItems } from './core/order-reorder.js';
       modal = document.createElement("div");
       modal.id = "orderTrackModal";
       modal.className = "modal";
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.setAttribute("aria-labelledby", "orderTrackTitle");
       document.body.appendChild(modal);
       modal.addEventListener("click", handleTrackModalClick);
+      modal.addEventListener("keydown", function (event) {
+        if (event.key === "Tab" && typeof window.trapModalFocus === "function") {
+          window.trapModalFocus(event, modal, 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+        }
+      });
+    }
+    var focusedAction = null;
+    if (modal.classList.contains("show") && modal.contains(document.activeElement)) {
+      focusedAction = ["data-ot-close", "data-ot-chat", "data-ot-repeat"].find(function (attr) {
+        return document.activeElement.hasAttribute(attr);
+      });
     }
 
     lastRenderedSignature = signature;
@@ -176,20 +187,21 @@ import { restoreOrderItems } from './core/order-reorder.js';
     var stepIdx = statusStepIndex(status, isPickup);
     var steps = isPickup
       ? [
-          { l: "Новый", ic: "📝" },
+          { l: "Оформлен", ic: "📝" },
           { l: "Подтверждён", ic: "✅" },
           { l: "Готовится", ic: "🔥" },
           { l: "Выдан", ic: "🛍" }
         ]
       : [
-          { l: "Новый", ic: "📝" },
+          { l: "Оформлен", ic: "📝" },
+          { l: "Принят", ic: "✅" },
           { l: "Готовится", ic: "🔥" },
           { l: "Курьер в пути", ic: "🛵" },
           { l: "Доставлен", ic: "✅" }
         ];
 
     var statusLabels = {
-      new: "📝 Заказ принят",
+      new: "📝 Заказ оформлен, ожидает подтверждения",
       accept: "✅ Заказ подтверждён",
       cook: isPickup ? "🔥 Заказ готовится к самовывозу" : "🔥 Заказ готовится",
       way: "🛵 Курьер выехал",
@@ -199,7 +211,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
 
     var stepsHtml = steps.map(function (step, index) {
       var cls = canceled ? "" : (index < stepIdx ? "done" : (index === stepIdx ? "active" : ""));
-      return '<div class="ot-step ' + cls + '">' +
+      return '<div class="ot-step ' + cls + '"' + (index === stepIdx ? ' aria-current="step"' : '') + '>' +
         '<div class="ot-dot">' + step.ic + "</div>" +
         '<span class="ot-lbl">' + step.l + "</span>" +
       "</div>";
@@ -238,7 +250,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
         (order.addr ? ", " + window.esc(order.addr) : "");
     var schedule = order.is_preorder && order.slot && order.slot !== "asap"
       ? "⏰ Предзаказ · " + window.esc(order.slot)
-      : (isPickup ? "⏰ Время самовывоза согласуется с заведением" : "⏰ Доставка · около 45 минут");
+      : (isPickup ? "⏰ Время самовывоза согласуется с заведением" : (status === "new" ? "⏰ Время уточним после подтверждения" : "⏰ Время доставки уточняется заведением"));
     var etaHtml = order.eta
       ? '<div class="ot-live-note">🕒 Обновлённое время: ' + window.esc(order.eta) + "</div>"
       : "";
@@ -250,10 +262,10 @@ import { restoreOrderItems } from './core/order-reorder.js';
       '<div class="modal-card ot-card">' +
         '<button type="button" class="mclose" data-ot-close aria-label="Закрыть">✕</button>' +
         '<div class="ot-head-badge">' + (statusLabels[status] || statusLabels.new) + "</div>" +
-        '<h3 class="ot-title">Заказ #' + window.esc(order.no || order.id || "—") + "</h3>" +
+        '<h3 id="orderTrackTitle" class="ot-title">Заказ #' + window.esc(order.no || order.id || "—") + "</h3>" +
         '<div class="msub">' + destination + "<br>" + schedule + "</div>" +
         etaHtml + cancelHtml +
-        (canceled ? "" : '<div class="ot-progress" data-step-idx="' + stepIdx + '">' + stepsHtml + "</div>") +
+        (canceled ? "" : '<div class="ot-progress" data-method="' + (isPickup ? "pickup" : "delivery") + '" data-step-idx="' + stepIdx + '">' + stepsHtml + "</div>") +
         '<div class="ot-items-box">' +
           (itemsHtml || '<div class="ot-item-row"><span>Состав заказа сохранён</span></div>') +
           giftsHtml +
@@ -267,6 +279,10 @@ import { restoreOrderItems } from './core/order-reorder.js';
           '<button type="button" class="btn ghost" data-ot-repeat>🔁 Повторить заказ</button>' +
         "</div>" +
       "</div>";
+    if (focusedAction) {
+      var replacement = modal.querySelector("[" + focusedAction + "]");
+      if (replacement) replacement.focus({ preventScroll: true });
+    }
     return true;
   }
 
@@ -303,6 +319,14 @@ import { restoreOrderItems } from './core/order-reorder.js';
             ? String(candidate.id) === String(order.id)
             : String(candidate.no) === String(order.no);
         });
+        if (!found && order.id != null) {
+          // The exact-owner lookup also covers orders older than the recent list.
+          var exact = await window.api("/orders/mine?id=" + encodeURIComponent(order.id));
+          if (!isCurrent()) return;
+          found = ((exact && exact.orders) || []).find(function (candidate) {
+            return String(candidate.id) === String(order.id);
+          });
+        }
         if (found) {
           // A response belongs only to its own modal generation, never a later order.
           renderTrackModalContent(found);
@@ -345,6 +369,16 @@ import { restoreOrderItems } from './core/order-reorder.js';
       returnTarget.focus({ preventScroll: true });
     }
   }
+
+  var observedTrackSession = window.__authSessionRevision;
+  if (window.ztBus) window.ztBus.on("auth:user-changed", function () {
+    var revision = window.__authSessionRevision;
+    if (revision === observedTrackSession) return;
+    observedTrackSession = revision;
+    var modal = document.getElementById("orderTrackModal");
+    if (modal || activeTrackOrder) closeOrderTrackModal();
+    if (modal) modal.innerHTML = "";
+  });
 
   window.openOrderTrackModal = openOrderTrackModal;
   window.closeOrderTrackModal = closeOrderTrackModal;

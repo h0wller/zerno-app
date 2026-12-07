@@ -69,7 +69,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `order-tracking.js` | Модалка `#orderTrackModal`, state-specific delivery/pickup/cancel state, items/modifiers/gifts/fees/discounts/eta; перерисовка только при изменении данных/идентификатора; polling с поколением запроса, один запрос за раз, возврат фокуса | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
+| `order-tracking.js` | Модалка `#orderTrackModal`, пять этапов доставки, четыре этапа самовывоза, отдельная отмена; items/modifiers/gifts/fees/discounts/eta; перерисовка с сохранением фокуса; polling с поколением запроса и точным lookup при отсутствии заказа в recent list; очистка при смене сессии, возврат фокуса | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
 | `core/order-reorder.js` | Чистое восстановление позиций заказа: выбранные варианты, модификаторы и ключи корзины; общий helper для deep link и tracking | `restoreOrderItems` (ESM export) |
 | `orders.js` | `#ordersList` (активная очередь диспетчера), `#ordersHistoryModal`, `#dispatchAttentionBar` (срочность, звуковые настройки и возраст этапов только для роли dispatch), пятиминутный deadline принятия, повторная сирена и анимация следующей кнопки статуса; подключение `ui/dispatch-orders.css`; статусы/задержки; «Активация гостей» (`loadPending`); inject redeems в дашборд | `window.renderOrders`, `window.loadPending` |
 | `core/order-reminder-policy.js` | Чистая браузерная политика сроков этапов, workload-based cooking estimate, минутного repeat cadence сирены и исключения будущих предзаказов; runtime-потребитель — только `orders.js` | `getOrderReminderState`, `getOrderCookingThresholdMs`, `shouldRepeatOrderSiren`, `ORDER_REMINDER_THRESHOLDS_MS`, `ORDER_REMINDER_SIREN_REPEAT_MS` |
