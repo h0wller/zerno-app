@@ -173,12 +173,22 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
       body: '{}'
     }));
     await page.goto('/?brand=delivery');
-    await page.waitForFunction(() => typeof window.setUser === 'function' && window.setUser.__deepWrap === 1);
+    await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.ztBus?.on === 'function' &&
+      document.documentElement.getAttribute('data-staff-ready') === '1');
+    const beforeRevision = await page.evaluate(() => {
+      window.__testSessionEvents = [];
+      window.ztBus.on('auth:user-changed', customer => window.__testSessionEvents.push({
+        name: customer?.name ?? null, token: window.USER_TOKEN, revision: window.__authSessionRevision
+      }));
+      return Number(window.__authSessionRevision) || 0;
+    });
 
     await page.evaluate(() => window.setUser('session-test-token', { name: 'Session Test' }));
     await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user'))).toBe('session-test-token');
     await expect.poll(() => page.evaluate(() => window.me && window.me.name)).toBe('Session Test');
-    expect(await page.evaluate(() => window.setUser.__deepWrap)).toBe(1);
+    expect(await page.evaluate(() => window.__testSessionEvents)).toEqual([
+      { name: 'Session Test', token: 'session-test-token', revision: beforeRevision + 1 }
+    ]);
 
     const afterSet = await page.evaluate(() => ({
       token: window.USER_TOKEN,
@@ -201,6 +211,10 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
       customer: window.me
     }));
     expect(afterReset).toEqual({ token: null, storedToken: null, customer: null });
+    expect(await page.evaluate(() => window.__testSessionEvents)).toEqual([
+      { name: 'Session Test', token: 'session-test-token', revision: beforeRevision + 1 },
+      { name: null, token: null, revision: beforeRevision + 2 }
+    ]);
   });
 
   test('role hint storage failure does not invalidate staff sessions', async ({ page }) => {
