@@ -60,14 +60,16 @@ test.describe('Delivery card cart state', () => {
     expect(rowBounds.rowLeft, 'quantity row must stay inside card left border').toBeGreaterThanOrEqual(rowBounds.cardLeft - 1);
     expect(rowBounds.rowRight, 'quantity row must stay inside card right border').toBeLessThanOrEqual(rowBounds.cardRight + 1);
     await expect(page.locator('#toasts .toast')).toHaveCount(0, { timeout: 3500 });
-    await add.scrollIntoViewIfNeeded();
-    await page.evaluate(() => window.scrollBy(0, -90));
-    const unobscured = await page.evaluate(() => {
-      const cta = document.querySelector('#deliveryGrid [data-add].incart').getBoundingClientRect();
+    // A fixed negative scroll offset can move an already-visible CTA down into
+    // the FAB; center the same actual control in the viewport instead.
+    await add.evaluate(node => node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+    await expect.poll(() => add.evaluate(node => {
+      const cta = node.getBoundingClientRect();
       const fab = document.querySelector('#cartFab').getBoundingClientRect();
-      return !(cta.left < fab.right && cta.right > fab.left && cta.top < fab.bottom && cta.bottom > fab.top);
-    });
-    expect(unobscured, 'in-cart CTA must be scrollable clear of the fixed cart FAB').toBe(true);
+      const center = document.elementFromPoint(cta.x + cta.width / 2, cta.y + cta.height / 2);
+      return cta.top >= 0 && cta.bottom <= innerHeight && !!center && node.contains(center) &&
+        !(cta.left < fab.right && cta.right > fab.left && cta.top < fab.bottom && cta.bottom > fab.top);
+    }), { message: 'in-cart CTA must be scrollable clear of the fixed cart FAB and hit-testable' }).toBe(true);
     await testInfo.attach('delivery-card-in-cart-cta-228px', {
       body: await add.screenshot(),
       contentType: 'image/png'

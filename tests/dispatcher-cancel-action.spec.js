@@ -110,7 +110,8 @@ test('stale status conflict refreshes the queue immediately and removes the term
   expect(requests).toBe(1);
 });
 
-test('pending status action remains locked after queue rerender and offline refresh blocks stale actions', async ({ page }) => {
+test('pending status action remains locked after queue rerender and offline refresh blocks stale actions', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'Pending Dispatcher' } });
   expect(seeded.ok()).toBe(true);
   const staff = await seeded.json();
@@ -143,15 +144,25 @@ test('pending status action remains locked after queue rerender and offline refr
   const card = page.locator('.orderCard[data-oid="pending-order"]');
   const accept = card.locator('[data-os="accept"]');
   await expect(accept).toBeEnabled();
+  await expect.poll(() => accept.evaluate(node => getComputedStyle(node).animationName)).not.toBe('none');
+  const stable = await accept.evaluate(async node => {
+    const animation = node.getAnimations().find(a => a.effect?.target === node);
+    if (!animation) return false;
+    const frames = animation.effect.getKeyframes();
+    return frames.every(frame => !frame.transform || frame.transform === 'none');
+  });
+  expect(stable, 'attention animation must not move or scale the click target').toBe(true);
   await accept.click();
   await expect.poll(() => requests).toBe(1);
   try {
     await page.evaluate(() => window.renderOrders(true, true));
     await expect(accept).toBeDisabled({ timeout: 2000 });
+    await testInfo.attach('dispatcher-action-pending', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
     offline = true;
   } finally { release(); }
   await expect(page.locator('#ordersQueueStatus')).toBeVisible();
   await expect(accept).toBeDisabled();
+  await testInfo.attach('dispatcher-queue-offline', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
   offline = false;
   await page.locator('#ordersRefresh').click();
   await expect(accept).toBeEnabled();
