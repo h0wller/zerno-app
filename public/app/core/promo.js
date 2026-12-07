@@ -148,7 +148,10 @@
         }
       });
 
+      let promoCreate = null;
       $("#pmCreate").onclick = async () => {
+        if (promoCreate || window.me?.role !== 'admin' || !window.USER_TOKEN ||
+            !$("#promoModal").classList.contains('show')) return;
         const body = {
           code: $("#pmCode").value,
           kind: $("#pmKind").value,
@@ -156,13 +159,24 @@
           days: +$("#pmDays").value || 0,
           maxuses: +$("#pmMax").value || 0,
         };
+        const operation = { session: promoSession() };
+        promoCreate = operation;
+        $("#pmCreate").disabled = true;
+        const isCurrent = () => promoCreate === operation && operation.session === promoSession() &&
+          $("#promoModal").classList.contains('show');
         try {
           await api("/promos", { method: "POST", body });
-          $("#pmCode").value = "";
+          if (!isCurrent()) return;
+          if ($("#pmCode").value === body.code) $("#pmCode").value = "";
           loadPromos();
           toast("Промокод создан — делитесь кодом!", "🎟");
         } catch (e) {
-          toast(e.message, "⚠️");
+          if (isCurrent()) toast(e.message, "⚠️");
+        } finally {
+          if (promoCreate === operation) {
+            promoCreate = null;
+            $("#pmCreate").disabled = false;
+          }
         }
       };
 
@@ -252,6 +266,9 @@ let lastPromoSession = promoSession();
 window.ztBus?.on('auth:user-changed', () => {
   if (lastPromoSession === promoSession()) return;
   lastPromoSession = promoSession();
+  promoCreate = null;
+  $('#pmCreate').disabled = false;
+  $('#pmCode').value = '';
   guestPromo = null;
   $('#promoBtn').disabled = false;
   $('#promoInput').value = '';
