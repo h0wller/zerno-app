@@ -678,7 +678,7 @@ test.describe('P0 cashier activation UI', () => {
     await page.route('**/api/auth/activate-guest', async (route) => {
       activationCalls += 1;
       const body = route.request().postDataJSON() || {};
-      if (scenario.brand === 'coffee' && body.code !== '2468') {
+      if (scenario.brand === 'coffee' && body.code !== '24682468') {
         await route.fulfill({
           status: 403,
           contentType: 'application/json',
@@ -765,15 +765,15 @@ test.describe('P0 cashier activation UI', () => {
         const beforeInvalid = activationCalls;
         await page.locator('#actCode').fill('12');
         await page.locator('#actBtn').click();
-        await expect(page.locator('#toasts .toast').last()).toContainText('4-значный код');
+        await expect(page.locator('#toasts .toast').last()).toContainText('8-значный код');
         expect(activationCalls).toBe(beforeInvalid);
   
-        await page.locator('#actCode').fill('9999');
+        await page.locator('#actCode').fill('99999999');
         await page.locator('#actBtn').click();
         await expect(page.locator('#toasts .toast').last()).toContainText('Неверный код');
         await expect(page.locator('#actBtn')).toBeEnabled();
   
-        await page.locator('#actCode').fill('2468');
+        await page.locator('#actCode').fill('24682468');
         await page.locator('#actBtn').click();
         await expect(page.locator('#setPinModal')).toHaveClass(/show/);
         await expect(page.locator('#setPinModal .msub')).toContainText('Прежний PIN сброшен');
@@ -789,7 +789,7 @@ test.describe('P0 cashier activation UI', () => {
           contentType: 'image/png'
         });
       } else {
-        await page.locator('#actCode').fill('2468');
+        await page.locator('#actCode').fill('24682468');
         await page.locator('#actBtn').click();
         await expect(page.locator('#verifyNote')).toBeHidden();
         await expect(page.locator('#deliveryView')).toBeVisible();

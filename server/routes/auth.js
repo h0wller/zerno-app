@@ -21,6 +21,14 @@ import { TG_BOT_USERNAME, ADMIN_CODE, CASHIER_CODE, DISPATCH_CODE, SMS_AUTH_ENAB
 
 export const authRouter = express.Router();
 
+function newCashierActivationCode() {
+  let code;
+  do {
+    code = String(crypto.randomInt(10000000,100000000));
+  } while (db.prepare('SELECT 1 FROM customers WHERE actcode=? AND verified=0').get(code));
+  return code;
+}
+
 function createCustomerWithSource(res, name, phone, pin, source) {
   const result = createCustomer(name, phone, pin);
   if (result.err) {
@@ -231,6 +239,7 @@ authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
   if (req.body.consent !== 1 && req.body.consent !== true) {
     return res.status(400).json({ error: 'Нужно согласие с политикой конфиденциальности' });
   }
+  if ((!SMS_AUTH_ENABLED || !req.body.code) && !reserveOtpAttempt(req,res,'pending-create')) return;
   const p = fmtPhone(req.body.phone || '');
   const ex = db.prepare('SELECT * FROM customers WHERE phone=?').get(p);
   if (ex) {
@@ -271,10 +280,7 @@ authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
     addHist(r.customer.id, 'Подтверждение по SMS', 'Система');
     db.prepare('UPDATE customers SET consent=? WHERE id=?').run(nowISO() + ' v1', r.customer.id);
   } else {
-    let ac;
-    do {
-      ac = String(Math.floor(1000 + Math.random() * 9000));
-    } while (db.prepare('SELECT 1 FROM customers WHERE actcode=? AND verified=0').get(ac));
+    const ac = newCashierActivationCode();
     db.prepare('UPDATE customers SET actcode=? WHERE id=?').run(ac, r.customer.id);
     const staff = db.prepare("SELECT id FROM customers WHERE role IN ('cashier','admin')").all();
     for (const s of staff) {
@@ -357,7 +363,8 @@ authRouter.post('/api/auth/activate-guest', userGuard,(req, res) => {
     return res.status(429).json({ error: `Слишком много попыток. Пауза ${wait} сек.` });
   }
   const code = String(req.body.code || '').trim();
-  if (!/^\d{4}$/.test(code)) return res.status(400).json({ error: 'Код — 4 цифры' });
+  if (!/^\d{8}$/.test(code)) return res.status(400).json({ error: 'Код кассира — 8 цифр. Если у вас старый код, попросите кассира обновить его.' });
+  if (!reserveOtpAttempt(req,res,'cashier-proof')) return;
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id);
   if (c.verified) return res.status(409).json({ error: 'Профиль уже активирован' });
   if (!c.actcode || c.actcode !== code) {
@@ -535,9 +542,18 @@ authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
 });
 
 authRouter.get('/api/staff/pending', pendingGuard, (req, res) => {
-  res.json({
-    pending: db.prepare('SELECT id,name,phone,actcode,created_at FROM customers WHERE verified=0 AND actcode IS NOT NULL ORDER BY created_at DESC LIMIT 20').all()
-  });
+  const pending = db.transaction(() => {
+    const rows = db.prepare("SELECT id,name,phone,actcode,created_at FROM customers WHERE role='guest' AND verified=0 AND actcode IS NOT NULL ORDER BY created_at DESC LIMIT 20").all();
+    // Upgrade old 4-digit invitations only at the trusted staff boundary.
+    for (const row of rows) {
+      if (!/^\d{8}$/.test(row.actcode)) {
+        row.actcode = newCashierActivationCode();
+        db.prepare('UPDATE customers SET actcode=? WHERE id=? AND verified=0').run(row.actcode,row.id);
+      }
+    }
+    return rows;
+  }).immediate();
+  res.json({pending});
 });
 
 // Настройка бонусов (только админ): регистрация, регистрация по QR, установка приложения.

@@ -241,10 +241,10 @@ window.renderVerifyNote=function(){
       '<details class="profile-activation-details"' + (activationDetailsWasOpen ? ' open' : '') + '>' +
         '<summary><span>Активировать через кассира</span><span class="profile-activation-chevron" aria-hidden="true">⌄</span></summary>' +
         '<div class="profile-activation-details-content">' +
-          '<p>Получите 4-значный код у кассира и введите его здесь.</p>' +
+          '<p>Получите 8-значный код у кассира и введите его здесь.</p>' +
           '<div class="profile-activation-row">' +
             '<label class="profile-activation-label" for="actCode">Код кассира</label>' +
-            '<input id="actCode" inputmode="numeric" maxlength="4" placeholder="4 цифры" aria-label="Четырёхзначный код кассира" autocomplete="one-time-code">' +
+            '<input id="actCode" inputmode="numeric" maxlength="8" placeholder="8 цифр" aria-label="Восьмизначный код кассира" autocomplete="one-time-code">' +
             '<button class="btn fire" id="actBtn" type="button">Активировать</button>' +
           '</div>' +
         '</div>' +
@@ -351,8 +351,8 @@ window.renderVerifyNote=function(){
     if(ab.disabled) return;
     var input = document.getElementById('actCode');
     var code = input ? input.value.trim() : '';
-    if(!/^\d{4}$/.test(code)){
-      toast('Введите 4-значный код активации', '⚠️');
+    if(!/^\d{8}$/.test(code)){
+      toast('Введите 8-значный код активации', '⚠️');
       if(input) input.focus();
       return;
     }

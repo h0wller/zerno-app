@@ -165,7 +165,7 @@ test('guest activation enforces the lockout before accepting a correct activatio
   assert.ok(target?.actcode, 'authorized staff should see the pending activation code');
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    const rejected = await api('/api/auth/activate-guest', { code: '0000' }, guest.json.token);
+    const rejected = await api('/api/auth/activate-guest', { code: '00000000' }, guest.json.token);
     assert.equal(rejected.status, 403, JSON.stringify(rejected.json));
   }
 
@@ -173,4 +173,19 @@ test('guest activation enforces the lockout before accepting a correct activatio
     code: target.actcode
   }, guest.json.token);
   assert.equal(correctButLocked.status, 429, JSON.stringify(correctButLocked.json));
+});
+
+test('cashier proof attempts share a network budget across newly created accounts',async()=>{
+  for(let i=0;i<30;i++){
+    const phone='+790000040'+String(i).padStart(2,'0');
+    const pending=await api('/api/auth/register',{name:'Activation Budget',phone,consent:true});
+    assert.equal(pending.status,200,JSON.stringify(pending.json));
+    const denied=await api('/api/auth/activate-guest',{code:'00000000'},pending.json.token);
+    if(denied.status===429){
+      assert.equal(denied.json.code,'OTP_ATTEMPT_LIMIT');
+      return;
+    }
+    assert.equal(denied.status,403);
+  }
+  assert.fail('rotating accounts must not bypass the network budget');
 });

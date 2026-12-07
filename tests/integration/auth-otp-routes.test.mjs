@@ -244,7 +244,7 @@ test('cashier activation code verifies a pending profile and grants the welcome 
     'SELECT actcode, verified FROM customers WHERE id=?'
   ).get(pending.json.customer.id);
   assert.equal(pendingRow?.verified, 0);
-  assert.match(pendingRow?.actcode || '', /^\d{4}$/);
+  assert.match(pendingRow?.actcode || '', /^\d{8}$/);
 
   const activation = await api(
     '/api/auth/activate-guest',
@@ -318,7 +318,7 @@ test('cashier activation does not invent a welcome gift when bonus_cfg disables 
     const pendingRow = inspectDb.prepare(
       'SELECT actcode FROM customers WHERE id=?'
     ).get(pending.json.customer.id);
-    assert.match(pendingRow?.actcode || '', /^\d{4}$/);
+    assert.match(pendingRow?.actcode || '', /^\d{8}$/);
 
     const activation = await api(
       '/api/auth/activate-guest',

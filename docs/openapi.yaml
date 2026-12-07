@@ -645,7 +645,7 @@ paths:
     post:
       tags: [Auth]
       summary: Активация гостя по коду от кассира
-      description: После пяти неверных кодов попытки блокируются на период backoff.
+      description: Восьмизначный код выдаёт сотрудник после очной проверки; после пяти неверных кодов действует backoff, дополнительно до 30 попыток за 10 минут на сеть.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -655,7 +655,7 @@ paths:
               type: object
               required: [code]
               properties:
-                code: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$' }
+                code: { type: string, minLength: 8, maxLength: 8, pattern: '^[0-9]{8}$' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
