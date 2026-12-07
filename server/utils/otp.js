@@ -1,8 +1,10 @@
 const MAX_OTP_ENTRIES = 5000;
-const FLOW_CAPACITY = Object.freeze({ registration: 2000, activation: 1500, login: 1500 });
+const FLOW_CAPACITY = Object.freeze({ registrationLaunch:1200, registrationProof:800, activation:1500, login:1500 });
+const MAX_REGISTRATION_LAUNCH_PER_NETWORK=8;
 
 function flowOf(key) {
-  if (/^(reg:|regtg:|regchat:|regpoll:)/.test(key)) return 'registration';
+  if (key.startsWith('regtg:')) return 'registrationLaunch';
+  if (/^(reg:|regchat:|regpoll:)/.test(key)) return 'registrationProof';
   if (/^tgactivate(?:-chat|-user)?:/.test(key)) return 'activation';
   return 'login';
 }
@@ -54,7 +56,7 @@ class ExpiringOtpStore extends Map {
     const fits = () => {
       const added = [...distinct].filter(key => !super.has(key));
       if (this.size + added.length > MAX_OTP_ENTRIES) return false;
-      const counts = { registration:0, activation:0, login:0 };
+      const counts = {registrationLaunch:0,registrationProof:0,activation:0,login:0};
       for (const key of added) counts[flowOf(key)]++;
       for (const key of super.keys()) counts[flowOf(key)]++;
       return Object.keys(FLOW_CAPACITY).every(flow => counts[flow] <= FLOW_CAPACITY[flow]);
@@ -62,6 +64,16 @@ class ExpiringOtpStore extends Map {
     if (fits()) return true;
     this.prune(now, true);
     return fits();
+  }
+
+  tryRegistrationLaunch(key,value,network) {
+    this.prune(Date.now(),true);
+    let count=0;
+    for (const [storedKey,entry] of super.entries()) {
+      if (storedKey.startsWith('regtg:') && entry.network===network) count++;
+    }
+    if (count>=MAX_REGISTRATION_LAUNCH_PER_NETWORK) return false;
+    return this.trySetMany([[key,{...value,network}]]);
   }
 
   // Allocate all keys for a logical operation or none. Never evict live state.

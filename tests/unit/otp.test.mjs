@@ -7,7 +7,8 @@ beforeEach(() => otpStore.clear());
 test('OTP store refuses new entries without evicting live challenges', () => {
   const expires = Date.now() + 60_000;
   for (let i = 0; i < 1500; i++) otpStore.set('entry:' + i, { expires });
-  for (let i = 0; i < 2000; i++) otpStore.set('reg:' + i, { expires });
+  for (let i = 0; i < 1200; i++) otpStore.set('regtg:' + i, { expires });
+  for (let i = 0; i < 800; i++) otpStore.set('reg:' + i, { expires });
   for (let i = 0; i < 1500; i++) otpStore.set('tgactivate:' + i, { expires });
 
   assert.throws(() => otpStore.set('entry:newest', { expires }), RangeError);
@@ -65,8 +66,21 @@ test('consumeOtp supports confirmed Telegram contact sessions', () => {
 
 test('registration cannot consume activation or login capacity', () => {
   const expires=Date.now()+60000;
-  for(let i=0;i<2000;i++) otpStore.set('regtg:'+i,{expires});
+  for(let i=0;i<1200;i++) otpStore.set('regtg:'+i,{expires});
   assert.equal(otpStore.trySetMany([['regtg:full',{expires}]]),false);
   assert.equal(otpStore.trySetMany([['tgactivate:legitimate',{expires}],['login:legitimate',{expires}]]),true);
   assert.equal(otpStore.has('regtg:0'),true);
+});
+
+test('unverified launch metadata cannot exhaust the Telegram proof or poll reserve',()=>{
+  const expires=Date.now()+60000;
+  for(let i=0;i<8;i++) assert.equal(otpStore.tryRegistrationLaunch('regtg:network-a-'+i,{expires},'network-a'),true);
+  assert.equal(otpStore.tryRegistrationLaunch('regtg:network-a-extra',{expires},'network-a'),false);
+  assert.equal(otpStore.tryRegistrationLaunch('regtg:network-b',{expires},'network-b'),true);
+  for(let i=0;i<1191;i++) otpStore.set('regtg:other-'+i,{expires});
+  assert.equal(otpStore.tryRegistrationLaunch('regtg:full',{expires},'network-c'),false);
+  assert.equal(otpStore.trySetMany([['regchat:123',{expires}]]),true);
+  otpStore.delete('regchat:123');
+  assert.equal(otpStore.trySetMany([['regpoll:secret',{expires}]]),true);
+  assert.equal(otpStore.has('regtg:network-a-0'),true);
 });

@@ -10,6 +10,8 @@ import { fmtPhone, ph10 } from '../utils/phone.js';
 import { hashPin, safeEqual } from '../utils/security.js';
 import { lockedSeconds, registerFail, clearLock, getOtpSendState, getOtpSendBlockReason, recordOtpSend, reserveOtpClientAttempt } from '../utils/auth-rate-limits.js';
 import { otpStore, isOtpLive, consumeOtp } from '../utils/otp.js';
+import { clientNetwork } from '../utils/client-network.js';
+import { issueRegistrationFallback } from '../utils/registration-fallback.js';
 import { nowISO } from '../utils/id-time.js';
 import { sendSms } from '../services/sms.js';
 import { tgSend, TG_TOKEN, APP_URL } from '../services/telegram.js';
@@ -155,13 +157,16 @@ authRouter.post('/api/auth/tg-link', (req, res) => {
   const botToken = crypto.randomBytes(16).toString('hex');
   // The actual contact share must come from the same Telegram identity. Never
   // accept a requester-selected PIN/name or hand a session to the launch browser.
-  if (!otpStore.trySetMany([['regtg:' + botToken, {
-    phone:p, expectedTelegramId:tgId, src:req.body.src===QR_SOURCE ? QR_SOURCE : '',
-    expires:now+10*60*1000
-  }]])) return otpCapacityUnavailable(res);
+  const challenge={phone:p,expectedTelegramId:tgId,src:req.body.src===QR_SOURCE?QR_SOURCE:'',expires:now+10*60*1000};
+  let start='reg_'+botToken;
+  if (!otpStore.tryRegistrationLaunch('regtg:'+botToken,challenge,clientNetwork(req))) {
+    const fallback=issueRegistrationFallback(challenge,now);
+    if (!fallback) return otpCapacityUnavailable(res);
+    start='r2_'+fallback.token;
+  }
   recordOtpSend('register',p,now);
   registerFail(req,'reg-otp-send',p);
-  return res.json({ needBotConfirm:true, tgUrl:'https://t.me/'+TG_BOT_USERNAME+'?start=reg_'+botToken });
+  return res.json({needBotConfirm:true,tgUrl:'https://t.me/'+TG_BOT_USERNAME+'?start='+start});
 });
 
 authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
@@ -192,18 +197,26 @@ authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   if (!reserveOtpAttempt(req,res,'registration')) return;
   if (via === 'tg') {
     const token = crypto.randomBytes(16).toString('hex');
-    const pollToken = crypto.randomBytes(32).toString('hex');
-    if (!otpStore.trySetMany([
-      ['regtg:' + token, {phone:p, src:reqSource, returnUrl, pollToken, expires:now+10*60*1000}],
-      ['reg:' + p, {code:null, confirmed:false, expires:now+10*60*1000}]
-    ])) return otpCapacityUnavailable(res);
+    let pollToken = crypto.randomBytes(32).toString('hex');
+    let start='reg_'+token;
+    let expires=now+10*60*1000;
+    const challenge={phone:p,src:reqSource,returnUrl,pollToken,expires};
+    // Unverified launches have no access to the bot-proof reservation. When the
+    // metadata cache is full, issue an encrypted self-contained invitation.
+    if (!otpStore.tryRegistrationLaunch('regtg:'+token,challenge,clientNetwork(req))) {
+      const fallback=issueRegistrationFallback(challenge,now);
+      if (!fallback) return otpCapacityUnavailable(res);
+      start='r2_'+fallback.token;
+      pollToken=fallback.pollToken;
+      expires=fallback.expires;
+    }
     recordOtpSend('register', p, now);
     registerFail(req, 'reg-otp-send', p);
     return res.json({
       ok: true,
       pollToken,
-      tgUrl: `https://t.me/${TG_BOT_USERNAME}?start=reg_${token}`,
-      expiresAt: new Date(now + 10 * 60 * 1000).toISOString()
+      tgUrl: `https://t.me/${TG_BOT_USERNAME}?start=${start}`,
+      expiresAt: new Date(expires).toISOString()
     });
   }
 

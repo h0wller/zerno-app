@@ -5,6 +5,7 @@ import { db } from '../db/connection.js';
 import { tgSend, escapeTelegramHtml, TG_TOKEN, TG_WEBHOOK_SECRET, APP_URL } from '../services/telegram.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { otpStore, consumeOtp } from '../utils/otp.js';
+import { readRegistrationFallback } from '../utils/registration-fallback.js';
 import { grantWelcome } from '../domain/loyalty.js';
 import { grantBonusDetailed, findFreeDeliveryCode, QR_SOURCE } from '../domain/bonuses.js';
 import { formatWelcomeBonusMessage } from '../domain/welcome-bonus-message.js';
@@ -374,13 +375,14 @@ export function createTgRouter({ appKb }) {
       return;
     }
 
-    if (text.startsWith('/start reg_')) {
-      const token = text.slice(11).trim();
+    if (text.startsWith('/start reg_') || text.startsWith('/start r2_')) {
+      const fallback=text.startsWith('/start r2_');
+      const token = text.slice(fallback?10:11).trim();
       if (String(u.message.chat?.type || '') !== 'private' || chatId !== String(u.message.from?.id || '')) {
         await tgSend(chatId, 'Регистрацию можно завершить только в личном чате с ботом.');
         return;
       }
-      const st = otpStore.get('regtg:' + token);
+      const st = fallback ? readRegistrationFallback(token,APP_URL) : otpStore.get('regtg:' + token);
       if (!st || Date.now() > st.expires) {
         tgSend(chatId, 'Ссылка для подтверждения устарела ⏳\nНажмите «Зарегистрироваться через Telegram» в приложении ещё раз.');
         return;
