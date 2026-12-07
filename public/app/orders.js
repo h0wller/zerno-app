@@ -483,13 +483,14 @@ async function reconcileOrderAction(action) {
 async function renderOrders(silent, force = false) {
   const session = queueSession();
   if (silent && !force && queueRequest?.session === session) return queueRequest.promise;
+  const freshRead = force || queueStale;
   const revision = ++ordersRenderRevision;
   const isCurrent = () => revision === ordersRenderRevision && session === queueSession();
   const request = { session, promise: null };
   queueRequest = request;
   request.promise = (async () => {
     try {
-      const orders = await loadActiveOrderQueue(path => api(path, force ? { headers: {} } : undefined), isCurrent);
+      const orders = await loadActiveOrderQueue(path => api(path, freshRead ? { headers: {} } : undefined), isCurrent);
       if (!orders || !isCurrent()) return false;
       const list = orders.filter(o => o.status !== 'done' && o.status !== 'cancel');
       const signature = session + '|' + JSON.stringify(list);
@@ -519,19 +520,19 @@ async function renderOrders(silent, force = false) {
   return request.promise;
 }
 
+let lastQueueSession = queueSession();
 if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
-  if (queueRequest && queueRequest.session !== queueSession()) {
-    ordersRenderRevision++;
-    queueRequest = null;
-  }
-  if (lastQueueSignature && !lastQueueSignature.startsWith(queueSession() + '|')) {
-    lastQueueSignature = null;
-    lastRenderedOrders = null;
-    const host = document.getElementById('ordersList');
-    if (host) host.innerHTML = '';
-    queueStale = false;
-    syncQueueActions();
-  }
+  const session = queueSession();
+  if (lastQueueSession === session) return;
+  lastQueueSession = session;
+  ordersRenderRevision++;
+  queueRequest = null;
+  lastQueueSignature = null;
+  lastRenderedOrders = null;
+  const host = document.getElementById('ordersList');
+  if (host) host.innerHTML = '';
+  queueStale = false;
+  syncQueueActions();
 });
 
 document.addEventListener('click', async function (e) {

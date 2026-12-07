@@ -57,6 +57,7 @@ const STATIC_ASSETS = [
 ];
 
 const API_TTL = 5 * 60 * 1000;
+const isPublicMenuPath = pathname => pathname === '/api/menu' || pathname === '/api/dmenu';
 const MAX_MEDIA_CACHE_ENTRIES = 300;
 let mediaCacheWriteQueue = Promise.resolve();
 
@@ -99,9 +100,15 @@ self.addEventListener('activate', (e) => {
           .map((k) => caches.delete(k))
       )
     ),
-    caches.open(MEDIA_CACHE).then(trimMediaCache).catch(() => {})
-  ]));
-  self.clients.claim();
+    caches.open(MEDIA_CACHE).then(trimMediaCache).catch(() => {}),
+    caches.open(API_CACHE).then(async cache => {
+      const entries = await cache.keys();
+      await Promise.all(entries.filter(request => {
+        const url = new URL(request.url);
+        return url.origin !== self.location.origin || !isPublicMenuPath(url.pathname);
+      }).map(request => cache.delete(request)));
+    })
+  ]).then(() => self.clients.claim()));
 });
 
 self.addEventListener('message', (e) => {
@@ -177,19 +184,13 @@ self.addEventListener('fetch', (e) => {
   const { request } = e;
   const url = new URL(request.url);
 
-  if (
-    request.method !== 'GET' ||
-    url.origin !== location.origin ||
-    url.pathname.startsWith('/api/orders') ||
-    url.pathname.startsWith('/api/chat') ||
-    url.pathname.startsWith('/api/auth')
-  ) {
-    return;
-  }
+  if (request.method !== 'GET' || url.origin !== location.origin) return;
+  // Only the two public, identity-independent menu responses are cacheable API data.
+  if (/^\/api(?:\/|$)/i.test(url.pathname) && !isPublicMenuPath(url.pathname)) return;
 
-  if (url.pathname.startsWith('/api/menu') || url.pathname.startsWith('/api/dmenu')) {
-    e.respondWith(
-      caches.open(API_CACHE).then(async (cache) => {
+  if (isPublicMenuPath(url.pathname)) {
+    let revalidation = Promise.resolve();
+    const response = caches.open(API_CACHE).then(async (cache) => {
         const cachedRes = await cache.match(request);
         const fetchPromise = fetch(request)
           .then(async (netRes) => {
@@ -208,7 +209,10 @@ self.addEventListener('fetch', (e) => {
             }
             return netRes;
           })
-          .catch(() => cachedRes);
+          .catch(() => cachedRes || new Response(JSON.stringify({ error: 'Нет соединения с сервером' }), {
+            status: 503, headers: { 'Content-Type': 'application/json' }
+          }));
+        revalidation = fetchPromise.then(() => undefined);
 
         if (cachedRes) {
           const ts = cachedRes.headers.get('sw-timestamp');
@@ -217,8 +221,9 @@ self.addEventListener('fetch', (e) => {
           }
         }
         return fetchPromise;
-      })
-    );
+      });
+    e.respondWith(response);
+    e.waitUntil(response.then(() => revalidation));
     return;
   }
 
