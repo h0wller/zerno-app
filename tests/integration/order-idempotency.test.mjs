@@ -522,3 +522,50 @@ test('individual delay rejects a historical regular order even when addressed by
   assert.equal(response.status, 409, JSON.stringify(response.json));
   assert.equal(db.prepare('SELECT eta FROM orders WHERE id=?').get(order.id).eta, '');
 });
+
+test('dispatcher queue retains all unfinished orders regardless of age or backlog', async () => {
+  const token = await registerVerified('Queue Dispatcher', '+7 900 200-03-21');
+  await activateStaff(token, 'integration-order-verification-dispatch-2026');
+  const customerId = customerIdForToken(token);
+  const old = '2000-01-01T10:00:00.000Z';
+  const recent = new Date().toISOString();
+  const insert = db.prepare(`INSERT INTO orders
+    (id,no,cid,name,method,items,gifts,status,created,updated,status_changed_at,by_staff)
+    VALUES(?,?,?,?,?,'[]','[]',?,?,?,?,?)`);
+  const seed = (no, status, date, staff = 0) =>
+    insert.run('queue-' + no, no, customerId, 'Queue test', 'delivery', status, date, date, date, staff);
+  db.transaction(() => {
+    seed(1, 'cook', old);
+    for (let no = 2; no <= 57; no++) seed(no, 'new', recent, no % 2);
+    seed(58, 'done', recent);
+    seed(59, 'cancel', recent);
+    seed(60, 'done', old);
+  })();
+
+  const active = await request('/orders', { token });
+  assert.equal(active.status, 200);
+  assert.deepEqual(active.json.orders.map(o => o.no), Array.from({ length: 57 }, (_, i) => 57 - i));
+  assert.equal(active.json.orders.find(o => o.no === 1).status, 'cook');
+
+  const fresh = await request('/orders?status=new', { token });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.json.orders.length, 56);
+  assert.ok(fresh.json.orders.every(o => o.status === 'new'));
+
+  const guests = await request('/orders?staff=0', { token });
+  assert.equal(guests.status, 200);
+  assert.deepEqual(guests.json.orders.map(o => o.no), [56,54,52,50,48,46,44,42,40,38,36,34,32,30,28,26,24,22,20,18,16,14,12,10,8,6,4,2,1]);
+  const staff = await request('/orders?staff=1', { token });
+  assert.equal(staff.status, 200);
+  assert.equal(staff.json.orders.length, 28);
+
+  // The explicitly requested legacy recent/history view stays bounded.
+  const legacy = await request('/orders?done=0', { token });
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.json.orders.length, 50);
+  assert.ok(legacy.json.orders.some(o => o.status === 'done'));
+  assert.ok(legacy.json.orders.every(o => o.no !== 1 && o.no !== 60));
+  const history = await request('/orders?status=done', { token });
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.orders.map(o => o.no), [60,58]);
+});

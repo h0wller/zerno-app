@@ -472,3 +472,60 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
     ]
   );
 });
+
+test('staff queues cannot lose waiting conversations to other brands, bot traffic or newer active threads', async () => {
+  const dispatcher = await register('Queue Dispatch', 71);
+  const cashier = await register('Queue Cashier', 72);
+  const admin = await register('Queue Admin', 73);
+  for (const [user, role] of [[dispatcher, 'dispatch'], [cashier, 'cashier'], [admin, 'admin']]) {
+    const activated = await api('POST', '/api/auth/activate', {
+      token: user.token, body: { code: 'integration-chat-' + role + '-secret-2026' }
+    });
+    assert.equal(activated.status, 200, JSON.stringify(activated.json));
+  }
+
+  const db = new Database(dbPath);
+  const deliveryKeys = [], coffeeKeys = [], archiveKeys = [];
+  const stamp = '2026-11-01T10:00:00.000Z';
+  const seed = (index, ctx, human, closed = 0, connected = 0) => {
+    const key = 'u' + (0xff00000000 + index).toString(16) + (ctx === 'delivery' ? ':d' : ':c');
+    db.prepare('INSERT INTO chat_meta(key,closed,staff_in,ctx) VALUES(?,?,?,?)').run(key, closed, connected, ctx);
+    db.prepare("INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,'guest','queue test',?,?,0)").run(key, stamp, human);
+    return key;
+  };
+  try {
+    db.transaction(() => {
+      for (let i = 0; i < 55; i++) deliveryKeys.push(seed(i, 'delivery', 1));
+      deliveryKeys.push(seed(56, 'delivery', 0, 0, 1));
+      coffeeKeys.push(seed(100, 'coffee', 1));
+      archiveKeys.push(seed(101, 'delivery', 0, 1));
+      for (let i = 0; i < 60; i++) seed(200 + i, 'coffee', 0);
+      for (let i = 0; i < 60; i++) seed(300 + i, 'coffee', 0, 1);
+    })();
+    const delivery = await api('GET', '/api/chat/list', { token: dispatcher.token });
+    assert.equal(delivery.status, 200);
+    const listed = new Set(delivery.json.threads.map(t => t.key));
+    assert.ok(deliveryKeys.every(key => listed.has(key)));
+    assert.ok(delivery.json.threads.every(t => t.ctx === 'delivery'));
+    assert.ok(!listed.has(archiveKeys[0]));
+
+    const coffee = await api('GET', '/api/chat/list', { token: cashier.token });
+    assert.equal(coffee.status, 200);
+    assert.ok(coffee.json.threads.some(t => t.key === coffeeKeys[0]));
+    assert.ok(coffee.json.threads.every(t => t.ctx === 'coffee'));
+
+    const all = await api('GET', '/api/chat/list', { token: admin.token });
+    assert.equal(all.status, 200);
+    assert.ok([...deliveryKeys, ...coffeeKeys].every(key => all.json.threads.some(t => t.key === key)));
+
+    const archive = await api('GET', '/api/chat/list?closed=1', { token: dispatcher.token });
+    assert.equal(archive.status, 200);
+    assert.ok(archive.json.threads.some(t => t.key === archiveKeys[0]));
+    assert.ok(archive.json.threads.every(t => t.ctx === 'delivery'));
+    const coffeeArchive = await api('GET', '/api/chat/list?closed=1', { token: cashier.token });
+    assert.equal(coffeeArchive.status, 200);
+    assert.equal(coffeeArchive.json.threads.length, 50);
+  } finally {
+    db.close();
+  }
+});
