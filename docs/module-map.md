@@ -103,9 +103,9 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `cashier.js` | cashierView: поиск гостя, штамп/списание, «Новый гость», журнал кассира (`renderLog`); карточка выбранного гостя обновляется через точечный lookup и контролируемое обновление; единая модалка `#redeemPick` для выбора напитка перед любым кассовым списанием | `window.renderLog`, `window.showCust`, `window.closeRedeemPicker`, `window.openRedeemPicker(customer, onCustomerUpdate, returnFocus)` — асинхронно перечитывает гостя по ID перед открытием picker; запрос `POST /api/staff/redeem` отправляется только после выбора напитка; callback получает актуального гостя перед выбором и обновлённого после списания |
-| `scanner.js` | `#scanModal`, камера/ручной ввод QR, `#guestCard` и штамп гостя; списание подарка делегирует в picker кассира | вызывает `window.openRedeemPicker(customer, onSuccess, returnFocus)`; не отправляет `POST /api/staff/redeem` напрямую |
-| `ui/cashier-card.js` | Кнопка «Закрыть карточку» гостя | — |
+| `cashier.js` | cashierView: поиск гостя, штамп/списание, «Новый гость», журнал кассира (`renderLog`); карточка выбранного гостя обновляется через точечный lookup и контролируемое обновление; единая модалка `#redeemPick` для выбора напитка перед любым кассовым списанием | `window.renderLog`, `window.showCust`, `window.clearCustomerCard`, `window.staffLoyaltyPending(id)`, `window.performStaffLoyaltyAction(kind,id,item)`, `window.closeRedeemPicker`, `window.openRedeemPicker(customer, onCustomerUpdate, returnFocus, selectionCurrent)` — асинхронно перечитывает гостя по ID перед открытием picker; запрос `POST /api/staff/redeem` отправляется только после выбора напитка; callback получает актуального гостя перед выбором и обновлённого после списания; не подтверждённая операция хранит UUID и payload в sessionStorage текущей вкладки, общие для поиска и QR, повтор использует тот же ключ |
+| `scanner.js` | `#scanModal`, камера/ручной ввод QR, `#guestCard` и штамп гостя; списание подарка делегирует в picker кассира | вызывает `window.openRedeemPicker(customer, onSuccess, returnFocus, selectionCurrent)`; не отправляет `POST /api/staff/redeem` напрямую |
+| `ui/cashier-card.js` | Кнопка «Закрыть карточку» гостя, делегирует очистку владельцу cashier.js | `window.clearCustomerCard()` |
 | `ui/cashier-log.js` | Фильтр кофейных событий в `#cashLog`, unhide карточки журнала | — |
 
 ## 9. Чат и поддержка
@@ -164,7 +164,7 @@
 | `server.js` | Express application, static assets and menu routes; for `GET /` with an explicit `brand=coffee` / `brand=delivery` or deterministic `lighthouse=1` / `clean=1` audit input, emits a document-level `Link` preload for the first active image in the initial visible category (coffee / pizza); only local `/media/dishes/` assets, with responsive image parameters when available |
 | `server/routes/*` | auth, staff, promos, orders, chat, tg (webhook-бот), push, stats |
 | `server/domain/customer-phone-lookup.js` | Read-only exact-phone customer matching for cashier guest reuse; indexed `phone10` rows plus canonicalized legacy `NULL` fallback, preserves duplicate detection and row order | `findCustomerPhoneMatches(database, phoneDigits)` |
-| `server/domain/*` | customers, loyalty (штампы/подарки), `coffee-stats.js` (агрегация месячных списаний по часовому поясу кофейни), helpers, валидация адреса |
+| `server/domain/*` | customers, loyalty (штампы/подарки; кассовые операции с optional UUID атомарны в staff.js, уведомления после commit), `coffee-stats.js` (агрегация месячных списаний по часовому поясу кофейни), helpers, валидация адреса |
 | `server/utils/session-policy.js` | Единая политика абсолютного TTL пользовательских bearer-сессий; используется выпуском токенов и миграцией SQLite | `USER_SESSION_TTL_MS` |
 | `server/utils/registration-fallback.js` | Stateless encrypted short Telegram registration invitation for launch-cache pressure; binds phone, optional Telegram identity, source and expiry | `issueRegistrationFallback`, `readRegistrationFallback` |
 | `server/utils/client-network.js` | Canonical IPv4 / IPv6 /64 network admission identity; uses Express trust proxy policy | `clientNetwork(req)` |

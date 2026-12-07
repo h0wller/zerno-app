@@ -7,6 +7,7 @@ import { grant, redeem } from '../domain/loyalty.js';
 import { grantBonus, QR_SOURCE } from '../domain/bonuses.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { hashPin } from '../utils/security.js';
+import { nowISO } from '../utils/id-time.js';
 
 import { staffGuard } from '../middleware/auth.js';
 
@@ -163,14 +164,52 @@ staffRouter.post('/api/staff/customers', staffGuard, (req, res) => {
   });
 });
 
+function staffLoyaltyOperation(req, res, kind) {
+  const { id, operation_id: key } = req.body || {};
+  const item = kind === 'redeem' ? String(req.body?.item || '').slice(0, 40) : '';
+  if (typeof id !== 'string' || !id || id.length > 128 ||
+      (key !== undefined && (typeof key !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)))) {
+    return res.status(400).json({ error: 'Некорректный идентификатор операции или гостя' });
+  }
+  const actor = req.user.id;
+  const notifications = [];
+  const outcome = db.transaction(() => {
+    if (key !== undefined) {
+      const previous = db.prepare('SELECT * FROM staff_loyalty_operations WHERE operation_id=?').get(key);
+      if (previous) {
+        if (previous.actor_id !== actor || previous.cid !== id || previous.kind !== kind || previous.item !== item) {
+          return { status: 409, body: { error: 'Ключ уже использован для другой операции', code: 'LOYALTY_OPERATION_CONFLICT' } };
+        }
+        const current = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
+        if (!current) return { status: 404, body: { error: 'Гость не найден' } };
+        return { status: 200, body: {
+          customer: cust(current), ...(kind === 'stamp' ? { ten: !!previous.ten, msg: previous.msg } : {}),
+          replayed: true
+        } };
+      }
+    }
+    const defer = action => notifications.push(action);
+    const result = kind === 'stamp' ? grant(id, 'Кассир', defer) : redeem(id, 'Кассир', item, defer);
+    if (!result) return kind === 'stamp'
+      ? { status: 404, body: { error: 'Гость не найден' } }
+      : { status: 400, body: { error: 'Нет доступных подарков' } };
+    if (key !== undefined) {
+      db.prepare(`INSERT INTO staff_loyalty_operations(operation_id,actor_id,cid,kind,item,ten,msg,created_at)
+        VALUES(?,?,?,?,?,?,?,?)`).run(key, actor, id, kind, item, result.ten ? 1 : 0, result.msg || '', nowISO());
+    }
+    return { status: 200, body: result };
+  }).immediate();
+  // External delivery is intentionally after commit and never repeated on replay.
+  for (const action of notifications) action();
+  return res.status(outcome.status).json(outcome.body);
+}
+
 staffRouter.post('/api/staff/stamp', staffGuard, (req, res) => {
-  const r = grant(req.body.id, 'Кассир');
-  r ? res.json(r) : res.status(404).json({ error: 'Гость не найден' });
+  return staffLoyaltyOperation(req, res, 'stamp');
 });
 
 staffRouter.post('/api/staff/redeem', staffGuard, (req, res) => {
-  const r = redeem(req.body.id, 'Кассир', String(req.body.item || '').slice(0, 40));
-  r ? res.json(r) : res.status(400).json({ error: 'Нет доступных подарков' });
+  return staffLoyaltyOperation(req, res, 'redeem');
 });
 
 staffRouter.post('/api/staff/scan', staffGuard, (req, res) => {

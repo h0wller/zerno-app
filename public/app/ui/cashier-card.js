@@ -3,6 +3,6 @@
   var acts=document.querySelector('#custCard .acts');
   if(!acts||document.getElementById('custClose'))return;
   var b=document.createElement('button');b.id='custClose';b.className='btn ghost';b.textContent='✕ Закрыть карточку';
-  b.onclick=function(){document.getElementById('custCard').classList.remove('show');try{found=null;}catch(e){}};
+  b.onclick=function(){if(typeof window.clearCustomerCard==='function')window.clearCustomerCard();};
   acts.appendChild(b);
 })();
