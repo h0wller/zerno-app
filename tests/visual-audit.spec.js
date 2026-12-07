@@ -803,7 +803,7 @@ test('visual audit: delivery search states for admin at 390x844', async ({ page 
     const rect = table.getBoundingClientRect();
     return {
       fits: rect.left >= parent.left - 1 && rect.right <= parent.right + 1,
-      headerFits: [...table.querySelectorAll('th')].every(cell => cell.scrollWidth <= cell.clientWidth + 1),
+      headerFits: [...table.querySelectorAll('th')].every(cell => cell.scrollWidth <= cell.clientWidth + 1 && getComputedStyle(cell).whiteSpace === 'nowrap'),
       inputFits: [...table.querySelectorAll('input')].every(input => {
         const bounds = input.getBoundingClientRect(), cell = input.closest('td').getBoundingClientRect();
         return bounds.left >= cell.left - 1 && bounds.right <= cell.right + 1 && bounds.height >= 32;

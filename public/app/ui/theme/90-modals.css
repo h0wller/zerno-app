@@ -441,6 +441,12 @@ label.chk{
   padding: 3px 2px;
   overflow-wrap: anywhere;
 }
+#promoModal .promo-bonus-table th {
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
 #promoModal .promo-bonus-table th:first-child {
   width: 34%;
   text-align: left;
