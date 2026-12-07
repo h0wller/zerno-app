@@ -322,3 +322,41 @@ test('delivery report permits a new account request and discards the old respons
   assert.match(f.node('dashOrders').innerHTML, /NEW_ORDERS/);
   assert.doesNotMatch(f.node('dashOrders').innerHTML, /OLD_ORDERS/);
 });
+
+test('promo creation is single flight and preserves a newer code typed while saving', async () => {
+  const f = fixture('core/promo.js');
+  f.node('promoModal').classList.add('show');
+  f.node('pmCode').value = 'FIRST';
+  const first = f.node('pmCreate').onclick();
+  const disabled = f.node('pmCreate').disabled;
+  const duplicate = f.node('pmCreate').onclick();
+  const count = f.pending.length;
+  f.node('pmCode').value = 'NEXT';
+  for (const request of f.pending) request.resolve({ ok: true });
+  await Promise.all([first, duplicate]);
+  assert.equal(count, 1);
+  assert.equal(disabled, true);
+  assert.equal(f.node('pmCode').value, 'NEXT');
+  assert.equal(f.node('pmCreate').disabled, false);
+});
+
+test('old promo creation cannot clear or unlock a new administrator form', async () => {
+  const f = fixture('core/promo.js');
+  f.node('promoModal').classList.add('show');
+  f.node('pmCode').value = 'OLD';
+  const old = f.node('pmCreate').onclick();
+  f.context.me = { id: 'next', role: 'admin' };
+  f.context.USER_TOKEN = 'next-token';
+  f.context.__authSessionRevision++;
+  f.context.ztBus.emit('auth:user-changed');
+  f.node('promoModal').classList.add('show');
+  f.node('pmCode').value = 'NEW';
+  const fresh = f.node('pmCreate').onclick();
+  assert.equal(f.pending.length, 2);
+  f.pending[0].resolve({ ok: true }); await old;
+  const afterOld = { code: f.node('pmCode').value, disabled: f.node('pmCreate').disabled, toasts: f.toasts.length };
+  f.pending[1].resolve({ ok: true }); await fresh;
+  assert.deepEqual(afterOld, { code: 'NEW', disabled: true, toasts: 0 });
+  assert.equal(f.node('pmCode').value, '');
+  assert.equal(f.node('pmCreate').disabled, false);
+});
