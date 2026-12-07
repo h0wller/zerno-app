@@ -450,3 +450,138 @@ test('live status update preserves the focused action within the tracker', async
   await expect(page.locator('#orderTrackModal [data-ot-chat]')).toBeFocused();
   await expect(page.locator('#orderTrackModal')).toHaveAttribute('role', 'dialog');
 });
+
+test('real guest checkout, dispatcher support, fulfillment and customer history share one order', async ({ page, browser }, testInfo) => {
+  test.setTimeout(120000);
+  const phone = '+79' + String(Math.floor(100000000 + Math.random() * 900000000));
+  const otp = await page.request.post('/__test/otp', {
+    data: { key: 'reg:' + phone, code: '2468', expiresInMs: 300000 }
+  });
+  expect(otp.ok()).toBe(true);
+  const registration = await page.request.post('/api/auth/register', {
+    data: { name: 'Lifecycle guest', phone, pin: '1234', consent: true, code: '2468' }
+  });
+  expect(registration.ok()).toBe(true);
+  const guest = await registration.json();
+  expect(guest.customer.verified).toBe(1);
+
+  const staffResponse = await page.request.post('/__test/staff-session', {
+    data: { role: 'dispatch', name: 'Lifecycle dispatcher' }
+  });
+  expect(staffResponse.ok()).toBe(true);
+  const staff = await staffResponse.json();
+  const staffContext = await browser.newContext({
+    baseURL: testInfo.project.use.baseURL,
+    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block'
+  });
+  try {
+    async function initSession(target, token) {
+      await target.addInitScript(value => {
+        localStorage.setItem('zt_user', value);
+        localStorage.setItem('zt_onb', '1');
+        localStorage.setItem('zt_inst_hide', '1');
+        localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
+          sound: false, visual: true, volume: 0.2, intensity: 2
+        }));
+        sessionStorage.setItem('splashDone', '1');
+      }, token);
+    }
+    const dispatch = await staffContext.newPage();
+    await initSession(page, guest.token);
+    await initSession(dispatch, staff.token);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?brand=delivery');
+    await page.waitForFunction(id => window.me?.id === id && window.DMENU?.some(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0)), guest.customer.id);
+    // Seed the cart through its production owner using an actual server menu item.
+    await page.evaluate(() => {
+      const product = window.DMENU.find(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0) && p.on !== 0);
+      if (!product) throw new Error('No available variant in delivery catalog');
+      const oi = product.opts.findIndex(o => Number(o.p) > 0);
+      const option = product.opts[oi];
+      window.replaceCartItems([]);
+      for (let i = 0; i < 3; i++) window.addDeliveryCartItem(product, { optionIndex: oi, option, price: Number(option.p) });
+    });
+    await page.locator('#cartFab').click();
+    await page.locator('#checkoutMethod').selectOption('delivery');
+    await page.locator('#checkoutPlace').selectOption('Янтарный');
+    await page.locator('#checkoutStreet').fill('Советская');
+    await page.locator('#checkoutHouse').fill('1');
+    await page.locator('#checkoutTimeModeSeg [data-tmode="slot"]').click();
+    const slot = page.locator('#checkoutSlot');
+    await expect.poll(() => slot.locator('option').evaluateAll(options =>
+      options.filter(o => !o.disabled && o.value.includes('|')).length
+    )).toBeGreaterThan(0);
+    const slotValue = await slot.locator('option').evaluateAll(options =>
+      options.filter(o => !o.disabled && o.value.includes('|')).at(-1).value);
+    await slot.selectOption(slotValue);
+    const checkout = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/orders' && response.request().method() === 'POST');
+    await page.locator('#checkoutBtn').click();
+    const created = await checkout;
+    expect(created.ok()).toBe(true);
+    const { order } = await created.json();
+    expect(order.status).toBe('new');
+    const tracker = page.locator('#orderTrackModal');
+    await expect(tracker.locator('.ot-title')).toContainText('#' + order.no);
+    await expect(tracker.locator('.ot-progress')).toHaveAttribute('data-step-idx', '0');
+    await testInfo.attach('lifecycle-guest-created', { body: await page.screenshot(), contentType: 'image/png' });
+
+    await dispatch.goto('/?brand=delivery&tab=staff_orders');
+    await dispatch.waitForFunction(() => window.me?.role === 'dispatch' && window.mode === 'orders');
+    const card = dispatch.locator('.orderCard[data-oid="' + order.id + '"]');
+    await expect(card).toBeVisible();
+    await testInfo.attach('lifecycle-dispatch-new', { body: await dispatch.screenshot(), contentType: 'image/png' });
+
+    // The guest opens support directly from the actual order.
+    await tracker.locator('[data-ot-chat]').click();
+    await expect(page.locator('#chatInput')).toHaveValue(new RegExp('№' + order.no));
+    await page.locator('#chatInput').fill('позови сотрудника');
+    await page.locator('#chatInput').press('Enter');
+    const call = page.locator('.chatHint', { hasText: 'Позвать сотрудника' });
+    await expect(call).toBeVisible();
+    await call.click();
+    await page.locator('.chatHint.armed').click();
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('waiting');
+    const key = await page.evaluate(() => window.chatKey());
+    expect(key.endsWith(':d')).toBe(true);
+    await dispatch.evaluate(() => window.openStaffChat('delivery'));
+    await dispatch.locator('#scList [data-sck="' + key + '"]').click();
+    await expect(dispatch.locator('#scSend')).toBeEnabled();
+    await dispatch.locator('#scInput').fill('Заказ принят в работу');
+    await dispatch.locator('#scSend').click();
+    await expect(page.locator('#chatMsgs .msg.staff', { hasText: 'Заказ принят в работу' })).toBeVisible({ timeout: 20000 });
+    await testInfo.attach('lifecycle-guest-human-reply', { body: await page.screenshot(), contentType: 'image/png' });
+    await dispatch.locator('#scCloseThread').click();
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState()), { timeout: 20000 }).toBe('closed');
+    await dispatch.locator('#scClose').click();
+    await page.locator('#chatClose').click();
+    await page.evaluate(async id => {
+      const result = await window.api('/orders/mine?id=' + encodeURIComponent(id));
+      window.openOrderTrackModal(result.orders[0]);
+    }, order.id);
+
+    // Every click is the dispatcher's actual next-action control; the guest polls the actual database.
+    for (const [status, index] of [['accept', 1], ['cook', 2], ['way', 3], ['done', 4]]) {
+      const changed = dispatch.waitForResponse(response => new URL(response.url()).pathname === '/api/orders/' + order.id + '/status' &&
+        response.request().method() === 'POST');
+      await card.locator('[data-os="' + status + '"]').click();
+      expect((await changed).ok()).toBe(true);
+      await expect(tracker.locator('.ot-progress')).toHaveAttribute('data-step-idx', String(index), { timeout: 20000 });
+    }
+    await expect(card).toHaveCount(0);
+    await expect(tracker.locator('.ot-step.active .ot-lbl')).toHaveText('Доставлен');
+    await testInfo.attach('lifecycle-guest-delivered', { body: await page.screenshot(), contentType: 'image/png' });
+    const final = await page.request.get('/api/orders/mine?id=' + encodeURIComponent(order.id), {
+      headers: { Authorization: 'Bearer ' + guest.token }
+    });
+    expect(final.ok()).toBe(true);
+    expect((await final.json()).orders[0].status).toBe('done');
+    const history = await dispatch.request.get('/api/orders/history?no=' + order.no, {
+      headers: { Authorization: 'Bearer ' + staff.token }
+    });
+    expect(history.ok()).toBe(true);
+    expect((await history.json()).orders.map(item => item.id)).toContain(order.id);
+  } finally {
+    await staffContext.close();
+  }
+});
