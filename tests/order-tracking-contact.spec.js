@@ -388,6 +388,27 @@ test('delivery tracker distinguishes every actual status at mobile and landscape
       await expect(modal.locator('.ot-step[aria-current="step"]')).toHaveCount(1);
       const fits = await modal.locator('.ot-progress').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
       expect(fits).toBe(true);
+      const geometry = await modal.evaluate(el => {
+        const badge = el.querySelector('.ot-head-badge').getBoundingClientRect();
+        const close = el.querySelector('[data-ot-close]').getBoundingClientRect();
+        const overlaps = badge.left < close.right && badge.right > close.left &&
+          badge.top < close.bottom && badge.bottom > close.top;
+        const steps = [...el.querySelectorAll('.ot-step')];
+        return {
+          overlaps,
+          rows: new Set(steps.map(step => Math.round(step.getBoundingClientRect().top))).size,
+          labelsFit: steps.every(step => {
+            const label = step.querySelector('.ot-lbl');
+            return label.scrollWidth <= label.clientWidth + 1;
+          }),
+          closeWidth: close.width, closeHeight: close.height,
+        };
+      });
+      expect(geometry.overlaps, 'status badge must not be covered by close button').toBe(false);
+      expect(geometry.labelsFit).toBe(true);
+      expect(geometry.closeWidth).toBeGreaterThanOrEqual(44);
+      expect(geometry.closeHeight).toBeGreaterThanOrEqual(44);
+      if (viewport.width <= 460) expect(geometry.rows, 'narrow timeline uses complete readable rows').toBe(5);
       if (status === 'new') {
         await expect(modal).toContainText('ожидает подтверждения');
         await expect(modal).not.toContainText('около 45 минут');
