@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS tokens(
   token TEXT PRIMARY KEY, kind TEXT, ref TEXT, ts TEXT);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, t TEXT, w TEXT, a TEXT);
+CREATE TABLE IF NOT EXISTS staff_loyalty_operations(
+  operation_id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  cid TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('stamp','redeem')),
+  item TEXT NOT NULL DEFAULT '',
+  ten INTEGER NOT NULL DEFAULT 0,
+  msg TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_staff_loyalty_actor ON staff_loyalty_operations(actor_id);
+CREATE INDEX IF NOT EXISTS idx_staff_loyalty_customer ON staff_loyalty_operations(cid);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS promos(
   id TEXT PRIMARY KEY, code TEXT UNIQUE, kind TEXT, value INTEGER DEFAULT 1,

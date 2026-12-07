@@ -1347,12 +1347,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [id], properties: { id: { type: string } } }
+            schema: { type: object, required: [id], properties: { id: { type: string }, operation_id: { type: string, format: uuid, description: 'Optional lowercase UUID v4; retry the same operation with the same key' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { $ref: '#/components/responses/InvalidJson' }
+        '400': { description: Некорректный JSON или идентификатор операции }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Результат операции }
+        '200': { description: 'Результат операции; replayed=true при повторе ключа, customer содержит актуальный баланс' }
+        '409': { description: Ключ уже использован для другой операции }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Гость не найден }
@@ -1369,13 +1370,14 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [id], properties: { id: { type: string }, item: { type: string, maxLength: 40 } } }
+            schema: { type: object, required: [id], properties: { id: { type: string }, item: { type: string, maxLength: 40 }, operation_id: { type: string, format: uuid, description: 'Optional lowercase UUID v4; retry the same operation with the same key' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Результат операции }
+        '200': { description: 'Результат операции; replayed=true при повторе ключа, customer содержит актуальный баланс' }
+        '409': { description: Ключ уже использован для другой операции }
         '400':
-          description: Нет доступных подарков
+          description: Нет доступных подарков или некорректный идентификатор операции
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

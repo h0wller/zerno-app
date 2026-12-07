@@ -7,7 +7,7 @@ import { stampBar, cupWord, splitStamps, LOYALTY_STAMP_GOAL } from '../utils/loy
 
 export { stampBar, cupWord };
 
-export function grant(cid, by) {
+export function grant(cid, by, afterCommit = action => action()) {
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(cid);
   if (!c) return null;
   c.stamps++; c.cups++;
@@ -28,6 +28,7 @@ export function grant(cid, by) {
     ]]
   };
 
+  afterCommit(() => {
   if (ten) {
     sendPush(
       cid,
@@ -53,6 +54,7 @@ export function grant(cid, by) {
       bonusKb
     );
   }
+  });
   return { customer: cust(f), ten, msg: ten ? '10-й кофе — бесплатный подарок начислен' : `+1 штамп → ${f.stamps} из ${LOYALTY_STAMP_GOAL}` };
   
 }
@@ -96,7 +98,7 @@ export function grantStamps(cid, n, by = 'Система') {
   return { customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(cid)), ten: r.ten, addedFree: r.addedFree };
 }
 
-export function redeem(cid, by, item) {
+export function redeem(cid, by, item, afterCommit = action => action()) {
   // Условное уменьшение в одной транзакции исключает двойное списание
   // последнего подарка при конкурентных запросах из кассы и профиля гостя.
   const updatedCustomer = db.transaction(() => {
@@ -116,7 +118,7 @@ export function redeem(cid, by, item) {
   const baseAppUrl = APP_URL || 'https://friday.andcoffee.online';
   const leftFree = Number(updatedCustomer.free) || 0;
   const freeText = leftFree > 0 ? `\nДоступных подарков: ${leftFree}` : '';
-  sendPush(
+  afterCommit(() => sendPush(
     cid,
     { title: '🎁 Бесплатный кофе получен!', text: `Списан подарок: ${item || 'кофе'}.${freeText}\nСпасибо, что вы с нами 🌊` },
     {
@@ -124,7 +126,7 @@ export function redeem(cid, by, item) {
         { text: '☕ Открыть меню', web_app: { url: baseAppUrl + '/?src=tg&brand=coffee' } }
       ]]
     }
-  );
+  ));
   return { customer: updatedCustomer };
 }
 
