@@ -92,3 +92,24 @@
   #ordersList .ocNextAction.is-overdue,
   #ordersList .ocNextAction.is-critical{animation:none}
 }
+
+/* Keep the action state visible beside the blocked controls, even when the
+   queue-level status is outside the viewport. */
+#ordersList .ocActionState {
+  flex: 1 1 100%;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+#ordersList .ocActionState[hidden] { display: none; }
+#ordersList .orderCard[data-action-state="stale"] .ocActionState {
+  color: var(--status-alert);
+}
+#ordersList .orderCard[data-action-state="stale"] button:disabled,
+#ordersList .orderCard[data-action-state="pending"] button:disabled {
+  opacity: .58;
+  box-shadow: none;
+  cursor: not-allowed;
+}

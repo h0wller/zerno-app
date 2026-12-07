@@ -157,14 +157,21 @@ test('pending status action remains locked after queue rerender and offline refr
   try {
     await page.evaluate(() => window.renderOrders(true, true));
     await expect(accept).toBeDisabled({ timeout: 2000 });
+    await expect(card).toHaveAttribute('data-action-state', 'pending');
+    await expect(card.locator('.ocActionState')).toHaveText('Проверяем результат операции…');
+    await expect(card.locator('.ocActionState')).toBeInViewport();
     await testInfo.attach('dispatcher-action-pending', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
     offline = true;
   } finally { release(); }
   await expect(page.locator('#ordersQueueStatus')).toBeVisible();
   await expect(accept).toBeDisabled();
+  await expect(card).toHaveAttribute('data-action-state', 'stale');
+  await expect(card.locator('.ocActionState')).toHaveText('Нет актуальных данных · обновите очередь');
+  await expect(card.locator('.ocActionState')).toBeInViewport();
   await testInfo.attach('dispatcher-queue-offline', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
   offline = false;
   await page.locator('#ordersRefresh').click();
   await expect(accept).toBeEnabled();
+  await expect(card.locator('.ocActionState')).toBeHidden();
   expect(requests).toBe(1);
 });

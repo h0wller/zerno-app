@@ -422,7 +422,7 @@ function orderCard(o, includeDate = false) {
       (o.discount ? ' · ' + esc(o.discount_label || 'скидка') + ' −' + fmt(o.discount) : '') +
       (o.fee ? ' · доставка ' + fmt(o.fee) : '') + '</div>' +
     (o.comment ? '<div class="ocComment">💬 ' + esc(o.comment) + '</div>' : '') +
-    '<div class="ocActs">' + (isTerminal ? '' : next.map(function(stage) {
+    '<div class="ocActs">' + (isTerminal || includeDate ? '' : '<div class="ocActionState" hidden></div>') + (isTerminal ? '' : next.map(function(stage) {
       return '<div class="ocNextStep"><span class="ocNextHint">' + nextActionHint + '</span><button type="button" class="btn fire ocNextAction' + nextActionAttention + '" data-os="' + stage + '" aria-label="' + (nextActionAttention ? 'Срочно: ' : '') + actionLabels[stage] + '">' + actionLabels[stage] + '</button></div>';
     }).join('') +
     '<button type="button" class="btn ghost danger" data-os="cancel">❌ Отменить заказ</button>') + '</div>' +
@@ -453,6 +453,18 @@ function syncQueueActions() {
     notice.hidden = !queueStale;
     notice.textContent = queueStale ? 'Очередь не обновлена. Проверьте соединение и нажмите «Обновить». Действия временно недоступны.' : '';
   }
+  document.querySelectorAll('#ordersList .orderCard').forEach(card => {
+    const blocked = orderActionBlocked(card.dataset.oid);
+    const state = queueStale ? 'stale' : blocked ? 'pending' : '';
+    card.dataset.actionState = state;
+    card.setAttribute('aria-busy', state === 'pending' ? 'true' : 'false');
+    const label = card.querySelector('.ocActionState');
+    if (label) {
+      label.hidden = !state;
+      label.textContent = state === 'stale' ? 'Нет актуальных данных · обновите очередь' :
+        state === 'pending' ? 'Проверяем результат операции…' : '';
+    }
+  });
   document.querySelectorAll('#ordersList [data-os], #ordersList [data-dly], #delayAllBox [data-dlyall]').forEach(button => {
     const id = button.closest('.orderCard')?.dataset.oid ?? null;
     button.disabled = orderActionBlocked(id);
