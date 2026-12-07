@@ -544,12 +544,20 @@ test('dispatcher queue retains all unfinished orders regardless of age or backlo
 
   const active = await request('/orders', { token });
   assert.equal(active.status, 200);
-  assert.deepEqual(active.json.orders.map(o => o.no), Array.from({ length: 57 }, (_, i) => 57 - i));
-  assert.equal(active.json.orders.find(o => o.no === 1).status, 'cook');
+  assert.deepEqual(active.json.orders.map(o => o.no), Array.from({ length: 50 }, (_, i) => 57 - i));
+  assert.equal(active.json.nextBeforeNo, 8);
+  const next = await request('/orders?beforeNo=' + active.json.nextBeforeNo, { token });
+  assert.equal(next.status, 200);
+  assert.deepEqual(next.json.orders.map(o => o.no), [7,6,5,4,3,2,1]);
+  assert.equal(next.json.orders.find(o => o.no === 1).status, 'cook');
+  assert.equal(next.json.nextBeforeNo, null);
 
   const fresh = await request('/orders?status=new', { token });
   assert.equal(fresh.status, 200);
-  assert.equal(fresh.json.orders.length, 56);
+  assert.equal(fresh.json.orders.length, 50);
+  const freshNext = await request('/orders?status=new&beforeNo=' + fresh.json.nextBeforeNo, { token });
+  assert.deepEqual(freshNext.json.orders.map(o => o.no), [7,6,5,4,3,2]);
+  assert.equal(freshNext.json.nextBeforeNo, null);
   assert.ok(fresh.json.orders.every(o => o.status === 'new'));
 
   const guests = await request('/orders?staff=0', { token });
