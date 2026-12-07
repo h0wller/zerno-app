@@ -30,6 +30,8 @@ function cancelGesture() {
 }
 
 p.addEventListener('touchcancel', cancelGesture, { passive: true });
+// An external close (BackButton, Escape, backdrop) invalidates any settling swipe.
+if (window.ztBus) window.ztBus.on('profile-panel:closed', cancelGesture);
 
 p.addEventListener('touchstart', function(e) {
   if (window.innerWidth > 820 || !p.classList.contains('open')) return;
