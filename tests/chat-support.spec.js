@@ -342,3 +342,57 @@ test('chat motion uses short spatial transitions and no permanent ambient pulse'
   }
 });
 
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: delayed staff conversation cannot replace the selected recipient`, async ({ page }, testInfo) => {
+    await page.setViewportSize(brand === 'delivery' ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    const suffix = brand === 'delivery' ? ':d' : ':c';
+    const a = 'u0000000001' + suffix, b = 'u0000000002' + suffix;
+    const staff = { id: 'u0000000003', role: brand === 'delivery' ? 'dispatch' : 'cashier', name: 'Тестовый сотрудник', verified: 1 };
+    const threads = [a, b].map((key, index) => ({ key, ctx: brand, name: 'Гость ' + (index + 1), human: 1, unread: 1 }));
+    let requestedA = false, releaseA;
+    const delayedA = new Promise(resolve => { releaseA = resolve; });
+    const sent = [];
+    await page.route('**/api/me', route => route.fulfill({ json: { customer: staff } }));
+    await page.route('**/api/chat/list**', route => route.fulfill({ json: { threads } }));
+    await page.route('**/api/chat/dialog**', async route => {
+      const key = new URL(route.request().url()).searchParams.get('key');
+      if (key === a) { requestedA = true; await delayedA; }
+      await route.fulfill({ json: { msgs: [{ id: key === a ? 1 : 2, who: 'guest', text: key === a ? 'Первое обращение' : 'Второе обращение' }] } });
+    });
+    await page.route('**/api/chat/reply', route => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    });
+    await prepare(page, '/?brand=' + brand);
+    await page.waitForFunction(() => typeof window.openStaffChat === 'function' && typeof window.setUser === 'function');
+    await page.evaluate(({ customer, context }) => {
+      window.setUser('staff-dialog-test-token', customer);
+      window.openStaffChat(context);
+    }, { customer: staff, context: brand });
+    const list = page.locator('#scList');
+    await expect(list.locator('[data-sck="' + a + '"]')).toBeVisible();
+    await list.locator('[data-sck="' + a + '"]').click();
+    await expect.poll(() => requestedA).toBe(true);
+    await expect(page.locator('#scSend')).toBeDisabled();
+    await testInfo.attach(brand + '-staff-dialog-loading', { body: await page.screenshot(), contentType: 'image/png' });
+
+    await list.locator('[data-sck="' + b + '"]').click();
+    await expect(page.locator('#scDialog')).toContainText('Второе обращение');
+    await expect(page.locator('#scSend')).toBeEnabled();
+    await page.locator('#scInput').fill('Ответ второму гостю');
+    const oldResponse = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/chat/dialog' && url.searchParams.get('key') === a;
+    });
+    releaseA();
+    await oldResponse;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page.locator('#scDialog')).toContainText('Второе обращение');
+    await expect(page.locator('#scDialog')).not.toContainText('Первое обращение');
+    await expect(page.locator('#scInput')).toHaveValue('Ответ второму гостю');
+    await testInfo.attach(brand + '-staff-dialog-after-late-response', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.locator('#scSend').click();
+    await expect.poll(() => sent).toEqual([{ key: b, text: 'Ответ второму гостю' }]);
+  });
+}
