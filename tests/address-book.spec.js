@@ -165,10 +165,13 @@ test.describe('Мои адреса: шторка и сохранение', () =>
 
     await page.click('#addrBookBtn');
     await expect(sheet).toBeVisible();
-    await page.evaluate(() => window.AddressBook.close());
-    await expect(sheet).toBeVisible();
-
-    await page.evaluate(() => window.AddressBook.open());
+    const wasMountedDuringClose = await page.evaluate(() => {
+      window.AddressBook.close();
+      const mounted = !document.getElementById('addrBookSheet').hidden;
+      window.AddressBook.open();
+      return mounted;
+    });
+    expect(wasMountedDuringClose).toBe(true);
     await expect(sheet).toHaveClass(/open/);
     await page.waitForTimeout(300);
     await expect(sheet).toBeVisible();

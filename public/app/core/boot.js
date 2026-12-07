@@ -174,9 +174,13 @@ async function loadInitialCatalog(earlyDeliveryLoad, earlyCoffeeLoad) {
     // a slower /api/dmenu response could overwrite the complete staff catalog.
     if (earlyDeliveryLoad) await earlyDeliveryLoad;
     deliveryLoad = window.__dlPromise = window.loadDelivery();
-  } else if (!deliveryLoad && typeof window.loadDelivery === 'function') {
-    window.__dlReq = 1;
-    deliveryLoad = window.__dlPromise = window.loadDelivery();
+  } else if (typeof window.loadDelivery === 'function') {
+    // A public preload can be discarded when /me resolves during the fetch.
+    // Retry under the confirmed session rather than treating its promise as success.
+    if (!deliveryLoad || !(await deliveryLoad)) {
+      window.__dlReq = 1;
+      deliveryLoad = window.__dlPromise = window.loadDelivery();
+    }
   }
 
   if (deliveryLoad) await deliveryLoad;
