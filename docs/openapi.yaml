@@ -1417,7 +1417,7 @@ paths:
       description: >-
         Для ключа u{10 hex}:c|d требуется BearerAuth владельца.
         Для анонимного ключа anon-{64 hex}:c|d требуется ChatAccessToken.
-        Контекст coffee/delivery определяется суффиксом ключа. Подтверждённый владелец имеет отдельные счётчики квот от анонимных запросов. Вызов сотрудника требует подтверждённого профиля (403 CHAT_VERIFICATION_REQUIRED). Новые гостевые вызовы допускаются до 200 активных обращений на бренд; при заполнении 503 CHAT_QUEUE_FULL, существующие обращения продолжаются. Push для одного обращения не чаще раза в 30 секунд.
+        Контекст coffee/delivery определяется суффиксом ключа. Подтверждённый владелец и существующая проверенная анонимная capability имеют отдельные счётчики квот от новых анонимных запросов. Вызов сотрудника требует подтверждённого профиля (403 CHAT_VERIFICATION_REQUIRED). Новые гостевые вызовы допускаются до 200 активных обращений на бренд; при заполнении 503 CHAT_QUEUE_FULL, существующие обращения продолжаются. Push для одного обращения не чаще раза в 30 секунд.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1437,6 +1437,7 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed, messageId: целочисленный ID' }
+        '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false, без messageId; сервер не сохранял сообщение' }
         '400':
           description: 'Некорректный ключ, контекст или текст'
           content:
@@ -1445,7 +1446,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: 'Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL), анонимных тредов (CHAT_ANONYMOUS_CAPACITY_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято' }
+        '503': { description: 'Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:
@@ -1477,7 +1478,7 @@ paths:
     post:
       tags: [Chat]
       summary: Сохранить ответ бота в своём треде
-      description: Требует BearerAuth владельца или ChatAccessToken анонимного треда. При первом допустимом ответе бота автоматически создаёт метаданные треда. Текст предоставляется клиентом и сохраняется как guest_bot, не как доверенное сообщение ассистента. Анонимные claims создаются только при допустимой записи, 10/IP/мин, 50 новых claims на хэш IP за 10 минут и до 1000 хранимых глобально; при заполнении освобождаются только bot-only треды без участия персонала, неактивные более 30 дней; иначе новый claim получает 503. История до 100 сообщений и 30 дней без активности, кроме диалогов с персоналом.
+      description: Требует BearerAuth владельца или ChatAccessToken анонимного треда. При первом допустимом ответе бота автоматически создаёт метаданные треда. Текст предоставляется клиентом и сохраняется как guest_bot, не как доверенное сообщение ассистента. Анонимные claims создаются только при допустимой записи, 10/IP/мин, 50 новых claims на хэш IP за 10 минут и до 1000 хранимых глобально; при заполнении освобождаются только bot-only треды без участия персонала, неактивные более 30 дней; иначе новый claim получает 202 localOnly=true, persisted=false; ответ не сохранён. История до 100 сообщений и 30 дней без активности, кроме диалогов с персоналом.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1495,6 +1496,7 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Непроверенный клиентский текст сохранён как guest_bot; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
+        '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false; ответ не сохранён' }
         '409': { description: Чат ожидает сотрудника или ведётся сотрудником либо закрыт }
         '400':
           description: Некорректный ключ или текст
@@ -1504,7 +1506,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или анонимных тредов (CHAT_ANONYMOUS_CAPACITY_FULL) заполнено }
+        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) заполнено }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/list:

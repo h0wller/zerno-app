@@ -22,6 +22,7 @@ const MAX_CLIENT_ANONYMOUS_THREADS = 50;
 const CLIENT_CLAIM_WINDOW_MS = 10 * 60 * 1000;
 const MAX_CHAT_RATE_LIMIT_RECORDS = 20_000;
 const MAX_VERIFIED_RATE_LIMIT_RECORDS = 2_000;
+const MAX_CAPABILITY_RATE_LIMIT_RECORDS = 3_000;
 const MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND = 200;
 const STAFF_PUSH_COOLDOWN_MS = 30_000;
 const MAX_ANONYMOUS_THREADS = 1_000;
@@ -52,7 +53,9 @@ function chatClientHash(req) {
 
 function consumeChatLimit(req, bucket, scope, identity, maxRequests, res) {
   const verified = bucket === 'verified';
-  const clientHash = verified ? digest('chat-account:v1:' + req.user.id) : chatClientHash(req);
+  const capability = bucket === 'capability';
+  const clientHash = verified ? digest('chat-account:v1:' + req.user.id)
+    : capability ? digest('chat-capability:v1:' + identity) : chatClientHash(req);
   // Keep the key opaque: the bucket prefix separates bounded IP and thread cardinality
   // without persisting either the client address or the guest thread key.
   const key = bucket + ':' + digest('chat-rate:v3:' + scope + ':' + clientHash + ':' + String(identity || '-'));
@@ -90,8 +93,11 @@ function consumeChatLimit(req, bucket, scope, identity, maxRequests, res) {
       }
       const { count } = db.prepare(verified
         ? "SELECT COUNT(*) AS count FROM chat_rate_limits WHERE key LIKE 'verified:%'"
-        : "SELECT COUNT(*) AS count FROM chat_rate_limits WHERE key NOT LIKE 'verified:%'").get();
-      if (count >= (verified ? MAX_VERIFIED_RATE_LIMIT_RECORDS : MAX_CHAT_RATE_LIMIT_RECORDS)) return { kind: 'full' };
+        : capability
+          ? "SELECT COUNT(*) AS count FROM chat_rate_limits WHERE key LIKE 'capability:%'"
+          : "SELECT COUNT(*) AS count FROM chat_rate_limits WHERE key NOT LIKE 'verified:%' AND key NOT LIKE 'capability:%'").get();
+      if (count >= (verified ? MAX_VERIFIED_RATE_LIMIT_RECORDS
+        : capability ? MAX_CAPABILITY_RATE_LIMIT_RECORDS : MAX_CHAT_RATE_LIMIT_RECORDS)) return { kind: 'full' };
     }
 
     db.prepare(`
@@ -128,9 +134,14 @@ function isVerifiedChatOwner(user, key) {
     (Number(user.verified) === 1 || ['cashier','dispatch','admin'].includes(user.role)));
 }
 
-// Anonymous and pending-profile requests still face the network barrier.
-// Verified owners have separate bounded counters and cannot be blocked by
-// anonymous counter exhaustion or another visitor's shared NAT address.
+// Verified profiles and existing authenticated anonymous capabilities use
+// independent counters. A new/forged capability still faces the network barrier.
+function hasExistingCapability(req,key) {
+  const token=String(req.get('x-chat-access-token')||'');
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  const row=db.prepare('SELECT token_hash FROM chat_access WHERE key=?').get(key);
+  return Boolean(row && safeHashEqual(row.token_hash,digest(token)));
+}
 function applyGuestRequestRateLimit(req,res,scope,key,ipMax) {
   if (key.startsWith('u')) {
     const user = authUser(req);
@@ -139,11 +150,16 @@ function applyGuestRequestRateLimit(req,res,scope,key,ipMax) {
       return consumeChatLimit(req,'verified',scope+':request','-',ipMax,res);
     }
   }
+  if (key.startsWith('anon-') && hasExistingCapability(req,key)) {
+    // authorizeGuestThread rechecks the credential and expiry before any write.
+    return true;
+  }
   return applyGuestIpRateLimit(req,res,scope,ipMax);
 }
 
 function applyGuestThreadRateLimit(req, res, scope, key, threadMax) {
-  const bucket = isVerifiedChatOwner(req.user,key) ? 'verified' : 'thread';
+  const bucket = isVerifiedChatOwner(req.user,key) ? 'verified'
+    : req.chatCapabilityKey===key ? 'capability' : 'thread';
   return consumeChatLimit(req, bucket, scope + ':thread', key, threadMax, res);
 }
 
@@ -225,6 +241,7 @@ function authorizeGuestThread(req, res, key) {
     res.status(403).json({ error: 'Нет доступа к этому чату' });
     return null;
   }
+  if (stored) req.chatCapabilityKey=key;
   return { ...parsed, tokenHash, needsClaim: !stored };
 }
 
@@ -249,15 +266,15 @@ function admitAnonymousWrite(authorized, req, res, scope, max) {
   const recent = new Date(Date.now() - CLIENT_CLAIM_WINDOW_MS).toISOString();
   if (db.prepare("SELECT 1 FROM chat_access WHERE client_hash=? AND key LIKE 'anon-%' AND created_at>=? LIMIT 1 OFFSET ?")
     .get(clientHash,recent,MAX_CLIENT_ANONYMOUS_THREADS - 1)) {
-    return { status: 429, code: 'CHAT_CLIENT_CAPACITY',
-      error: 'Достигнут лимит новых анонимных чатов. Войдите в профиль или продолжите существующий чат.' };
+    return { status:202, code:'CHAT_CLIENT_CAPACITY', localOnly:true,persisted:false,state:'bot',
+      error:'История нового анонимного чата временно не сохраняется. Ника доступна в этом окне.' };
   }
   const full = () => db.prepare("SELECT 1 FROM chat_access WHERE key LIKE 'anon-%' LIMIT 1 OFFSET ?")
     .get(MAX_ANONYMOUS_THREADS - 1);
   // Capacity pressure never shortens the retention period or deletes staff history.
   if (full()) {
-    return { status: 503, code: 'CHAT_ANONYMOUS_CAPACITY_FULL',
-      error: 'Анонимный чат временно недоступен. Войдите в профиль или попробуйте позже.' };
+    return { status:202, code:'CHAT_ANONYMOUS_CAPACITY_FULL', localOnly:true,persisted:false,state:'bot',
+      error:'История нового анонимного чата временно не сохраняется. Ника доступна в этом окне.' };
   }
   // Only an admitted fresh key receives a thread limiter row. If rejected,
   // there is no new capability or message to retain.

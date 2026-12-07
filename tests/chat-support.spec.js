@@ -634,7 +634,7 @@ test('anonymous FAQ remains available in explicitly labelled local mode when sto
   await page.route('**/api/chat/thread**',route=>route.fulfill({json:{msgs:[]}}));
   await page.route('**/api/chat/send',route=>{
     writes++;
-    return route.fulfill({status:503,json:{error:'История недоступна',code:'CHAT_ANONYMOUS_CAPACITY_FULL'}});
+    return route.fulfill({status:202,json:{error:'История недоступна',code:'CHAT_ANONYMOUS_CAPACITY_FULL',localOnly:true,persisted:false,state:'bot'}});
   });
   await page.route('**/api/chat/botlog',route=>{botWrites++;return route.fulfill({json:{ok:true}});});
   await prepare(page,'/?brand=coffee');

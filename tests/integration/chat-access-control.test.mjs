@@ -434,6 +434,22 @@ test('chat rate-limit retention prunes expired rows and storage cardinality has 
     const verified = await api('POST','/api/chat/send',{token:owner.token,body:{key,text:'Verified customer still has support',ctx:'coffee'}});
     assert.equal(verified.status,200,JSON.stringify(verified.json));
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM chat_rate_limits WHERE key LIKE 'verified:%'").get().count,2);
+    // Seed an existing anonymous capability directly; the untrusted pool remains full.
+    const anonKey='anon-'+randomBytes(32).toString('hex')+':c',cap=randomBytes(32).toString('hex');
+    const ts=new Date().toISOString();
+    db.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at) VALUES(?,?,?,?)')
+      .run(anonKey,createHash('sha256').update(cap).digest('hex'),ts,ts);
+    try {
+      const anon=await api('POST','/api/chat/send',{chatToken:cap,body:{key:anonKey,text:'Existing anonymous conversation',ctx:'coffee'}});
+      assert.equal(anon.status,200,JSON.stringify(anon.json));
+      const history=await api('GET','/api/chat/thread?key='+encodeURIComponent(anonKey),{chatToken:cap,ip:'192.0.2.99'});
+      assert.equal(history.status,200);
+      assert.equal(history.json.msgs[0].text,'Existing anonymous conversation');
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM chat_rate_limits WHERE key LIKE 'capability:%'").get().n,2);
+      assert.equal((await api('GET','/api/chat/thread?key='+encodeURIComponent(anonKey),{chatToken:randomBytes(32).toString('hex')})).status,503);
+    } finally {
+      for (const table of ['chat','chat_meta','chat_access']) db.prepare('DELETE FROM '+table+' WHERE key=?').run(anonKey);
+    }
   } finally {
     db.close();
   }
@@ -767,8 +783,11 @@ test('anonymous admissions are paced, globally bounded, and expire only bot-only
       for(let i=0;i<1000-count;i++) claim.run(keyFor(100+i),'0'.repeat(64),now,now);
     })();
     const full=await send(keyFor(1500));
-    assert.equal(full.status,503,JSON.stringify(full.json));
+    assert.equal(full.status,202,JSON.stringify(full.json));
     assert.equal(full.json.code,'CHAT_ANONYMOUS_CAPACITY_FULL');
+    assert.equal(full.json.localOnly,true);
+    assert.equal(full.json.persisted,false);
+    assert.equal(full.json.ok,undefined);
     assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(1500)).n,0);
     assert.equal(inspect.prepare("SELECT COUNT(*) n FROM chat_access WHERE key LIKE 'anon-%'").get().n,1000);
     assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(10)).n,1);
@@ -829,8 +848,9 @@ test('one client cannot exhaust anonymous claims or limiter storage belonging to
     const claim=db.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at,client_hash) VALUES(?,?,?,?,?)');
     db.transaction(()=>{for(let i=0;i<50;i++) claim.run(keyFor(i),'0'.repeat(64),now,now,clientHash);})();
     const denied=await send(ipA,keyFor(100));
-    assert.equal(denied.status,429);
+    assert.equal(denied.status,202);
     assert.equal(denied.json.code,'CHAT_CLIENT_CAPACITY');
+    assert.equal(denied.json.persisted,false);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM chat_rate_limits WHERE key LIKE 'thread:%'").get().n,0);
     assert.equal((await send(ipB,keyFor(101))).status,200);
     db.prepare('UPDATE chat_access SET created_at=? WHERE client_hash=?').run(new Date(Date.now()-11*60000).toISOString(),clientHash);

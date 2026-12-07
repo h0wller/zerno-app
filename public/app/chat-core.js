@@ -307,7 +307,7 @@
       }),
     });
     var result = await response.json();
-    if (!response.ok) {
+    if (!response.ok || (result?.localOnly===true && result.persisted===false)) {
       var error = new Error(result?.error || "Chat send rejected");
       error.code = result?.code;
       throw error;
@@ -338,7 +338,8 @@
         if (window.applyChatSupportState) window.applyChatSupportState(result.state, true);
         return;
       }
-      if (!response.ok && capacityRefusal(result.code) && window.enableLocalGuestChat?.(scope)) {
+      if ((!response.ok || (result.localOnly===true && result.persisted===false)) &&
+          capacityRefusal(result.code) && window.enableLocalGuestChat?.(scope)) {
         window.addMsg('bot',text);
         return;
       }

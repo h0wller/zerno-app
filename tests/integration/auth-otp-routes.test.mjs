@@ -1316,6 +1316,7 @@ test('both Telegram challenge endpoints reject oversized return paths before all
 test('registration attempt budget is shared across rotating phone numbers and both launch entrypoints', async () => {
   const suffix = Date.now().toString().slice(-5);
   let denied = false;
+  let fallbackVerified=false;
   for(let i=0;i<31;i++){
     const phone = '+7908'+suffix+i.toString().padStart(2,'0');
     const result = await api('/api/auth/request-reg-otp',{phone,consent:true,via:'tg'});
@@ -1325,8 +1326,22 @@ test('registration attempt budget is shared across rotating phone numbers and bo
       break;
     }
     assert.equal(result.status,200,JSON.stringify(result.json));
+    const start=new URL(result.json.tgUrl).searchParams.get('start');
+    if (!fallbackVerified && start.startsWith('r2_')) {
+      const chatId=900099887;
+      assert.equal((await webhook({message:{chat:{id:chatId,type:'private'},from:{id:chatId},text:'/start '+start}})).status,200);
+      assert.deepEqual((await api('/api/auth/check-reg',{pollToken:result.json.pollToken})).json,{confirmed:false});
+      assert.equal((await webhook({message:{chat:{id:chatId,type:'private'},from:{id:chatId,first_name:'Fallback Guest'},contact:{phone_number:phone,user_id:chatId}}})).status,200);
+      await waitForTelegramMessage(m=>String(m.chat_id)===String(chatId)&&/Профиль готов,/.test(m.text||''));
+      assert.deepEqual((await api('/api/auth/check-reg',{pollToken:result.json.pollToken})).json,{confirmed:true});
+      const account=inspectDb.prepare('SELECT id,verified FROM customers WHERE phone=?').get('+7 '+phone.slice(2,5)+' '+phone.slice(5,8)+'-'+phone.slice(8,10)+'-'+phone.slice(10));
+      assert.ok(account?.verified);
+      assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(account.id).n,0);
+      fallbackVerified=true;
+    }
   }
   assert.equal(denied,true);
+  assert.equal(fallbackVerified,true,'registration proceeds through encrypted fallback even when the network metadata cache is full');
   const linked = await api('/api/auth/tg-link',{phone:'+79089999888',consent:true,initData:signTelegramInitData(900099888)});
   assert.equal(linked.status,429);
   assert.equal(linked.json.code,'OTP_ATTEMPT_LIMIT');
