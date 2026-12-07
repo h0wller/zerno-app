@@ -444,14 +444,25 @@ chatRouter.get('/api/chat/thread', (req, res) => {
   }
   if (authorized.needsClaim) return res.json({ msgs: [] });
   if (!applyGuestThreadRateLimit(req, res, 'thread', key, 60)) return;
-  const msgs = db.prepare(`
-    SELECT id,CASE WHEN who='bot' THEN 'guest_bot' ELSE who END who,text,ts FROM chat
-    WHERE key=? AND id>?
-    ORDER BY id ASC
-    LIMIT 100
-  `).all(key, after);
-  const state = supportState(key);
-  res.json(state ? { msgs, state } : { msgs });
+  const snapshot = db.transaction(() => {
+    // Recheck the capability in the same SQLite snapshot as the transcript.
+    // Another process may have expired/reclaimed the anonymous key meanwhile.
+    if (authorized.kind === 'anonymous') {
+      const current = db.prepare('SELECT token_hash FROM chat_access WHERE key=?').get(key);
+      if (!current) return { msgs: [] };
+      if (!safeHashEqual(current.token_hash, authorized.tokenHash)) return null;
+    }
+    const msgs = db.prepare(`
+      SELECT id,CASE WHEN who='bot' THEN 'guest_bot' ELSE who END who,text,ts FROM chat
+      WHERE key=? AND id>?
+      ORDER BY id ASC
+      LIMIT 100
+    `).all(key, after);
+    const state = supportState(key);
+    return state ? { msgs, state } : { msgs };
+  })();
+  if (!snapshot) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+  res.json(snapshot);
 });
 
 chatRouter.get('/api/chat/list', chatGuard, (req, res) => {

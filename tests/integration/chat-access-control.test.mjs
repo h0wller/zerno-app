@@ -776,3 +776,25 @@ test('anonymous admissions are paced, globally bounded, and expire only bot-only
     inspect.close();
   }
 });
+
+test('expired anonymous history is not disclosed to a new claimant or its previous owner', async () => {
+  const key='anon-'+randomBytes(32).toString('hex')+':d';
+  const first=randomBytes(32).toString('hex'), second=randomBytes(32).toString('hex');
+  const route='/api/chat/thread?key='+encodeURIComponent(key);
+  const send=(chatToken,text)=>api('POST','/api/chat/send',{chatToken,body:{key,text,ctx:'delivery'}});
+  const inspect=new Database(dbPath);
+  try {
+    assert.equal((await send(first,'Old private history')).status,200);
+    inspect.prepare('UPDATE chat_access SET last_activity_at=? WHERE key=?')
+      .run(new Date(Date.now()-31*86400000).toISOString(),key);
+    assert.deepEqual((await api('GET',route,{chatToken:first})).json,{msgs:[]});
+    assert.equal((await send(second,'New private history')).status,200);
+    assert.equal((await api('GET',route,{chatToken:first})).status,403);
+    const history=await api('GET',route,{chatToken:second});
+    assert.equal(history.status,200);
+    assert.deepEqual(history.json.msgs.map(m=>m.text),['New private history']);
+  } finally {
+    for(const table of ['chat','chat_meta','chat_access']) inspect.prepare('DELETE FROM '+table+' WHERE key=?').run(key);
+    inspect.close();
+  }
+});

@@ -125,17 +125,21 @@ CREATE TABLE IF NOT EXISTS fcm(
   if (mcols.length && !mcols.includes('ctx')) db.exec(`ALTER TABLE chat_meta ADD COLUMN ctx TEXT DEFAULT 'coffee'`);
   if (!mcols.includes('last_staff_notify_at')) db.exec('ALTER TABLE chat_meta ADD COLUMN last_staff_notify_at INTEGER NOT NULL DEFAULT 0');
   if (!mcols.includes('staff_ever')) {
-    db.exec('ALTER TABLE chat_meta ADD COLUMN staff_ever INTEGER NOT NULL DEFAULT 0');
-    db.exec(`UPDATE chat_meta SET staff_ever=1 WHERE staff_in=1 OR closed=1 OR EXISTS(
-      SELECT 1 FROM chat WHERE chat.key=chat_meta.key AND (human=1 OR who IN ('staff','system'))
-    )`);
+    db.transaction(() => {
+      db.exec('ALTER TABLE chat_meta ADD COLUMN staff_ever INTEGER NOT NULL DEFAULT 0');
+      db.exec(`UPDATE chat_meta SET staff_ever=1 WHERE staff_in=1 OR closed=1 OR EXISTS(
+        SELECT 1 FROM chat WHERE chat.key=chat_meta.key AND (human=1 OR who IN ('staff','system'))
+      )`);
+    }).immediate();
   }
   const accessCols = db.prepare('PRAGMA table_info(chat_access)').all().map(c => c.name);
   if (!accessCols.includes('last_activity_at')) {
-    db.exec("ALTER TABLE chat_access ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT ''");
-    db.exec(`UPDATE chat_access SET last_activity_at=COALESCE(
-      (SELECT MAX(ts) FROM chat WHERE chat.key=chat_access.key), created_at
-    )`);
+    db.transaction(() => {
+      db.exec("ALTER TABLE chat_access ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT ''");
+      db.exec(`UPDATE chat_access SET last_activity_at=COALESCE(
+        (SELECT MAX(ts) FROM chat WHERE chat.key=chat_access.key), created_at
+      )`);
+    }).immediate();
   }
 
   const tcols = db.prepare('PRAGMA table_info(customers)').all().map(c => c.name);

@@ -191,8 +191,7 @@ test('staff transcript labels current and legacy local answers as untrusted cust
     {who:'system',text:'Connected'},
     {who:'staff',text:'Human answer'}
   ]});
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   const html=f.node('#scDialog').innerHTML;
   assert.match(html,/class="msg me"[^>]*>[^<]*Клиентская подсказка \(не проверено\): Local answer/);
   assert.match(html,/class="msg me"[^>]*>[^<]*Клиентская подсказка \(не проверено\): Legacy answer/);
