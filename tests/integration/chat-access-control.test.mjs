@@ -637,6 +637,7 @@ test('unverified account cannot enter staff queue, while its bot chat remains av
 test('brand support admission is bounded, existing threads continue and closure frees capacity', async () => {
   const guest = await register('Queue Admission Guest', 85);
   const staff = await register('Queue Admission Cashier', 86);
+  const other = await register('Queue Admission Other', 87);
   assert.equal((await api('POST', '/api/auth/activate', {
     token: staff.token, body: { code: 'integration-chat-cashier-secret-2026' }
   })).status, 200);
@@ -647,31 +648,35 @@ test('brand support admission is bounded, existing threads continue and closure 
     token: guest.token, body: { key: guest.customer.id + (ctx === 'coffee' ? ':c' : ':d'), text: 'Question', human, ctx }
   });
   try {
-    db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(guest.customer.id);
+    db.prepare('UPDATE customers SET verified=1 WHERE id IN (?,?)').run(guest.customer.id, other.customer.id);
     assert.equal((await send(1)).json.state, 'waiting');
     const before = db.prepare('SELECT last_staff_notify_at FROM chat_meta WHERE key=?').get(key).last_staff_notify_at;
     assert.ok(before > 0);
     assert.equal((await send(0)).json.state, 'waiting');
     assert.equal(db.prepare('SELECT last_staff_notify_at FROM chat_meta WHERE key=?').get(key).last_staff_notify_at, before);
-    // Populate beyond the brand admission cap using deterministic DB fixtures.
+    // Fill the brand exactly to the admission limit, including its existing threads.
     const extra = db.prepare('INSERT INTO chat_meta(key,closed,staff_in,ctx) VALUES(?,0,1,?)');
     const msg = db.prepare("INSERT INTO chat(key,who,text,ts,human) VALUES(?,'guest','Fixture',?,1)");
+    const existing = db.prepare("SELECT COUNT(*) n FROM chat_meta m WHERE m.ctx='coffee' AND m.closed=0 AND (m.staff_in=1 OR EXISTS(SELECT 1 FROM chat c WHERE c.key=m.key AND c.who='guest' AND c.human=1))").get().n;
     db.transaction(() => {
-      for (let i=0; i<200; i++) {
+      for (let i=0; i<200-existing; i++) {
         const fixture = seedPrefix + i.toString(16).padStart(3,'0') + ':c';
         extra.run(fixture, 'coffee');
         msg.run(fixture, new Date().toISOString());
       }
     })();
     assert.equal((await send(0)).json.state, 'waiting');
-    assert.equal((await api('POST', '/api/chat/close', { token: staff.token, body: { key } })).status, 200);
-    const rejected = await send(1);
+    const otherKey = other.customer.id + ':c';
+    const otherSend = () => api('POST', '/api/chat/send', {
+      token: other.token, body: {key:otherKey,text:'Other question',human:1,ctx:'coffee'}
+    });
+    const rejected = await otherSend();
     assert.equal(rejected.status, 503);
     assert.equal(rejected.json.code, 'CHAT_QUEUE_FULL');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM chat WHERE key=?').get(otherKey).n,0);
     assert.equal((await send(1,'delivery')).json.state, 'waiting');
-    db.prepare("DELETE FROM chat WHERE key LIKE ?").run(seedPrefix + '%');
-    db.prepare("DELETE FROM chat_meta WHERE key LIKE ?").run(seedPrefix + '%');
-    assert.equal((await send(1)).json.state, 'waiting');
+    assert.equal((await api('POST', '/api/chat/close', { token: staff.token, body: { key } })).status, 200);
+    assert.equal((await otherSend()).json.state, 'waiting');
   } finally {
     db.prepare("DELETE FROM chat WHERE key LIKE ?").run(seedPrefix + '%');
     db.prepare("DELETE FROM chat_meta WHERE key LIKE ?").run(seedPrefix + '%');

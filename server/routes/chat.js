@@ -17,6 +17,8 @@ const MAX_MESSAGE_LENGTH = 2000;
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_CHAT_RATE_LIMIT_RECORDS = 20_000;
+const MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND = 200;
+const STAFF_PUSH_COOLDOWN_MS = 30_000;
 
 function digest(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -220,41 +222,75 @@ chatRouter.post('/api/chat/send', (req, res) => {
   if (human && authorized.kind !== 'customer') {
     return res.status(403).json({ error: 'Чтобы позвать сотрудника, войдите в профиль' });
   }
-
-  const before = supportState(key);
-  let messageText = text;
-  if (human && before !== 'waiting' && before !== 'human') {
-    const last = db.prepare(
-      "SELECT text FROM chat WHERE key=? AND who='guest' AND human=0 ORDER BY id DESC LIMIT 1"
-    ).get(key);
-    if (last?.text) messageText = (last.text + String.fromCharCode(10) + '💬 ' + text).slice(0, MAX_MESSAGE_LENGTH);
+  if (human && Number(req.user?.verified) !== 1 && !['cashier','dispatch','admin'].includes(req.user?.role)) {
+    return res.status(403).json({
+      error: 'Чтобы позвать сотрудника, подтвердите профиль через Telegram или сотрудника.',
+      code: 'CHAT_VERIFICATION_REQUIRED'
+    });
   }
 
-  const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,?,?,?,?,0)')
-    .run(key, 'guest', messageText, nowISO(), human ? 1 : 0);
-  db.prepare(`
-    INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
-    ON CONFLICT(key) DO UPDATE SET closed=0, ctx=excluded.ctx
-  `).run(key, authorized.ctx);
-  // A waiting request must survive history retention until a member joins or closes it.
-  if (before === 'waiting' && !human) {
-    const marker = db.prepare("SELECT MAX(id) id FROM chat WHERE key=? AND who='guest' AND human=1").get(key)?.id;
-    const cutoff = db.prepare('SELECT id FROM chat WHERE key=? ORDER BY id DESC LIMIT 1 OFFSET 499').get(key)?.id;
-    if (marker && cutoff && marker < cutoff) {
-      db.prepare("UPDATE chat SET human=1 WHERE id=(SELECT MAX(id) FROM chat WHERE key=? AND who='guest')").run(key);
+  const accepted = db.transaction(() => {
+    const before = supportState(key);
+    if (human && before !== 'waiting' && before !== 'human') {
+      // Only new guest admissions consume capacity. Existing conversations are never
+      // closed or truncated to make room, and trusted staff may still reopen an archive.
+      const full = db.prepare(`
+        SELECT 1 FROM chat_meta m WHERE m.ctx=? AND m.closed=0
+          AND (m.staff_in=1 OR EXISTS (
+            SELECT 1 FROM chat c WHERE c.key=m.key AND c.who='guest' AND c.human=1
+          ))
+        LIMIT 1 OFFSET ?
+      `).get(authorized.ctx, MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND - 1);
+      if (full) return null;
     }
-  }
-  pruneThread(key);
+    let messageText = text;
+    if (human && before !== 'waiting' && before !== 'human') {
+      const last = db.prepare(
+        "SELECT text FROM chat WHERE key=? AND who='guest' AND human=0 ORDER BY id DESC LIMIT 1"
+      ).get(key);
+      if (last?.text) messageText = (last.text + String.fromCharCode(10) + '💬 ' + text).slice(0, MAX_MESSAGE_LENGTH);
+    }
 
-  const activeHumanRequest = Boolean(db.prepare(
-    "SELECT 1 FROM chat WHERE key=? AND who='guest' AND human=1 LIMIT 1"
-  ).get(key));
-  const staffConnected = Boolean(db.prepare('SELECT staff_in FROM chat_meta WHERE key=?').get(key)?.staff_in);
-  if (shouldNotifyStaffForGuestMessage({
-    humanRequested: human,
-    activeHumanRequest,
-    staffConnected,
-  })) {
+    const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,?,?,?,?,0)')
+      .run(key, 'guest', messageText, nowISO(), human ? 1 : 0);
+    db.prepare(`
+      INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
+      ON CONFLICT(key) DO UPDATE SET closed=0, ctx=excluded.ctx
+    `).run(key, authorized.ctx);
+    // A waiting request must survive history retention until a member joins or closes it.
+    if (before === 'waiting' && !human) {
+      const marker = db.prepare("SELECT MAX(id) id FROM chat WHERE key=? AND who='guest' AND human=1").get(key)?.id;
+      const cutoff = db.prepare('SELECT id FROM chat WHERE key=? ORDER BY id DESC LIMIT 1 OFFSET 499').get(key)?.id;
+      if (marker && cutoff && marker < cutoff) {
+        db.prepare("UPDATE chat SET human=1 WHERE id=(SELECT MAX(id) FROM chat WHERE key=? AND who='guest')").run(key);
+      }
+    }
+    pruneThread(key);
+
+
+    const state = supportState(key);
+    const wantsNotify = shouldNotifyStaffForGuestMessage({
+      humanRequested: human,
+      activeHumanRequest: state === 'waiting',
+      staffConnected: state === 'human',
+    });
+    let notify = false;
+    if (wantsNotify) {
+      const now = Date.now();
+      notify = db.prepare(`
+        UPDATE chat_meta SET last_staff_notify_at=?
+        WHERE key=? AND (last_staff_notify_at=0 OR last_staff_notify_at<=?)
+      `).run(now, key, now - STAFF_PUSH_COOLDOWN_MS).changes === 1;
+    }
+    return { messageText, state, messageId: Number(inserted.lastInsertRowid), notify };
+  }).immediate();
+  if (!accepted) {
+    return res.status(503).json({
+      error: 'Сейчас все сотрудники заняты. Попробуйте вызвать сотрудника позже.',
+      code: 'CHAT_QUEUE_FULL'
+    });
+  }
+  if (accepted.notify) {
     const roles = staffRolesForChatContext(authorized.ctx);
     const staff = roles.length
       ? db.prepare('SELECT id, role FROM customers WHERE role IN (?,?)').all(...roles)
@@ -267,13 +303,13 @@ chatRouter.post('/api/chat/send', (req, res) => {
       }]]
     };
     for (const person of staff) {
-      const notification = formatStaffChatNotification(authorized.ctx, messageText, {
+      const notification = formatStaffChatNotification(authorized.ctx, accepted.messageText, {
         urgent: person.role === 'dispatch',
       });
       Promise.resolve(sendPush(person.id, notification, kb)).catch(() => {});
     }
   }
-  res.json({ ok: true, state: supportState(key), messageId: Number(inserted.lastInsertRowid) });
+  res.json({ ok: true, state: accepted.state, messageId: accepted.messageId });
 });
 
 chatRouter.post('/api/chat/botlog', (req, res) => {

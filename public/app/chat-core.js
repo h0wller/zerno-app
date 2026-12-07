@@ -230,7 +230,14 @@
 
   /* An anonymous capability can send messages but cannot request staff escalation. */
   function canCallStaff() {
-    return !!(window.USER_TOKEN && window.me);
+    return !!(window.USER_TOKEN && window.me &&
+      (Number(window.me.verified) === 1 || ['cashier','dispatch','admin'].includes(window.me.role)));
+  }
+
+  function staffCallRequirement() {
+    return window.USER_TOKEN && window.me
+      ? "Чтобы подключить сотрудника, подтвердите профиль через Telegram или сотрудника."
+      : "Чтобы подключить сотрудника, войдите в профиль.";
   }
 
   /* ── showHints ── */
@@ -299,8 +306,12 @@
         ctx: ctxVal,
       }),
     });
-    if (!response.ok) throw new Error("Chat send rejected");
     var result = await response.json();
+    if (!response.ok) {
+      var error = new Error(result?.error || "Chat send rejected");
+      error.code = result?.code;
+      throw error;
+    }
     if (!result || result.ok !== true) throw new Error("Chat send not acknowledged");
     return result;
   }
@@ -350,7 +361,7 @@
     if (pendingChatSends.has(attempt)) return;
     if (confirmedHumanCall && !canCallStaff()) {
       callAllowed = false;
-      window.addMsg("bot", "Чтобы подключить сотрудника, войдите в профиль. Анонимный чат доступен только для переписки с ботом.");
+      window.addMsg("bot", staffCallRequirement() + " Пока можно продолжить переписку с ботом.");
       showHints();
       return;
     }
@@ -365,7 +376,8 @@
       } catch (e) {
         if (isCurrent()) {
           // A lost response is ambiguous: do not automatically retry or promise delivery.
-          window.toast("Не удалось подтвердить отправку. Проверьте историю чата перед повтором.", "⚠️");
+          var refused = ['CHAT_VERIFICATION_REQUIRED', 'CHAT_QUEUE_FULL'].includes(e?.code);
+          window.toast(refused ? e.message : "Не удалось подтвердить отправку. Проверьте историю чата перед повтором.", "⚠️");
           if (confirmedHumanCall) callAllowed = canCallStaff();
           showHints();
         }
@@ -408,7 +420,7 @@
       if (isExplicitRequest) {
         callAllowed = canCallStaff();
         if (!callAllowed) {
-          await publishBotReply(key, "Чтобы подключить сотрудника, войдите в профиль. Пока можно продолжить переписку со мной.", isCurrent);
+          await publishBotReply(key, staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent);
           if (!isCurrent()) return;
           showHints();
           return;
@@ -441,7 +453,7 @@
       if (isFallback) {
         callAllowed = canCallStaff();
         if (!callAllowed) {
-          await publishBotReply(key, "Не удалось подобрать ответ. Чтобы подключить сотрудника, войдите в профиль. Пока можно продолжить переписку со мной.", isCurrent);
+          await publishBotReply(key, "Не удалось подобрать ответ. " + staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent);
           if (!isCurrent()) return;
           showHints();
           return;
@@ -765,7 +777,7 @@
         if (!canCallStaff()) {
           callAllowed = false;
           h.remove();
-          window.addMsg("bot", "Вызов сотрудника доступен после входа в профиль.");
+          window.addMsg("bot", staffCallRequirement());
           showHints();
           return;
         }

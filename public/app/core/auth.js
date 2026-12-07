@@ -290,12 +290,14 @@
       var tg = window.Telegram && window.Telegram.WebApp;
       var initData = tg && tg.initData;
       if (!initData) return;
+      var revision = Number(window.__authSessionRevision) || 0;
       try {
         if (typeof tg.ready === 'function') tg.ready();
         var r = await api('/auth/tg-link', {
           method: 'POST',
           body: { initData: initData }
         });
+        if ((Number(window.__authSessionRevision) || 0) !== revision || localStorage.getItem('zt_user')) return;
         if (r && r.token && r.customer) {
           window.setUser(r.token, r.customer);
           if (typeof renderAll === 'function') renderAll();

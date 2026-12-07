@@ -32,7 +32,7 @@ function buildAppReturnPath(brandOverride) {
 window.getAppReturnPath = buildAppReturnPath;
 
 
-// A one-time Telegram auth token must not remain in browser history/referrers.
+// Discard legacy bearer credentials from the URL; never use them to authenticate.
 if (QS.has('auth_token')) {
   var safeQuery = new URLSearchParams(location.search);
   safeQuery.delete('auth_token');
@@ -61,27 +61,8 @@ if (typeof window.__initialSearch === 'undefined') {
   }, 300);
 })();
 
-  // [tg-web-seamless-auth-v1]
-  (function initAuthTokenLogin() {
-    var at = QS.get('auth_token');
-    if (!at) return;
-    var t0 = Date.now(), iv = setInterval(function() {
-      if (typeof api === 'function' && typeof window.setUser === 'function') {
-        clearInterval(iv);
-        var revision = Number(window.__authSessionRevision) || 0;
-        api('/me', { headers: { Authorization: 'Bearer ' + at } })
-          .then(function(res) {
-            if (res && res.customer && (Number(window.__authSessionRevision) || 0) === revision) {
-              window.setUser(at, res.customer);
-              if (typeof renderAll === 'function') renderAll();
-              if (typeof toast === 'function') toast('Вход выполнен! С возвращением, ' + res.customer.name, '👋');
-            }
-          })
-          .catch(function() {});
-      }
-      if (Date.now() - t0 > 4000) clearInterval(iv);
-    }, 150);
-  })();
+  // URL bearer credentials are never accepted. Mini App auth uses signed initData in auth.js;
+  // browser registration uses its existing one-attempt poll token.
 
 /* ── v10-support: диплинк выбора темы поддержки (?support=choose) ── */
 /* Support topic selection and #supportChooseOverlay are owned by chat-core.js. */

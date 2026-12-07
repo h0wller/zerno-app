@@ -1416,7 +1416,7 @@ paths:
       description: >-
         Для ключа u{10 hex}:c|d требуется BearerAuth владельца.
         Для анонимного ключа anon-{64 hex}:c|d требуется ChatAccessToken.
-        Контекст coffee/delivery определяется суффиксом ключа. Анонимный чат не может вызывать сотрудника.
+        Контекст coffee/delivery определяется суффиксом ключа. Вызов сотрудника требует подтверждённого профиля (403 CHAT_VERIFICATION_REQUIRED). Новые гостевые вызовы допускаются до 200 активных обращений на бренд; при заполнении 503 CHAT_QUEUE_FULL, существующие обращения продолжаются. Push для одного обращения не чаще раза в 30 секунд.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1444,7 +1444,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
+        '503': { description: Хранилище rate-limit записей заполнено (CHAT_RATE_LIMIT_STORAGE_FULL) или очередь бренда заполнена (CHAT_QUEUE_FULL); сообщение не принято }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:

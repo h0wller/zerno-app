@@ -560,7 +560,7 @@ export function createTgRouter({ appKb }) {
           }
 
           const finalCust = db.prepare('SELECT * FROM customers WHERE phone=?').get(contactPhone);
-          const sessionToken = finalCust ? issueToken(finalCust.id) : null;
+          const sessionToken = finalCust && pend.pollToken ? issueToken(finalCust.id) : null;
           const custObj = finalCust ? cust(finalCust) : null;
 
           // Phone-keyed state is used only by signed Telegram initData linking.
@@ -584,9 +584,8 @@ export function createTgRouter({ appKb }) {
 
           await tgSend(chatId, '👍 Номер подтверждён', { remove_keyboard: true });
           // Browser registration completes through the one-time poll; never put the session token into its return URL.
-          const authQuery = pend.returnUrl
-            ? ''
-            : (sessionToken ? '?auth_token=' + encodeURIComponent(sessionToken) : '?src=tg');
+          // Mini App authenticates the actual Telegram identity using signed initData.
+          const authQuery = '?src=tg';
           const returnKeyboard = pend.returnUrl
             ? [[{ text: 'Вернуться в приложение', url: pend.returnUrl }]]
             : [
@@ -602,7 +601,7 @@ export function createTgRouter({ appKb }) {
             formatWelcomeBonusMessage(bonusOutcome) + '\n\n' + benefitDetails +
             (pend.returnUrl
               ? '\n\nРегистрация завершена. Вернитесь в приложение по кнопке ниже.'
-              : '\n\nВ браузере вход выполнился автоматически. Кнопки ниже открывают нужный раздел 👇'),
+              : '\n\nОткройте нужный раздел в Telegram — приложение выполнит вход 👇'),
             { inline_keyboard: returnKeyboard }
           );
         } else {

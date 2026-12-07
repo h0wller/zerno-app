@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS fcm(
   const mcols = db.prepare('PRAGMA table_info(chat_meta)').all().map(c => c.name);
   if (mcols.length && !mcols.includes('staff_in')) db.exec('ALTER TABLE chat_meta ADD COLUMN staff_in INTEGER DEFAULT 0');
   if (mcols.length && !mcols.includes('ctx')) db.exec(`ALTER TABLE chat_meta ADD COLUMN ctx TEXT DEFAULT 'coffee'`);
+  if (!mcols.includes('last_staff_notify_at')) db.exec('ALTER TABLE chat_meta ADD COLUMN last_staff_notify_at INTEGER NOT NULL DEFAULT 0');
 
   const tcols = db.prepare('PRAGMA table_info(customers)').all().map(c => c.name);
   if (tcols.length && !tcols.includes('tg')) db.exec('ALTER TABLE customers ADD COLUMN tg TEXT');
@@ -219,6 +220,7 @@ CREATE TABLE IF NOT EXISTS fcm(
     CREATE INDEX IF NOT EXISTS idx_history_cid ON history(cid);
     CREATE INDEX IF NOT EXISTS idx_chat_key ON chat(key);
     CREATE INDEX IF NOT EXISTS idx_chat_waiting_key ON chat(key) WHERE who='guest' AND human=1;
+    CREATE INDEX IF NOT EXISTS idx_chat_meta_active_ctx ON chat_meta(ctx, closed);
     CREATE TABLE IF NOT EXISTS bonus_grants(cid TEXT, kind TEXT, ts TEXT, PRIMARY KEY(cid, kind));
   `);
 
