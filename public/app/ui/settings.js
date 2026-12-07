@@ -35,6 +35,8 @@
                     '<label class="chk"><input type="checkbox" id="ntTg2"> 🤖 Telegram</label>' +
                     '<label class="chk"><input type="checkbox" id="ntWeb2"> 🔔 Браузер</label>' +
                 '</div>' +
+                '<p id="notifySettingsStatus" role="status" aria-live="polite" hidden></p>' +
+                '<button class="btn ghost" id="notifySettingsRetry" type="button" hidden>Обновить настройки</button>' +
             SETTINGS_SECTION_END +
 
             SETTINGS_SECTION_START + ' settings-account-section" aria-label="Управление аккаунтом">' +
@@ -142,6 +144,7 @@
         }
     });
 
+    document.getElementById('notifySettingsRetry').addEventListener('click', () => window.refreshNotifySettings?.());
     ['ntTg2', 'ntWeb2'].forEach(function (id) {
         document.getElementById(id).addEventListener('change', function () {
             var telegram = document.getElementById('ntTg2');

@@ -1,44 +1,102 @@
 /* public/app/core/notify.js — единое управление каналами уведомлений профиля. */
 (function () {
     'use strict';
-
-    function syncNotifyAll() {
-        if (!me) return;
-        var telegram = document.getElementById('ntTg2');
-        var browser = document.getElementById('ntWeb2');
-        if (telegram) telegram.checked = me.notify_tg !== 0;
-        if (browser) browser.checked = me.notify_web !== 0;
+    let pending = null, unknown = false;
+    const sessionKey = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null]);
+    let session = sessionKey();
+    function isCurrent(operation) {
+        return pending === operation && operation.session === sessionKey();
     }
-
-    async function applyNotify(telegram, browser) {
-        if (!me) return;
-        try {
-            var response = await api('/me/notify', {
-                method: 'PUT',
-                body: { tg: telegram ? 1 : 0, web: browser ? 1 : 0 }
-            });
-            if (response && response.customer) {
-                me.notify_tg = response.customer.notify_tg;
-                me.notify_web = response.customer.notify_web;
-            } else {
-                me.notify_tg = telegram ? 1 : 0;
-                me.notify_web = browser ? 1 : 0;
-            }
-            syncNotifyAll();
-            var channels = telegram && browser ? 'Telegram и браузер'
-                : telegram ? 'Telegram'
-                : browser ? 'браузер'
-                : 'ни один канал';
-            toast('Настройки уведомлений сохранены: ' + channels + '.', '🔔');
-        } catch (error) {
-            syncNotifyAll();
-            toast(error.message, '⚠️');
+    function syncNotifyAll() {
+        const telegram = document.getElementById('ntTg2');
+        const browser = document.getElementById('ntWeb2');
+        const status = document.getElementById('notifySettingsStatus');
+        const retry = document.getElementById('notifySettingsRetry');
+        const busy = pending?.session === sessionKey();
+        const disabled = !window.me || !window.USER_TOKEN || busy || unknown;
+        if (telegram) {
+            telegram.disabled = disabled;
+            if (!busy) telegram.checked = !!window.me && window.me.notify_tg !== 0;
+        }
+        if (browser) {
+            browser.disabled = disabled;
+            if (!busy) browser.checked = !!window.me && window.me.notify_web !== 0;
+        }
+        if (status) {
+            status.hidden = !busy && !unknown;
+            status.textContent = busy ? 'Проверяем настройки…' : unknown ? 'Не удалось подтвердить настройки. Показаны последние известные значения.' : '';
+        }
+        if (retry) {
+            retry.hidden = !unknown;
+            retry.disabled = busy || !window.me || !window.USER_TOKEN;
         }
     }
-
+    function acceptPreferences(response, operation) {
+        const customer = response?.customer;
+        if (!isCurrent(operation) || !customer || String(customer.id) !== String(window.me?.id)) return false;
+        if (![0, 1, true, false].includes(customer.notify_tg) || ![0, 1, true, false].includes(customer.notify_web)) return false;
+        window.me.notify_tg = Number(customer.notify_tg);
+        window.me.notify_web = Number(customer.notify_web);
+        unknown = false;
+        return true;
+    }
+    async function readPreferences(operation) {
+        const response = await api('/me', { headers: {} });
+        if (!acceptPreferences(response, operation) && isCurrent(operation)) throw new Error('Некорректный ответ настроек');
+    }
+    async function refreshNotifySettings() {
+        if (!window.me || !window.USER_TOKEN || pending?.session === sessionKey()) return;
+        const operation = { session: sessionKey() };
+        pending = operation;
+        syncNotifyAll();
+        try {
+            await readPreferences(operation);
+        } catch (error) {
+            if (isCurrent(operation)) {
+                unknown = true;
+                toast(error.message, '⚠️');
+            }
+        } finally {
+            if (isCurrent(operation)) { pending = null; syncNotifyAll(); }
+        }
+    }
+    async function applyNotify(telegram, browser) {
+        if (!window.me || !window.USER_TOKEN || unknown || pending?.session === sessionKey()) return;
+        const operation = { session: sessionKey() };
+        pending = operation;
+        syncNotifyAll();
+        try {
+            const response = await api('/me/notify', {
+                method: 'PUT', body: { tg: telegram ? 1 : 0, web: browser ? 1 : 0 }
+            });
+            if (!isCurrent(operation)) return;
+            if (!acceptPreferences(response, operation)) throw new Error('Некорректный ответ настроек');
+            const channels = window.me.notify_tg && window.me.notify_web ? 'Telegram и браузер'
+                : window.me.notify_tg ? 'Telegram' : window.me.notify_web ? 'браузер' : 'ни один канал';
+            toast('Настройки уведомлений сохранены: ' + channels + '.', '🔔');
+        } catch (error) {
+            if (!isCurrent(operation)) return;
+            unknown = true;
+            toast('Не удалось подтвердить сохранение: ' + error.message, '⚠️');
+            try { await readPreferences(operation); } catch (_) {}
+        } finally {
+            if (isCurrent(operation)) {
+                pending = null;
+                syncNotifyAll();
+                if (!unknown && typeof window.refreshPushBtn === 'function') window.refreshPushBtn();
+            }
+        }
+    }
+    window.ztBus?.on('auth:user-changed', () => {
+        if (session === sessionKey()) return;
+        session = sessionKey();
+        pending = null;
+        unknown = false;
+        syncNotifyAll();
+    });
     window.syncNotifyAll = syncNotifyAll;
     window.syncNotifyUI = syncNotifyAll;
     window.applyNotify = applyNotify;
-
+    window.refreshNotifySettings = refreshNotifySettings;
     setTimeout(syncNotifyAll, 400);
 })();

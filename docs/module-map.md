@@ -86,7 +86,7 @@
 | `core/qr.js` | `drawQR`, единственная полноэкранная QR-модалка `#qrModal`, открытие QR из профиля, wake lock | `window.drawQR`, `window.openQRFull`, `window.closeQRFull` |
 | `core/review.js` | `#reviewBtn`, `maybeAskReview` для публичного отзыва на Картах; это не хранилище отзывов по заказам | `window.maybeAskReview` |
 | `core/preorder-timer.js` | Таймеры «Предзаказ» в карточках заказов профиля | `window.PreorderTimer` |
-| `core/notify.js` | Единое состояние каналов уведомлений в настройках профиля | `window.syncNotifyAll`, `window.applyNotify`, `window.syncNotifyUI` |
+| `core/notify.js` | Единое состояние каналов уведомлений в настройках профиля: блокировка во время записи, сверка при неизвестном результате, `#notifySettingsStatus` и `#notifySettingsRetry`, привязка к сессии | `window.syncNotifyAll`, `window.applyNotify`, `window.syncNotifyUI`, `window.refreshNotifySettings` |
 
 ## 7. Авторизация и доступ
 
@@ -122,7 +122,7 @@
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
 | `core/push.js` | `ensurePush`, VAPID-утилиты, самовосстановление подписки | `window.ensurePush` |
-| `core/push-ui.js` | `enablePush`, VAPID подписка и подтверждающий `/push/test`, видимость `#pushBtn`, `#pushHint`, FCM/Capacitor; проверка фактической доставки | `window.enablePush`, `window.refreshPushBtn`, `window.togglePushHint` |
+| `core/push-ui.js` | `enablePush`, VAPID подписка и подтверждающий `/push/test`, видимость `#pushBtn`, `#pushHint`, FCM/Capacitor; сверка подтверждения отправки, защита от устаревшей сессии при Web Push, single flight двух кнопок массовой рассылки | `window.enablePush`, `window.refreshPushBtn`, `window.togglePushHint` |
 
 Серверный контракт отправки, диагностика ошибок и расследование бонусных уведомлений: [docs/telegram-notification-investigation-2026-10-29.md](telegram-notification-investigation-2026-10-29.md).
 
