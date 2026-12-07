@@ -142,6 +142,7 @@ test('open staff dialogue refreshes without clearing the draft or jumping while 
   const tick = f.intervals.find(entry => entry.delay === 10000).fn;
   const refresh = tick();
   assert.equal(f.dialogs.length, 2);
+  assert.match(f.dialogs[1].path, /[?&]observe=1$/);
   assert.equal(f.node('#scSend').disabled, false);
   assert.match(dialog.innerHTML, /Initial question/);
   f.dialogs[1].resolve({ msgs: [{ who: 'guest', text: 'Initial question' }, { who: 'guest', text: 'Follow-up question' }], state: 'human' });
@@ -165,4 +166,18 @@ test('staff refresh does not overlap or overwrite another selected conversation'
   await Promise.all([refresh, second]);
   assert.match(f.node('#scDialog').innerHTML, /Initial B/);
   assert.doesNotMatch(f.node('#scDialog').innerHTML, /Late A/);
+});
+
+test('staff poll cannot enable reply to a conversation that returned to bot mode', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Initial question');
+  f.node('#scInput').value = 'Unsent reply';
+  const refresh = f.intervals.find(entry => entry.delay === 10000).fn();
+  f.dialogs[1].resolve({ msgs: [{ who: 'guest', text: 'New bot question' }], state: 'bot' });
+  await refresh;
+  assert.equal(f.node('#scSend').disabled, true);
+  assert.equal(f.node('#scInput').value, 'Unsent reply');
+  await f.context.scSend();
+  assert.equal(f.replies.length, 0);
 });

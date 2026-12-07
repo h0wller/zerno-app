@@ -485,7 +485,7 @@ test('human support lifecycle is authoritative, archive reads are inert and clos
     token: owner.token, body: { key, text, human, ctx: 'delivery' }
   });
   const thread = () => api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
-  const dialog = () => api('GET', '/api/chat/dialog?key=' + encodeURIComponent(key), { token: staff.token });
+  const dialog = (observe = false) => api('GET', '/api/chat/dialog?key=' + encodeURIComponent(key) + (observe ? '&observe=1' : ''), { token: staff.token });
   const action = (name, body = {}) => api('POST', '/api/chat/' + name, { token: staff.token, body: { key, ...body } });
   const botlog = () => api('POST', '/api/chat/botlog', { token: owner.token, body: { key, text: 'Bot response' } });
 
@@ -493,6 +493,7 @@ test('human support lifecycle is authoritative, archive reads are inert and clos
   assert.equal((await send('Call staff', 1)).json.state, 'waiting');
   assert.equal((await thread()).json.state, 'waiting');
   assert.equal((await botlog()).status, 409);
+  assert.equal((await dialog(true)).json.state, 'waiting', 'background refresh must not connect a staff member');
   assert.equal((await dialog()).json.state, 'human');
   assert.equal((await dialog()).json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
   assert.equal((await send('Follow-up question')).json.state, 'human');
@@ -513,5 +514,6 @@ test('human support lifecycle is authoritative, archive reads are inert and clos
   assert.equal(reopened.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 2);
   assert.equal((await action('close')).status, 200);
   assert.equal((await send('Another bot question')).json.state, 'bot');
+  assert.equal((await dialog(true)).json.state, 'bot', 'an old staff poll must not reopen a new bot-only conversation');
   assert.equal((await botlog()).status, 200);
 });
