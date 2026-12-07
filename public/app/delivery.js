@@ -811,7 +811,10 @@ function patchDeliveryCardEditor(card, product, editing) {
 
   if (canToggle) {
     const input = label.querySelector('input');
-    if (input) input.checked = !!product.on;
+    if (input) {
+      input.checked = !!product.on;
+      input.disabled = !!window.isStopListPending?.(product.id);
+    }
   }
 }
 
@@ -1019,6 +1022,8 @@ function renderDeliverySkeleton() {
 }
 
 window.loadDelivery = async function() {
+  const session = JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+  const isCurrent = () => session === JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
   try {
     var g = document.getElementById('deliveryGrid');
     // Ставим скелетоны ТОЛЬКО если нет реальных карточек (SSR или уже загруженных)
@@ -1028,6 +1033,7 @@ window.loadDelivery = async function() {
     }
     var r = (me && ['admin','cashier','dispatch'].indexOf(me.role) !== -1)
       ? await api('/menu/all').then(function(all) {
+          if (!isCurrent()) return null;
           MENU = all.items || [];
           return {
             items: MENU.filter(function(p){ return p.section === 'delivery'; }),
@@ -1035,6 +1041,7 @@ window.loadDelivery = async function() {
           };
         })
       : await api('/dmenu');
+    if (!isCurrent() || !r) return false;
     DMENU = r.items || [];
     if (typeof window.syncDeliveryCartPrices === 'function') window.syncDeliveryCartPrices(DMENU);
     if (r.updatedAt) {
@@ -1045,7 +1052,8 @@ window.loadDelivery = async function() {
     window.renderDeliveryMenu();
     if (g) g.dataset.catalogReady = '1';
     updateCartFab();
-  } catch(e) {}
+    return true;
+  } catch(e) { return false; }
 };
 
 function buildSlotItem(now, daySchedule, startMinute, busyList, pad) {
@@ -1261,14 +1269,7 @@ $('#deliveryGrid').addEventListener('change', async function (e) {
     t.checked = !!p.on;
     return;
   }
-  p.on = t.checked ? 1 : 0;
-  try {
-    // F3.68: не-админ (cashier/dispatch) шлёт ТОЛЬКО {on} — иначе серверный PUT /api/menu/:id отдаёт 403
-    const body = (window.me && window.me.role === 'admin') ? p : { on: p.on };
-    await api('/menu/' + p.id, { method: 'PUT', body });
-    window.renderDeliveryMenu();
-    toast(t.checked ? '«' + esc(p.name) + '» снова в меню' : '«' + esc(p.name) + '» → стоп-лист', t.checked ? '✅' : '⛔');
-  } catch (err) { toast(err.message, '⚠️'); await loadDelivery(); }
+  await window.changeStopList(p, t, 'delivery');
 }, true);
 
 $('#deliveryGrid').addEventListener('click', function (e) {

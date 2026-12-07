@@ -2,7 +2,18 @@
 let dashTab = "coffee";
 let coffeeLoadedAt = 0;
 let coffeeLoadedMonth = "";
-let coffeeRequestId = 0;
+let coffeeRequestId = 0, subsRequestId = 0;
+let coffeeLoadedSession = null;
+const dashSession = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+const canShowDash = () => window.me?.role === 'admin' && $('#dashModal')?.classList.contains('show');
+function clearCoffeeReport() {
+  coffeeLoadedAt = 0;
+  coffeeLoadedMonth = '';
+  coffeeLoadedSession = null;
+  for (const id of ['dashTop','dashChart','dashMore']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
+  const status = $('#dashCoffeeStatus');
+  if (status) status.textContent = '';
+}
 const COFFEE_REFRESH_MS = 30000;
 const coffeeMonthInput = $("#dashCoffeeMonth");
 
@@ -121,23 +132,29 @@ function renderCoffeeStats(s, report) {
 }
 
 async function loadCoffeeStats(force = false) {
-  const month = getSelectedCoffeeMonth();
-  if (!force && month === coffeeLoadedMonth && Date.now() - coffeeLoadedAt < COFFEE_REFRESH_MS) return;
-
+  if (!canShowDash()) return;
+  const month = getSelectedCoffeeMonth(), session = dashSession();
+  if (!force && session === coffeeLoadedSession && month === coffeeLoadedMonth && Date.now() - coffeeLoadedAt < COFFEE_REFRESH_MS) return;
+  if (month !== coffeeLoadedMonth || session !== coffeeLoadedSession) clearCoffeeReport();
   const requestId = ++coffeeRequestId;
+  const isCurrent = () => requestId === coffeeRequestId && session === dashSession() && canShowDash();
+  const statusNode = $("#dashCoffeeStatus");
+  if (statusNode) statusNode.textContent = "Загружаем месячную статистику…";
   try {
     const [stats, report] = await Promise.all([
-      api("/stats"),
-      api("/stats/redeems?month=" + encodeURIComponent(month))
+      api("/stats", { headers: {} }),
+      api("/stats/redeems?month=" + encodeURIComponent(month), { headers: {} })
     ]);
-    if (requestId !== coffeeRequestId) return;
+    if (!isCurrent()) return;
+    if (report?.month !== month) throw new Error('Некорректный месяц отчёта');
     renderCoffeeStats(stats, report);
     coffeeLoadedMonth = month;
+    coffeeLoadedSession = session;
     coffeeLoadedAt = Date.now();
     const status = $("#dashCoffeeStatus");
     if (status) status.textContent = `Отчёт за ${formatCoffeeMonth(month)} · часовой пояс Янтарного`;
   } catch (error) {
-    if (requestId !== coffeeRequestId) return;
+    if (!isCurrent()) return;
     const status = $("#dashCoffeeStatus");
     if (status) status.textContent = "Не удалось загрузить месячную статистику. Обновите отчёт.";
     toast(error.message, "⚠️");
@@ -206,8 +223,14 @@ if (window.ztBus) {
 }
 
 async function loadSubs() {
+  if (!canShowDash()) return;
+  const requestId = ++subsRequestId, session = dashSession();
+  const isCurrent = () => requestId === subsRequestId && session === dashSession() && canShowDash();
+  $("#pushSubs").innerHTML = '<div class="hmini" role="status">Загружаем подписчиков…</div>';
   try {
-    const ps = await api("/push/subs");
+    const ps = await api("/push/subs", { headers: {} });
+    if (!isCurrent()) return;
+    if (!Array.isArray(ps?.subs) || !Array.isArray(ps?.tg)) throw new Error('Некорректный список подписчиков');
     const m = {};
     ['subs', 'tg'].forEach((chKey) => {
       const channel = chKey === 'subs' ? 'web' : 'tg';
@@ -244,13 +267,29 @@ async function loadSubs() {
       })
       .join("");
     $("#pushSubs").innerHTML = rows || '<div class="hmini">Пока никто не подписан</div>';
-  } catch (e) {}
+  } catch (error) {
+    if (isCurrent()) {
+      $("#pushSubs").innerHTML = '<div class="hmini" role="status">Не удалось загрузить подписчиков. Откройте отчёт заново.</div>';
+      toast(error.message, "⚠️");
+    }
+  }
 }
 
 function closeDash() {
+  coffeeRequestId++;
+  subsRequestId++;
   $("#dashModal").classList.remove("show");
+  $("#pushSubs").innerHTML = '';
   syncOverlay();
+  window.ztBus?.emit('dash:closed');
 }
+let lastDashSession = dashSession();
+window.ztBus?.on('auth:user-changed', () => {
+  if (lastDashSession === dashSession()) return;
+  lastDashSession = dashSession();
+  clearCoffeeReport();
+  closeDash();
+});
 $("#dashClose").onclick = closeDash;
 
 window.loadSubs = loadSubs;

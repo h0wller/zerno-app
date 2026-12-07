@@ -221,7 +221,7 @@ function renderMenu() {
          <div class="cfoot"><span class="price">${priceStr}</span>
           ${
             editMode && window.canToggleStopList && window.canToggleStopList('coffee')
-              ? `<label class="donoff"><input type="checkbox" data-onoff="${p.id}" ${p.on ? 'checked' : ''}>в меню</label>`
+              ? `<label class="donoff"><input type="checkbox" data-onoff="${p.id}" ${p.on ? 'checked' : ''} ${window.isStopListPending?.(p.id) ? 'disabled' : ''}>в меню</label>`
               : ''
           }
          </div></div></article>`;
@@ -766,18 +766,7 @@ $('#grid').addEventListener('change', async e => {
     t.checked = !!p.on;
     return;
   }
-  const on = t.checked ? 1 : 0;
-p.on = on;
-try {
-// F3.68: не-админ (cashier/dispatch) шлёт ТОЛЬКО {on} — серверный PUT /api/menu/:id отдаёт 403 на любое другое тело
-const body = (window.me && window.me.role === 'admin') ? p : { on };
-await api('/menu/' + p.id, { method: 'PUT', body });
-window.renderMenu();   // локальный рендер из обновлённого MENU — без stale-рефетча
-toast(on ? `«${esc(p.name)}» снова в меню` : `«${esc(p.name)}» → стоп-лист`, on ? '✅' : '⛔');
-} catch (err) {
-toast(err.message, '⚠️');
-await loadMenu();
-}
+  await window.changeStopList(p, t, 'coffee');
 });
 
 /* ── Ф6.2: приоритет изображений по фактическому первому ряду ── */

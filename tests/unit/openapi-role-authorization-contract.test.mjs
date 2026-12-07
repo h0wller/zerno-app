@@ -29,6 +29,7 @@ const protectedOperations = [
   ['delete', '/api/promos/{id}', 'adminGuard', 'server/routes/promos.js'],
   ['get', '/api/stats', 'adminGuard', 'server/routes/stats.js'],
   ['get', '/api/stats/orders', 'adminGuard', 'server/routes/stats.js'],
+  ['get', '/api/admin/weekpromo', 'adminGuard', 'server/routes/orders.js'],
   ['put', '/api/admin/weekpromo', 'adminGuard', 'server/routes/orders.js'],
   ['get', '/api/staff/customers', 'staffGuard', 'server/routes/staff.js'],
   ['post', '/api/staff/customers', 'staffGuard', 'server/routes/staff.js'],

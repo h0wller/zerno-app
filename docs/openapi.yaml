@@ -852,6 +852,7 @@ paths:
               type: object
               description: Поля новой позиции меню; сервер применяет значения по умолчанию для необязательных полей.
               properties:
+                operation_id: { type: string, format: uuid, description: 'Optional lowercase UUID v4 for safe retry' }
                 id: { type: string }
                 name: { type: string }
                 section: { type: string, enum: [coffee, delivery] }
@@ -861,9 +862,14 @@ paths:
                 opts: { type: array, items: { type: object } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { $ref: '#/components/responses/InvalidJson' }
+        '400':
+          description: Некорректный JSON или идентификатор операции
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409': { description: Ключ использован для другой операции }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Позиция создана; возвращает ok и id }
+        '200': { description: 'Позиция создана; возвращает ok и id; повтор возвращает replayed=true' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -2183,6 +2189,18 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/admin/weekpromo:
+    get:
+      tags: [Admin]
+      summary: Получить полную конфигурацию акций
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      responses:
+        '200': { description: 'weekPromo и pizzaMonth; выключенные и истёкшие акции сохраняются; null если не настроено' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
     put:
       tags: [Admin]
       summary: Обновить недельную акцию и пиццу месяца
@@ -2196,6 +2214,7 @@ paths:
             schema:
               type: object
               properties:
+                operation_id: { type: string, format: uuid, description: 'Optional lowercase UUID v4 for safe retry' }
                 text: { type: string }
                 threshold: { type: number }
                 gift: { type: string }
@@ -2205,9 +2224,14 @@ paths:
                 pmOn: { type: boolean }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { $ref: '#/components/responses/InvalidJson' }
+        '400':
+          description: Некорректный JSON или идентификатор операции
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409': { description: Ключ использован для другой операции }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Акция обновлена }
+        '200': { description: 'Акция обновлена; повтор возвращает replayed=true без повторной рассылки' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }

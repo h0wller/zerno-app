@@ -7,7 +7,14 @@ const STATUS_LABELS = {
   done: "Выполнены"
 };
 
-let loadingOrdersStats = false;
+let ordersStatsRequest = null;
+const ordersStatsSession = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+const canShowOrderStats = () => window.me?.role === 'admin' && $('#dashModal')?.classList.contains('show');
+function resetOrdersStats() {
+  ordersStatsRequest = null;
+  const host = $('#dashOrders');
+  if (host) host.innerHTML = '';
+}
 
 function isDeliveryPaneActive() {
   const modal = $("#dashModal");
@@ -145,19 +152,34 @@ function renderBento(data) {
 }
 
 async function loadOrdersStats() {
-  if (loadingOrdersStats) return;
-  loadingOrdersStats = true;
+  if (!canShowOrderStats()) return;
+  const session = ordersStatsSession();
+  if (ordersStatsRequest?.session === session) return;
+  const request = { session };
+  ordersStatsRequest = request;
+  const isCurrent = () => ordersStatsRequest === request && session === ordersStatsSession() && canShowOrderStats();
+  $("#dashOrders").innerHTML = '<div class="hmini" role="status">Загружаем статистику заказов…</div>';
   try {
-    const data = await api("/stats/orders?days=14");
-    renderBento(data);
-  } catch (e) {
-    toast(e.message, "⚠️");
+    const data = await api("/stats/orders?days=14", { headers: {} });
+    if (isCurrent()) renderBento(data);
+  } catch (error) {
+    if (isCurrent()) {
+      $("#dashOrders").innerHTML = '<div class="hmini" role="status">Не удалось загрузить статистику. Откройте отчёт заново.</div>';
+      toast(error.message, "⚠️");
+    }
   } finally {
-    loadingOrdersStats = false;
+    if (ordersStatsRequest === request) ordersStatsRequest = null;
   }
 }
 
 if (window.ztBus) {
+  let lastOrdersStatsSession = ordersStatsSession();
+  window.ztBus.on('auth:user-changed', () => {
+    if (lastOrdersStatsSession === ordersStatsSession()) return;
+    lastOrdersStatsSession = ordersStatsSession();
+    resetOrdersStats();
+  });
+  window.ztBus.on('dash:closed', resetOrdersStats);
   window.ztBus.on("dash:tab", (tab) => {
     if (tab === "delivery") loadOrdersStats();
   });

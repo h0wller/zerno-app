@@ -148,6 +148,8 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
     /* ── профиль ── */
     var _rpRunning = false;
     var nameEditing = false;
+    var nameSave = null;
+    const profileSession = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null]);
     var historyExpanded = false;
 
     function setNameEditing(editing) {
@@ -156,11 +158,12 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
         var edit = document.getElementById('nameEditBtn');
         var gear = document.getElementById('profileSettingsBtn');
         if (input) {
-            input.readOnly = !editing;
+            input.readOnly = !editing || !!nameSave;
             input.setAttribute('aria-readonly', String(!editing));
         }
         if (edit) {
             edit.hidden = false;
+            edit.disabled = !!nameSave;
             edit.setAttribute('aria-label', editing ? 'Отменить изменение имени' : 'Изменить имя');
             edit.title = editing ? 'Отменить изменение имени' : 'Изменить имя';
             edit.innerHTML = editing
@@ -168,7 +171,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
                 : '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></svg>';
         }
         if (gear) {
-            gear.disabled = false;
+            gear.disabled = !!nameSave;
             gear.setAttribute('aria-label', editing ? 'Сохранить имя' : 'Настройки профиля');
             gear.title = editing ? 'Сохранить имя' : 'Настройки профиля';
             gear.setAttribute('aria-controls', editing ? 'nameInput' : 'settingsModal');
@@ -182,22 +185,33 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
     async function saveProfileName() {
         var input = document.getElementById('nameInput');
         var save = document.getElementById('profileSettingsBtn');
-        if (!input || !me || !nameEditing) return;
+        if (!input || !me || !nameEditing || nameSave) return;
         var name = input.value.trim() || me.name || 'Гость';
         if (name === me.name) {
             input.value = me.name;
             return setNameEditing(false);
         }
-        if (save) save.disabled = true;
+        const operation = { session: profileSession() };
+        nameSave = operation;
+        const isCurrent = () => nameSave === operation && operation.session === profileSession();
+        setNameEditing(true);
         try {
-            var result = await api('/me', { method: 'PUT', body: { name: name } });
-            me = result.customer;
+            const result = await api('/me', { method: 'PUT', body: { name: name } });
+            if (!isCurrent()) return;
+            if (String(result?.customer?.id) !== String(me.id)) throw new Error('Некорректный ответ профиля');
+            // This endpoint owns only the name; preserve newer balance and preference fields.
+            me.name = result.customer.name;
             setNameEditing(false);
             renderProfile();
             toast('Имя профиля обновлено', '✅');
         } catch (error) {
-            toast(error.message, '⚠️');
-            if (save) save.disabled = false;
+            if (isCurrent()) toast(error.message, '⚠️');
+        } finally {
+            if (nameSave === operation) {
+                nameSave = null;
+                if (operation.session === profileSession()) setNameEditing(nameEditing);
+                if (save) save.disabled = false;
+            }
         }
     }
 
@@ -231,7 +245,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
         var edit = document.getElementById('nameEditBtn');
         var historyToggle = document.getElementById('historyToggleBtn');
         if (edit) edit.addEventListener('click', function () {
-            if (!me || !input) return;
+            if (!me || !input || nameSave) return;
             if (nameEditing) {
                 input.value = me.name || '';
                 setNameEditing(false);
@@ -249,7 +263,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
                 saveProfileName();
             } else if (event.key === 'Escape' && nameEditing) {
                 event.preventDefault();
-                if (edit) edit.click();
+                if (edit && !nameSave) edit.click();
             }
         });
         if (historyToggle) historyToggle.addEventListener('click', function () {
@@ -291,7 +305,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
                     ? "🔑 роль: администратор"
                     : r === "cashier"
                         ? "🧾 роль: кассир"
-                        : "роль: гость";
+                        : r === "dispatch" ? "роль: диспетчер" : "роль: гость";
             const activateButton = $("#activateBtn");
             const staffAccessSection = $("#staffAccessSection");
             const isGuest = r === "guest";
@@ -319,6 +333,16 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
         }
     }
 
+    let lastProfileSession = profileSession();
+    window.ztBus?.on('auth:user-changed', () => {
+        if (lastProfileSession === profileSession()) return;
+        lastProfileSession = profileSession();
+        nameSave = null;
+        setNameEditing(false);
+        const input = document.getElementById('nameInput');
+        if (input) input.value = window.me?.name || '';
+        historyExpanded = false;
+    });
     Object.assign(window, { renderBonus, renderProfile, saveProfileName });
 
 })();

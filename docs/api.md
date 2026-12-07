@@ -66,7 +66,7 @@ SMS.ru остаётся подготовленным будущим платны
 |---|---|---|
 | `GET /api/menu` | Публичное меню кофейни | Публичный |
 | `GET /api/menu/all` | Полное меню, включая выключенные позиции | menuGuard (cashier, dispatch, admin) |
-| `POST /api/menu` | Создать позицию меню | adminGuard |
+| `POST /api/menu` | Создать позицию меню; optional `operation_id` UUID v4 | adminGuard |
 | `PUT /api/menu/reorder` | Изменить порядок позиций | adminGuard |
 | `PUT /api/menu/:id` | Администратор редактирует позицию; сотрудник переключает только стоп-лист своей секции | menuGuard |
 | `DELETE /api/menu/:id` | Удалить позицию меню | adminGuard |
@@ -74,7 +74,10 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/dmenu` | Меню доставки | Публичный |
 | `GET /api/delivery/info` | Часы, зоны, интервалы и конфигурация доставки | Публичный |
 | `GET /api/delivery/addr` | Подсказки улиц по населённому пункту (`place`, `q`) | Публичный |
-| `PUT /api/admin/weekpromo` | Изменить недельную акцию | adminGuard |
+| `GET /api/admin/weekpromo` | Полная конфигурация акций, включая выключенные и истёкшие | adminGuard |
+| `PUT /api/admin/weekpromo` | Изменить недельную акцию; optional `operation_id` UUID v4 | adminGuard |
+
+Для `POST /api/menu` и `PUT /api/admin/weekpromo` optional lowercase UUID v4 связывает операцию с администратором, типом и fingerprint тела. Повтор того же payload возвращает `200` и `replayed: true`, без нового товара, перезаписи акции или повторной рассылки. Другой payload/actor/тип с тем же ключом — `409 ADMIN_OPERATION_CONFLICT`, неверный ключ — `400`. Запись результата атомарна с мутацией; отправка уведомлений после commit не гарантирует доставку exactly-once. Старые клиенты без ключа сохраняют прежнее поведение.
 
 ## Заказы
 

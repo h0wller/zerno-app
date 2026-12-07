@@ -775,3 +775,34 @@ test('complete delivery and pickup journeys retain ownership, queue, status, his
     assert.match(reviews[0].callback_token, /^[a-f0-9]{24}$/);
   }
 });
+
+test('admin retries create one menu item and schedule one weekly broadcast, not a second mutation', async () => {
+  const token = await registerVerified('Admin Retry Fixture', '+7 900 200-04-71');
+  await activateStaff(token, 'integration-order-verification-admin-2026');
+  const menu = { operation_id: randomUUID(), section: 'coffee', cat: 'coffee', name: 'Retry fixture dish', price: '150', on: 1 };
+  const create = body => request('/menu', { method: 'POST', token, body });
+  const first = await create(menu);
+  const retry = await create(menu);
+  assert.equal(first.status, 200);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.json.id, first.json.id);
+  assert.equal(retry.json.replayed, true);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM menu WHERE name=?').get(menu.name).n, 1);
+  assert.equal((await create({ ...menu, price: '200' })).status, 409);
+  assert.equal((await create({ ...menu, operation_id: 'invalid' })).status, 400);
+
+  const promo = { operation_id: randomUUID(), text: 'Retry gift', threshold: 1500, gift: 'Test gift', until: null, push: true };
+  const save = body => request('/admin/weekpromo', { method: 'PUT', token, body });
+  const [a, b] = await Promise.all([save(promo), save(promo)]);
+  assert.deepEqual([a.status, b.status], [200,200]);
+  assert.equal([a,b].filter(r => r.json.replayed === true).length, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM events WHERE a='пуш: пятничный подарок'").get().n, 1);
+  assert.equal((await save({ ...promo, text: 'Changed' })).status, 409);
+  assert.equal((await save({ ...promo, operation_id: menu.operation_id })).status, 409);
+  assert.equal((await save({ pmName: 'Disabled pizza', pmOn: false, operation_id: randomUUID() })).status, 200);
+  const config = await request('/admin/weekpromo', { token });
+  assert.equal(config.status, 200);
+  assert.deepEqual(config.json.pizzaMonth, { name: 'Disabled pizza', on: false });
+  assert.equal((await request('/delivery/info')).json.pizzaMonth, null);
+  db.prepare("DELETE FROM meta WHERE key IN ('week_promo','pizza_month')").run();
+});

@@ -52,6 +52,15 @@ CREATE TABLE IF NOT EXISTS staff_loyalty_operations(
 );
 CREATE INDEX IF NOT EXISTS idx_staff_loyalty_actor ON staff_loyalty_operations(actor_id);
 CREATE INDEX IF NOT EXISTS idx_staff_loyalty_customer ON staff_loyalty_operations(cid);
+CREATE TABLE IF NOT EXISTS admin_operations(
+  operation_id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('menu-create','week-promo')),
+  request_hash TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_operations_actor ON admin_operations(actor_id);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS promos(
   id TEXT PRIMARY KEY, code TEXT UNIQUE, kind TEXT, value INTEGER DEFAULT 1,

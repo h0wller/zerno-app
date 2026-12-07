@@ -6,6 +6,17 @@
   /* ── список промокодов (модалка админа): кэш + чипы-фильтр ── */
   var promoCache = [];
   var promoFilter = 'all';
+  let promoListRevision = 0, promoCacheReady = false;
+  const promoListSession = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+  const canShowPromos = () => window.me?.role === 'admin' && document.getElementById('promoModal')?.classList.contains('show');
+  function clearPromoList(message = '') {
+    promoListRevision++;
+    promoCacheReady = false;
+    promoCache = [];
+    const list = document.getElementById('pmList'), chips = document.getElementById('pmChips');
+    if (list) list.innerHTML = message ? '<div class="hmini" role="status">' + esc(message) + '</div>' : '';
+    if (chips) chips.innerHTML = '';
+  }
 
   function promoRow(p) {
     var exp = p.expires
@@ -51,7 +62,7 @@
   function paintPromoList() {
     var list = document.getElementById('pmList');
     var chips = document.getElementById('pmChips');
-    if (!list) return;
+    if (!list || !promoCacheReady || !canShowPromos()) return;
     var auto = promoCache.filter(function (p) { return p.owner; });
     var manual = promoCache.filter(function (p) { return !p.owner; });
     var shown =
@@ -97,12 +108,32 @@
   }
 
   window.loadPromos = async function () {
+    if (!canShowPromos()) return;
+    clearPromoList('Загружаем промокоды…');
+    const revision = promoListRevision, session = promoListSession();
+    const isCurrent = () => revision === promoListRevision && session === promoListSession() && canShowPromos();
     try {
-      var r = await api('/promos');
-      promoCache = Array.isArray(r.promos) ? r.promos : [];
+      const r = await api('/promos', { headers: {} });
+      if (!isCurrent()) return;
+      if (!Array.isArray(r?.promos)) throw new Error('Некорректный ответ списка');
+      promoCache = r.promos;
+      promoCacheReady = true;
       paintPromoList();
-    } catch (e) {}
+    } catch (error) {
+      if (isCurrent()) {
+        clearPromoList('Не удалось загрузить промокоды. Откройте список заново.');
+        toast(error.message, '⚠️');
+      }
+    }
   };
+  window.ztBus?.on('promo:closed', () => clearPromoList());
+  let lastPromoListSession = promoListSession();
+  window.ztBus?.on('auth:user-changed', () => {
+    if (lastPromoListSession === promoListSession()) return;
+    lastPromoListSession = promoListSession();
+    promoFilter = 'all';
+    clearPromoList();
+  });
 
   /* ── guard'ы: не рисуем кофейное меню, пока MENU не загружен ── */
   if (typeof renderMenu === 'function') {

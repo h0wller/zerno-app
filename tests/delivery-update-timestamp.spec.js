@@ -38,16 +38,14 @@ test.describe('Дата обновления меню доставки', () => {
 
   test('staff-режим сохраняет updatedAt из /api/menu/all', async ({ page }) => {
     const staffTimestamp = '2026-10-31T18:15:00.000Z';
-    await page.addInitScript(() => {
+    const session = await page.request.post('/__test/staff-session', { data: { role: 'cashier', name: 'Timestamp Cashier' } });
+    expect(session.ok()).toBe(true);
+    const staff = await session.json();
+    await page.addInitScript(token => {
       localStorage.setItem('zt_onb', '1');
-      localStorage.setItem('zt_user', 'playwright-staff-token');
+      localStorage.setItem('zt_user', token);
       sessionStorage.setItem('splashDone', '1');
-    });
-    await page.route('**/api/me', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ customer: { id: 'staff-test', role: 'cashier' } }),
-    }));
+    }, staff.token);
     await page.route('**/api/dmenu', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -61,6 +59,28 @@ test.describe('Дата обновления меню доставки', () => {
 
     await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
 
+    await expect.poll(() => page.evaluate(() => window.me?.role)).toBe('cashier');
     await expect(page.locator('#updWhenD')).toHaveText(formatTimestamp(staffTimestamp));
   });
+});
+
+test('authenticated guest retries discarded public delivery preload after identity resolves', async ({ page }) => {
+  const session = await page.request.post('/__test/staff-session', { data: { role: 'cashier', name: 'Timestamp Guest Fixture' } });
+  expect(session.ok()).toBe(true);
+  const staff = await session.json();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_onb', '1');
+    sessionStorage.setItem('splashDone', '1');
+  }, staff.token);
+  let reads = 0;
+  await page.route('**/api/me', route => route.fulfill({ json: { customer: { ...staff.customer, role: 'guest' } } }));
+  await page.route('**/api/dmenu', async route => {
+    reads++;
+    if (reads === 1) await page.waitForFunction(() => window.me?.role === 'guest');
+    await route.fulfill({ json: { items: [], updatedAt: reads === 1 ? timestamp : '2026-10-31T18:15:00.000Z' } });
+  });
+  await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#updWhenD')).toHaveText(formatTimestamp('2026-10-31T18:15:00.000Z'));
+  expect(reads).toBeGreaterThanOrEqual(2);
 });
