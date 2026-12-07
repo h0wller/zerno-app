@@ -80,7 +80,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `profile.js` | Готовность `me`, единый рендер карточки лояльности внутри `#profileCoffeeSection`, `updateMbonusBadge`, `renderProfile`, редактирование имени и раскрытие истории | `window.renderBonus`, `window.renderProfile` |
+| `profile.js` | Готовность `me`, единый рендер карточки лояльности внутри `#profileCoffeeSection`, `updateMbonusBadge`, `renderProfile`, редактирование имени (single flight, session-scoped, обновляет только name) и раскрытие истории | `window.renderBonus`, `window.renderProfile` |
 | `profile-orders.js` | Последний заказ и полный список заказов; общий кэш/запрос для карточки и модалки; обработка «Отследить» | `window.loadMyOrders`, `window.renderOrdersModal`, `window.closeOrdersModal`, `window.updateMyOrdersCache`, `window.invalidateMyOrders` |
 | `profile-brand.js` | Включение брендовых секций профиля, блок «Пятница», единый `renderVerifyNote`; module-state Telegram activation (`idle/requesting/waiting/confirmed/error/expired`) persists through rerender; visible Telegram CTA, cashier-code-only disclosure | `window.applyProfileBrand`, `window.renderVerifyNote` |
 | `core/qr.js` | `drawQR`, единственная полноэкранная QR-модалка `#qrModal`, открытие QR из профиля, wake lock | `window.drawQR`, `window.openQRFull`, `window.closeQRFull` |
@@ -144,7 +144,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `core/promo.js` | `#promoModal`: CRUD кодов (single flight per code), недельная акция и пицца месяца, загрузка бонусной конфигурации перед разрешением записи | `window.closePromo`, `window.loadWeekPromo` |
+| `core/promo.js` | `#promoModal`: CRUD кодов (single flight per code), недельная акция и пицца месяца (общий single flight, load gate и session fencing), загрузка бонусной конфигурации перед разрешением записи; применение промокода гостем с session fencing и сверкой при неопределённом результате | `window.closePromo`, `window.loadWeekPromo` |
 | `core/dash.js` | `#dashModal` и `#dashCoffee`: вкладки брендов, Bento-отчёт кофейни за календарный месяц (списания по напиткам и дням, кассовых начислений штампов), подписчики пушей | `window.loadSubs`, `window.closeDash` |
 | `core/dash-orders.js` | вкладка «Пятница» в `#dashModal`: Bento-плитки заказов, график 14 дней, топ-5 позиций и блок «свои» | `window.loadOrdersStats` |
 | `core/dash-reviews.js` | вкладка «Отзывы» в `#dashModal`: подключение `ui/dash-reviews.css`, фильтры периода/оценки/бренда, агрегаты, список отзывов, курсорная пагинация с привязкой к фильтрам и диалог деталей заказа; генерации запросов и сессия защищают от устаревших ответов; API требует adminGuard | `window.loadOrderReviews` |

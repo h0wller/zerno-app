@@ -267,7 +267,7 @@ ordersRouter.put('/api/admin/weekpromo', adminGuard, (req, res) => {
     db.prepare("INSERT INTO meta(key,value) VALUES('pizza_month',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
       .run(JSON.stringify({ name: b.pmName || '', on: !!b.pmOn }));
   }
-  if (TG_CHANNEL) tgSend(TG_CHANNEL, `🍕 Пятничный подарок\n${b.text}`);
+  if (TG_CHANNEL && typeof b.text === 'string' && b.text.trim()) tgSend(TG_CHANNEL, `🍕 Пятничный подарок\n${b.text}`);
   res.json({ ok: true });
 });
 

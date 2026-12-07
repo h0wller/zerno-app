@@ -1,21 +1,42 @@
 /* public/app/core/promo.js — Ф5.7: кластер "promo" из legacy-core.js (вербатим, порядок сохранён). Top-level = global. */
 /* ── промокоды ── */
+      let guestPromo = null;
       $("#promoBtn").onclick = async () => {
+        if (guestPromo || !window.me || !window.USER_TOKEN) return;
         const code = $("#promoInput").value.trim();
         if (!code) return toast("Введите промокод", "🎟");
+        const operation = { session: promoSession() };
+        guestPromo = operation;
+        const isCurrent = () => guestPromo === operation && operation.session === promoSession();
+        $("#promoBtn").disabled = true;
         try {
-          const r = await api("/promo/redeem", {
-            method: "POST",
-            body: { code },
-          });
-          me = r.customer;
+          const r = await api("/promo/redeem", { method: "POST", body: { code } });
+          if (!isCurrent()) return;
+          if (String(r?.customer?.id) !== String(window.me.id)) throw new Error('Некорректный ответ профиля');
+          // Only the fields affected by redemption are copied; concurrent name
+          // and notification edits keep their own confirmed values.
+          for (const field of ['stamps','free','history']) window.me[field] = r.customer[field];
           renderBonus();
           renderProfile();
           confetti();
           toast(r.msg, "🎉");
-          $("#promoInput").value = "";
+          if ($("#promoInput").value.trim() === code) $("#promoInput").value = "";
         } catch (e) {
-          toast(e.message, "⚠️");
+          if (!isCurrent()) return;
+          if (e.status === 409 || !e.status || e.status >= 500) {
+            try {
+              const r = await api('/me', { headers: {} });
+              if (!isCurrent()) return;
+              if (String(r?.customer?.id) === String(window.me.id)) {
+                for (const field of ['stamps','free','history']) window.me[field] = r.customer[field];
+                renderBonus();
+                renderProfile();
+              }
+            } catch (_) {}
+          }
+          if (isCurrent()) toast(e.status === 409 ? e.message + ' · проверьте историю бонусов' : e.message, "⚠️");
+        } finally {
+          if (guestPromo === operation) { guestPromo = null; $("#promoBtn").disabled = false; }
         }
       };
 
@@ -95,6 +116,9 @@
         bonusRevision++;
         bonusReady = false;
         syncBonusSave();
+        weekRevision++;
+        weekReady = false;
+        syncWeekControls();
         $("#promoModal").classList.remove("show");
         syncOverlay();
       }
@@ -141,11 +165,25 @@
         }
       };
 
+      let weekRevision = 0, weekReady = false, weekSaving = false;
+      function syncWeekControls() {
+        const disabled = !weekReady || weekSaving || window.me?.role !== 'admin';
+        $("#wpSave").disabled = disabled;
+        $("#pmSave").disabled = disabled;
+      }
+      syncWeekControls();
       async function loadWeekPromo() {
+        if (weekSaving || window.me?.role !== 'admin') return;
+        const revision = ++weekRevision, session = promoSession();
+        const isCurrent = () => revision === weekRevision && session === promoSession();
+        weekReady = false;
+        syncWeekControls();
         try {
-          const d = await fetch(API_BASE + "/api/delivery/info").then((r) =>
-            r.json(),
-          );
+          const d = await api('/delivery/info');
+          if (!isCurrent()) return;
+          if (!d || !Object.hasOwn(d, 'weekPromo') || !Object.hasOwn(d, 'pizzaMonth') ||
+              (d.weekPromo !== null && typeof d.weekPromo !== 'object') ||
+              (d.pizzaMonth !== null && typeof d.pizzaMonth !== 'object')) throw new Error('Некорректная конфигурация акций');
           const w = d.weekPromo || {};
           $("#wpText").value = w.text || "";
           $("#wpThreshold").value = w.threshold || 0;
@@ -153,53 +191,57 @@
           $("#wpUntil").value = w.until ? w.until.slice(0, 10) : "";
           $("#pmName").value = (d.pizzaMonth && d.pizzaMonth.name) || "";
           $("#pmOn").checked = !!d.pizzaMonth;
-        } catch (e) {}
-      }
-
-      $("#wpSave").onclick = async () => {
-        try {
-          await api("/admin/weekpromo", {
-            method: "PUT",
-            body: {
-              text: $("#wpText").value.trim(),
-              threshold: +$("#wpThreshold").value || 0,
-              gift: $("#wpGift").value.trim(),
-              until: $("#wpUntil").value
-                ? new Date($("#wpUntil").value + "T23:59:59").toISOString()
-                : null,
-              push: $("#wpPush").checked,
-            },
-          });
           $("#wpPush").checked = false;
-          toast("Пятничный подарок сохранён", "🍕");
-          loadDelivery();
+          weekReady = true;
         } catch (e) {
-          toast(e.message, "⚠️");
+          if (isCurrent()) toast('Не удалось загрузить акции: ' + e.message, '⚠️');
+        } finally {
+          if (isCurrent()) syncWeekControls();
         }
-      };
-
-      $("#pmSave").onclick = async () => {
+      }
+      async function saveWeekConfig(pizzaMonth) {
+        if (!weekReady || weekSaving || window.me?.role !== 'admin') return;
+        const revision = weekRevision, session = promoSession();
+        const isCurrent = () => revision === weekRevision && session === promoSession();
+        weekSaving = true;
+        syncWeekControls();
         try {
-          await api("/admin/weekpromo", {
-            method: "PUT",
-            body: {
-              pmName: $("#pmName").value.trim(),
-              pmOn: $("#pmOn").checked,
-            },
-          });
-          toast("Пицца месяца сохранена", "🍕");
+          const body = pizzaMonth ? {
+            pmName: $("#pmName").value.trim(), pmOn: $("#pmOn").checked,
+          } : {
+            text: $("#wpText").value.trim(),
+            threshold: +$("#wpThreshold").value || 0,
+            gift: $("#wpGift").value.trim(),
+            until: $("#wpUntil").value ? new Date($("#wpUntil").value + "T23:59:59").toISOString() : null,
+            push: $("#wpPush").checked,
+          };
+          await api('/admin/weekpromo', { method: 'PUT', body });
+          if (!isCurrent()) return;
+          if (!pizzaMonth) $("#wpPush").checked = false;
+          toast(pizzaMonth ? 'Пицца месяца сохранена' : 'Пятничный подарок сохранён', '🍕');
           loadDelivery();
         } catch (e) {
-          toast(e.message, "⚠️");
+          if (isCurrent()) {
+            weekReady = false;
+            $("#wpPush").checked = false;
+            toast('Результат сохранения не подтверждён: ' + e.message + ' · откройте акции заново', '⚠️');
+          }
+        } finally {
+          weekSaving = false;
+          syncWeekControls();
         }
-      };
+      }
+      $("#wpSave").onclick = () => saveWeekConfig(false);
+      $("#pmSave").onclick = () => saveWeekConfig(true);
 
-      
 /* ── Ф5.6.2c: ESM-шим: явные window-экспорты для классик-потребителей ── */
 let lastPromoSession = promoSession();
 window.ztBus?.on('auth:user-changed', () => {
   if (lastPromoSession === promoSession()) return;
   lastPromoSession = promoSession();
+  guestPromo = null;
+  $('#promoBtn').disabled = false;
+  $('#promoInput').value = '';
   closePromo();
 });
 window.closePromo = closePromo;
