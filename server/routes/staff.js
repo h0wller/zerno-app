@@ -1,7 +1,7 @@
 import express from 'express';
 import { db } from '../db/connection.js';
 import { cust, custMany, addHist, logEv } from '../domain/helpers.js';
-import { createCustomer } from '../domain/customers.js';
+import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { findCustomerPhoneMatches } from '../domain/customer-phone-lookup.js';
 import { grant, redeem } from '../domain/loyalty.js';
 import { grantBonus, QR_SOURCE } from '../domain/bonuses.js';
@@ -95,7 +95,8 @@ staffRouter.post('/api/staff/customers', staffGuard, (req, res) => {
       if (matches.length === 1) {
         const existing = matches[0];
         const wasUnverified = !existing.verified;
-        const pinAlreadySet = !!existing.pin;
+        const ownershipVerified = verifyPendingGuestOwnership(db,existing.id);
+        const pinAlreadySet = !ownershipVerified && !!existing.pin;
         db.prepare(`
           UPDATE customers
           SET verified=1,

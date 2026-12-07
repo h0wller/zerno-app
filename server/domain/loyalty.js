@@ -1,5 +1,6 @@
 import { db } from '../db/connection.js';
 import { addHist, logEv, cust } from './helpers.js';
+import { verifyPendingGuestOwnership } from './customers.js';
 import { sendPush } from '../services/push.js';
 import { APP_URL } from '../services/telegram.js';
 import { stampBar, cupWord, splitStamps, LOYALTY_STAMP_GOAL } from '../utils/loyalty-helpers.js';
@@ -128,9 +129,13 @@ export function redeem(cid, by, item) {
 }
 
 export function grantWelcome(cid, _by) {
-  const c = db.prepare('SELECT * FROM customers WHERE id=?').get(cid);
-  if (!c || c.welcome) return null;
-  db.prepare('UPDATE customers SET welcome=1, verified=1 WHERE id=?').run(cid);
-  // Приветственные бонусы (9 оплаченных штампов = напиток, первая доставка бесплатно) выдаёт grantBonus по настройке админа.
-  return { customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(cid)) };
+  return db.transaction(() => {
+    const c = db.prepare('SELECT * FROM customers WHERE id=?').get(cid);
+    if (!c) return null;
+    if (c.role === 'guest') verifyPendingGuestOwnership(db,cid);
+    if (c.welcome) return null;
+    db.prepare('UPDATE customers SET welcome=1, verified=1 WHERE id=?').run(cid);
+    // Приветственные бонусы (9 оплаченных штампов = напиток, первая доставка бесплатно) выдаёт grantBonus по настройке админа.
+    return { customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(cid)) };
+  }).immediate();
 }

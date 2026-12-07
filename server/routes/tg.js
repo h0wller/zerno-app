@@ -624,7 +624,11 @@ export function createTgRouter({ appKb }) {
       }
       const c = db.prepare('SELECT * FROM customers WHERE phone=?').get(formatted);
       if (c) {
-        const linked = linkTelegram(db, c.id, String(chatId));
+        const linked = db.transaction(() => {
+          const result = linkTelegram(db,c.id,String(chatId));
+          const activated = result.ok ? verifyPendingGuestOwnership(db,c.id) : 0;
+          return {...result,activated};
+        }).immediate();
         if (!linked.ok) {
           await tgSend(chatId, 'Этот Telegram уже привязан к другому профилю. Напишите администратору, чтобы безопасно разобраться с аккаунтами.');
           return;
@@ -641,7 +645,8 @@ export function createTgRouter({ appKb }) {
           : 'Не удалось загрузить состояние преимуществ. Откройте профиль в приложении и проверьте данные.';
         await tgSend(chatId,
           '✅ Готово, ' + escapeTelegramHtml(c.name) + '! Профиль привязан.\n\n' +
-          grantSummary + benefitDetails,
+          grantSummary + benefitDetails +
+          (linked.activated ? '\n\nВойдите в приложение заново по коду из Telegram. Прежний PIN сброшен.' : ''),
           bonusKeyboard()
         );
       } else if (u.message.contact) {

@@ -577,7 +577,7 @@ test('cashier-created guests get a PIN immediately and duplicate registration re
 
   const pendingPhone = '+7 900 000-09-91';
   const pending = await api('/api/auth/register', {
-    name: 'Existing Pending Guest', phone: pendingPhone, consent: true
+    name: 'Existing Pending Guest', phone: pendingPhone, pin: '8642', consent: true
   });
   assert.equal(pending.status, 200, JSON.stringify(pending.json));
   assert.equal(pending.json.customer?.verified, 0);
@@ -590,6 +590,10 @@ test('cashier-created guests get a PIN immediately and duplicate registration re
   assert.equal(activated.json.reused, true);
   assert.equal(activated.json.pinSet, true);
 
+  assert.equal(activated.json.pinPreserved,false);
+  assert.equal((await api('/api/auth/login', { phone: pendingPhone, pin: '8642' })).status,403);
+  const oldSession = await fetch(base + '/api/me', {headers:{authorization:'Bearer '+pending.json.token}});
+  assert.equal(oldSession.status,401);
   const activatedLogin = await api('/api/auth/login', { phone: pendingPhone, pin: '2468' });
   assert.equal(activatedLogin.status, 200, JSON.stringify(activatedLogin.json));
 });
@@ -1258,4 +1262,22 @@ test('Telegram registration and signed launch never mint a session without fresh
   assert.equal(account.pin,'');
   assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(account.id).n,0);
   assert.equal((await api('/api/auth/login',{phone,pin:'2468'})).status,409);
+});
+
+
+test('generic Telegram contact verification revokes the pending guest credentials', async () => {
+  const phone = '+7 900 000-09-92';
+  const chatId = 900000992;
+  const pending = await api('/api/auth/register',{name:'Unverified Contact Guest',phone,pin:'8642',consent:true});
+  assert.equal(pending.status,200,JSON.stringify(pending.json));
+  assert.equal(pending.json.customer.verified,0);
+  const result = await webhook({message:{chat:{id:chatId,type:'private'},from:{id:chatId},contact:{phone_number:phone,user_id:chatId}}});
+  assert.equal(result.status,200);
+  await waitForTelegramMessage(message => String(message.chat_id)===String(chatId) && /Прежний PIN сброшен/.test(message.text||''));
+  const current = inspectDb.prepare('SELECT verified,pin FROM customers WHERE id=?').get(pending.json.customer.id);
+  assert.equal(current.verified,1);
+  assert.equal(current.pin,'');
+  const oldLogin = await api('/api/auth/login',{phone,pin:'8642'});
+  assert.equal(oldLogin.status,409);
+  assert.equal((await fetch(base+'/api/me',{headers:{authorization:'Bearer '+pending.json.token}})).status,401);
 });
