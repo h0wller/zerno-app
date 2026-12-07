@@ -39,6 +39,7 @@ import reviewsRouter from './server/routes/reviews.js';
 import vitalsRouter from './server/routes/vitals.js';
 import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
+import { runAdminOperation } from './server/domain/admin-operations.js';
 import { menuImageForResponse, menuImageSrcsetForResponse } from './server/utils/menu-image.js';
 
 const app = express();
@@ -301,13 +302,18 @@ app.get('/api/dmenu', (req, res) => res.json({
   updatedAt: getMeta(),
 }));
 app.post('/api/menu', adminGuard, (req, res) => {
-  const sec = req.body.section === 'delivery' ? 'delivery' : 'coffee';
-  const maxOrd = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS m FROM menu WHERE section = ?').get(sec).m;
-  const p = req.body; p.id = p.id || uid('p');
-db.prepare('INSERT INTO menu(id,cat,e,name,descr,comp,vol,price,tag,coffee,is_on,img,section,opts,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
-  p.id, p.cat, p.e || '☕', p.name || 'Без названия', p.desc || '', JSON.stringify(p.comp || []),
-  p.vol || '', String(p.price ?? '0'), p.tag || '', p.coffee ? 1 : 0, p.on ? 1 : 0, p.img || null,
-  p.section || 'coffee', JSON.stringify(p.opts || []), maxOrd);  touch(); res.json({ ok: true, id: p.id });
+  const outcome = runAdminOperation(req.user.id, 'menu-create', req.body || {}, p => {
+    const sec = p.section === 'delivery' ? 'delivery' : 'coffee';
+    const maxOrd = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS m FROM menu WHERE section = ?').get(sec).m;
+    const id = p.id || uid('p');
+    db.prepare('INSERT INTO menu(id,cat,e,name,descr,comp,vol,price,tag,coffee,is_on,img,section,opts,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+      id, p.cat, p.e || '☕', p.name || 'Без названия', p.desc || '', JSON.stringify(p.comp || []),
+      p.vol || '', String(p.price ?? '0'), p.tag || '', p.coffee ? 1 : 0, p.on ? 1 : 0, p.img || null,
+      p.section || 'coffee', JSON.stringify(p.opts || []), maxOrd);
+    touch();
+    return { ok: true, id };
+  });
+  return res.status(outcome.status).json(outcome.body);
 });
 app.put('/api/menu/reorder', adminGuard, (req, res) => {
   const sec = req.body.brand === 'delivery' ? 'delivery' : 'coffee';

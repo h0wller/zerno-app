@@ -5,6 +5,7 @@ import { WEBAPP_URL } from '../config.js';
 import { db } from '../db/connection.js';
 import { verifiedCustomerGuard, userGuard, adminGuard, dispatchGuard, STAFF_ROLES } from '../middleware/auth.js';
 import { logEv } from '../domain/helpers.js';
+import { runAdminOperation } from '../domain/admin-operations.js';
 import { nowISO, uid } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
 import { escapeTelegramHtml, telegramHtmlToPlainText, tgSend, TG_CHANNEL, APP_URL } from '../services/telegram.js';
@@ -248,27 +249,40 @@ ordersRouter.get('/api/delivery/info', (req, res) => {
   });
 });
 
+// Admin reads retain disabled/expired configuration; public delivery/info
+// continues to expose only currently active offers.
+ordersRouter.get('/api/admin/weekpromo', adminGuard, (req, res) => {
+  const raw = key => JSON.parse(db.prepare('SELECT value FROM meta WHERE key=?').get(key)?.value || 'null');
+  res.set('Cache-Control', 'no-store').json({ weekPromo: raw('week_promo'), pizzaMonth: raw('pizza_month') });
+});
+
 ordersRouter.put('/api/admin/weekpromo', adminGuard, (req, res) => {
   const b = req.body || {};
-  if ('text' in b) {
-    db.prepare("INSERT INTO meta(key,value) VALUES('week_promo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .run(JSON.stringify({ text: b.text || '', threshold: +b.threshold || 0, gift: b.gift || '', until: b.until || null }));
-    if (b.push && b.text) {
+  const outcome = runAdminOperation(req.user.id, 'week-promo', b, payload => {
+    if ('text' in payload) {
+      db.prepare("INSERT INTO meta(key,value) VALUES('week_promo',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(JSON.stringify({ text: payload.text || '', threshold: +payload.threshold || 0, gift: payload.gift || '', until: payload.until || null }));
+      if (payload.push && payload.text) logEv(req.user.name, 'пуш: пятничный подарок');
+    }
+    if ('pmName' in payload || 'pmOn' in payload) {
+      db.prepare("INSERT INTO meta(key,value) VALUES('pizza_month',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(JSON.stringify({ name: payload.pmName || '', on: !!payload.pmOn }));
+    }
+    return { ok: true };
+  });
+  // Replays must not dispatch the external side effect a second time.
+  if (outcome.committed && typeof b.text === 'string' && b.text.trim()) {
+    if (b.push) {
       const cids = db.prepare("SELECT cid FROM subs UNION SELECT cid FROM fcm UNION SELECT id AS cid FROM customers WHERE tg IS NOT NULL AND tg != ''").all();
       for (const customer of cids) {
-        sendPush(customer.cid, { title: '🍕 Пятничный подарок', text: String(b.text).slice(0, 2000) }).catch(error => {
+        sendPush(customer.cid, { title: '🍕 Пятничный подарок', text: b.text.slice(0, 2000) }).catch(error => {
           console.error('[orders] Friday gift notification failed:', error.message);
         });
       }
-      logEv(req.user.name, 'пуш: пятничный подарок');
     }
+    if (TG_CHANNEL) tgSend(TG_CHANNEL, `🍕 Пятничный подарок\n${b.text}`);
   }
-  if ('pmName' in b || 'pmOn' in b) {
-    db.prepare("INSERT INTO meta(key,value) VALUES('pizza_month',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .run(JSON.stringify({ name: b.pmName || '', on: !!b.pmOn }));
-  }
-  if (TG_CHANNEL && typeof b.text === 'string' && b.text.trim()) tgSend(TG_CHANNEL, `🍕 Пятничный подарок\n${b.text}`);
-  res.json({ ok: true });
+  return res.status(outcome.status).json(outcome.body);
 });
 
 /* ── Эндпоинт подсказок улиц для datalist ── */
