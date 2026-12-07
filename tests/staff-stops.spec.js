@@ -321,6 +321,18 @@ test.describe('Cashier guest PIN and reward picker', () => {
           contentType: 'image/png'
         });
 
+        const lastDrink = modal.locator('[data-rp="Батч брю"]');
+        await lastDrink.scrollIntoViewIfNeeded();
+        await expect(lastDrink).toBeInViewport({ ratio: 1 });
+        expect(await lastDrink.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        })).toBe(true);
+        if (viewport.name === 'landscape') {
+          await testInfo.attach('cashier-gift-picker-bottom-' + brand + '-landscape.png', {
+            body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png'
+          });
+        }
         await modal.locator('.omClose').click();
         await expect(modal).not.toHaveClass(/show/);
         expect(redemptions).toHaveLength(0);
@@ -341,6 +353,43 @@ test.describe('Cashier guest PIN and reward picker', () => {
     }
   });
   
+  for (const brand of ['coffee', 'delivery']) {
+    test(`uncertain stamp response is retryable with the original operation key in ${brand}`, async ({ page }, testInfo) => {
+      await mockCashierSession(page);
+      const requests = [];
+      let release;
+      const responseGate = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/staff/stamp', async route => {
+        requests.push(route.request().postDataJSON());
+        if (requests.length === 1) {
+          await responseGate;
+          await route.fulfill({ status: 503, json: { error: 'Response unavailable' } });
+        } else {
+          await route.fulfill({ json: { customer: { ...cashierGuest, stamps: 1 }, msg: 'Штамп начислен', replayed: true } });
+        }
+      });
+      await enterCashierMode(page, brand, { width: 390, height: 844 });
+      await page.locator('#findInput').fill('Guest E2E');
+      await page.locator('#findBtn').click();
+      const stamp = page.locator('#giveStampBtn');
+      await expect(stamp).toBeVisible();
+      await stamp.click();
+      try {
+        await expect.poll(() => requests.length).toBe(1);
+        await expect(stamp).toBeDisabled();
+        await testInfo.attach('cashier-stamp-pending-' + brand, { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+      } finally { release(); }
+      await expect(stamp).toBeEnabled();
+      await expect(stamp).toHaveText('Повторить начисление');
+      await testInfo.attach('cashier-stamp-retry-' + brand, { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+      await stamp.click();
+      await expect.poll(() => requests.length).toBe(2);
+      expect(requests[0].operation_id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+      expect(requests[1]).toEqual(requests[0]);
+      await expect(stamp).toContainText('будет 2 из 9');
+    });
+  }
+
   test('gift picker preempts a competing legacy redeem onclick handler', async ({ page }) => {
     const redemptions = [];
     await mockCashierSession(page, (type, payload) => {
