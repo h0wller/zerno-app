@@ -1,12 +1,29 @@
 /* public/app/scanner.js — F2.4: сканер QR кассира (полностью изолирован в IIFE) */
 (function () {
   'use strict';
-  let scanStream = null, scanTimer = null, curGuest = null, busy = false, frames = 0, scanSessionId = 0;
+  let scanStream = null, scanTimer = null, curGuest = null, frames = 0, scanSessionId = 0;
+  let guestRevision = 0, stampBusy = false;
+  const sessionKey = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+  const currentGuest = (revision, session) => revision === guestRevision && session === sessionKey();
+  function clearGuest() {
+    guestRevision++;
+    curGuest = null;
+    $('#guestCard').hidden = true;
+    $('#gcStamp').disabled = true;
+    $('#gcRedeem').disabled = true;
+  }
+  let lastSession = sessionKey();
+  if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
+    if (lastSession === sessionKey()) return;
+    lastSession = sessionKey();
+    closeScan();
+    clearGuest();
+  });
 
-  $('#scanFab').onclick = () => { $('#scanModal').hidden = false; startCam(); };
+  $('#scanFab').onclick = () => { stopCam(); clearGuest(); $('#scanModal').hidden = false; startCam(); };
   $('#scanClose').onclick = closeScan;
 
-  function closeScan() { scanSessionId++; $('#scanModal').hidden = true; stopCam(); }
+  function closeScan() { scanSessionId++; guestRevision++; $('#scanModal').hidden = true; stopCam(); }
 
   function stopCam() {
     if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
@@ -25,22 +42,25 @@
   }
 
   async function startCam() {
-    const sessionId = ++scanSessionId;
+    const sessionId = ++scanSessionId, session = sessionKey();
+    const isCurrent = () => sessionId === scanSessionId && session === sessionKey() && !$('#scanModal').hidden;
+    let busy = false;
     const v = $('#scanVideo');
     frames = 0;
     $('#scanStatus').textContent = 'Включаю камеру…';
     await loadJsqr();
-    if (sessionId !== scanSessionId || $('#scanModal').hidden) return;
+    if (!isCurrent()) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       // The permission prompt may resolve after the user has already closed the scanner.
-      if (sessionId !== scanSessionId || $('#scanModal').hidden) {
+      if (!isCurrent()) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
       scanStream = stream;
       v.srcObject = scanStream;
       await v.play();
+      if (!isCurrent()) return;
 
       const det = ('BarcodeDetector' in window) ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
       const canvas = document.createElement('canvas');
@@ -51,12 +71,13 @@
       }
 
       scanTimer = setInterval(async () => {
-        if (busy || !v.videoWidth) return;
+        if (!isCurrent() || busy || !v.videoWidth) return;
         busy = true;
         frames++;
         try {
           if (det) {
             const c = await det.detect(v);
+            if (!isCurrent()) return;
             if (c.length) return found(c[0].rawValue);
           }
           if (window.jsQR) {
@@ -79,16 +100,15 @@
             }
           }
           $('#scanStatus').textContent = 'Держите камеру параллельно QR, поднесите ближе · кадров: ' + frames;
-        } catch (e) {}
-        busy = false;
+        } catch (e) {} finally { busy = false; }
       }, 250);
     } catch (e) {
-      $('#scanStatus').textContent = 'Камера недоступна — введите код вручную';
+      if (isCurrent()) { stopCam(); $('#scanStatus').textContent = 'Камера недоступна — введите код вручную'; }
     }
   }
 
   function found(raw) {
-    busy = false;
+    scanSessionId++;
     stopCam();
     $('#scanModal').hidden = true;
     onScanned(raw);
@@ -98,11 +118,17 @@
     const m = String(raw).match(/Z-[0-9A-F]{6}/i);
     const code = (m ? m[0] : String(raw).trim()).toUpperCase();
     if (!code) return;
+    clearGuest();
+    const revision = guestRevision, session = sessionKey();
     try {
       const r = await api('/staff/scan', { method: 'POST', body: { code } });
+      if (!currentGuest(revision, session)) return;
+      scanSessionId++;
+      stopCam();
+      $('#scanModal').hidden = true;
       showGuest(r.customer);
     } catch (e) {
-      toast('QR не найден 🤷', '');
+      if (currentGuest(revision, session)) toast('QR не найден 🤷', '');
     }
   }
 
@@ -117,36 +143,41 @@
   }
 
   function renderGuest() {
-    $('#gcStamps').textContent = '☕ Штамп(а): ' + curGuest.stamps + ' из 10 · 🎁 Бесплатных: ' + curGuest.free;
-    const canRedeem = Number(curGuest.free) > 0;
+    $('#gcStamps').textContent = '☕ Штамп(а): ' + curGuest.stamps + ' из 9 · 🎁 Бесплатных: ' + curGuest.free;
+    $('#gcStamp').disabled = stampBusy || Number(curGuest.stamps) >= 9;
+    const canRedeem = !stampBusy && Number(curGuest.free) > 0;
     $('#gcRedeem').disabled = !canRedeem;
     $('#gcRedeem').style.opacity = canRedeem ? '1' : '.4';
   }
 
   $('#gcStamp').onclick = async () => {
+    if (!curGuest || stampBusy || Number(curGuest.stamps) >= 9) return;
+    const customer = curGuest, revision = guestRevision, session = sessionKey();
+    stampBusy = true;
+    renderGuest();
     try {
-      const r = await api('/staff/stamp', { method: 'POST', body: { id: curGuest.id } });
-      curGuest = r.customer;
-      renderGuest();
-      toast(r.msg, r.ten ? '🎁' : '');
+      const r = await api('/staff/stamp', { method: 'POST', body: { id: customer.id } });
+      if (session !== sessionKey()) return;
+      if (currentGuest(revision, session) && curGuest?.id === customer.id) showGuest(r.customer);
+      toast(customer.name + ': ' + r.msg, r.ten ? '🎁' : '');
     } catch (e) {
-      toast('Ошибка', '❌');
+      if (session === sessionKey()) toast(e.message || 'Ошибка', '❌');
+    } finally {
+      stampBusy = false;
+      if (curGuest) renderGuest();
     }
   };
 
   $('#gcRedeem').onclick = async () => {
-    if (!curGuest) return;
+    if (!curGuest || stampBusy) return;
     if (typeof window.openRedeemPicker !== 'function') {
       return toast('Не удалось открыть выбор напитка', '⚠️');
     }
-    await window.openRedeemPicker(curGuest, updatedCustomer => {
-      curGuest = updatedCustomer;
-      renderGuest();
-    }, $('#gcRedeem'));
+    const customer = curGuest, revision = guestRevision, session = sessionKey();
+    await window.openRedeemPicker(customer, updatedCustomer => {
+      if (currentGuest(revision, session) && curGuest?.id === customer.id) showGuest(updatedCustomer);
+    }, $('#gcRedeem'), () => currentGuest(revision, session) && curGuest?.id === customer.id);
   };
 
-  $('#gcClose').onclick = () => {
-    $('#guestCard').hidden = true;
-    curGuest = null;
-  };
+  $('#gcClose').onclick = clearGuest;
 })();

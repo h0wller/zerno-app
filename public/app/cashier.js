@@ -2,6 +2,19 @@
 var found = null;
 var foundRevision = 0;
 var foundRefreshing = false;
+var cashierSelection = 0;
+var stampBusy = false;
+var newGuestBusy = false;
+
+function cashierSession() {
+  return JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+}
+function cashierSelectionCurrent(revision, session) {
+  return revision === cashierSelection && session === cashierSession();
+}
+function syncStampButton() {
+  $('#giveStampBtn').disabled = stampBusy || !found || Number(found.stamps) >= 9;
+}
 
 function dotsHTML(u, last) {
   let h = '';
@@ -17,7 +30,9 @@ function hrow(h) {
 
 function showCust(u, last = null) {
   foundRevision++;
+  if (!found || found.id !== u.id) cashierSelection++;
   found = u;
+  window.__foundId = u.id;
   $('#custCard').classList.add('show');
   $('#custInit').textContent = (u.name[0] || 'Г').toUpperCase();
   $('#custName').textContent = u.name;
@@ -27,7 +42,7 @@ function showCust(u, last = null) {
   const fb = $('#custFree');
   if (fb) { fb.hidden = u.free < 1; const fn = $('#custFreeN'); if (fn) fn.textContent = u.free; }
   $('#custHist').innerHTML = (u.history || []).map(hrow).join('') || '<div class="hmini">История пуста</div>';
-  $('#giveStampBtn').disabled = Number(u.stamps) >= 9;
+  syncStampButton();
   $('#giveStampBtn').textContent = u.stamps >= 9
     ? '🎁 Бесплатный кофе уже доступен'
     : u.stamps === 8
@@ -40,6 +55,8 @@ function showCust(u, last = null) {
 function clearCustomerCard() {
   found = null;
   foundRevision++;
+  cashierSelection++;
+  syncStampButton();
   window.__foundId = null;
   $('#custCard').classList.remove('show');
   $('#redeemBtn').hidden = true;
@@ -52,8 +69,10 @@ $('#findBtn').onclick = async () => {
   const clean = q.replace(/\D/g, '');
   if (clean.length >= 7) q = clean.slice(-10);
   clearCustomerCard();
+  const revision = cashierSelection, session = cashierSession();
   try {
     const r = await api('/staff/customers?search=' + encodeURIComponent(q));
+    if (!cashierSelectionCurrent(revision, session)) return;
     if (!r.customers || !r.customers.length) {
       return toast('Гость не найден. Создайте профиль → «＋ Новый гость»', '🔍');
     }
@@ -62,22 +81,33 @@ $('#findBtn').onclick = async () => {
     }
     showCust(r.customers[0]);
   } catch (e) {
-    toast(e.message, '⚠️');
+    if (cashierSelectionCurrent(revision, session)) toast(e.message, '⚠️');
   }
 };
 
 $('#findInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#findBtn').click(); });
 
 $('#giveStampBtn').onclick = async () => {
-  if (!found) return;
+  if (!found || stampBusy || Number(found.stamps) >= 9) return;
+  const customer = found, revision = cashierSelection, session = cashierSession();
+  stampBusy = true;
+  foundRevision++;
+  syncStampButton();
   try {
-    const r = await api('/staff/stamp', { method: 'POST', body: { id: found.id } });
-    found = r.customer;
-    showCust(found, r.ten ? -1 : found.stamps - 1);
+    const r = await api('/staff/stamp', { method: 'POST', body: { id: customer.id } });
+    if (session !== cashierSession()) return;
+    if (cashierSelectionCurrent(revision, session) && found?.id === customer.id) {
+      showCust(r.customer, r.ten ? -1 : r.customer.stamps - 1);
+    }
     renderLog();
     if (r.ten) confetti();
-    toast(r.msg, r.ten ? '🎉' : '🫘');
-  } catch (e) { toast(e.message, '⚠️'); }
+    toast(customer.name + ': ' + r.msg, r.ten ? '🎉' : '🫘');
+  } catch (e) {
+    if (session === cashierSession()) toast(e.message, '⚠️');
+  } finally {
+    stampBusy = false;
+    syncStampButton();
+  }
 };
 
 const toggleNgModal = () => {
@@ -96,22 +126,27 @@ if (ng2) ng2.onclick = toggleNgModal;
 $('#ngCancel').onclick = () => { $('#ngCard').hidden = true; $('#ngPin').value = ''; };
 
 $('#ngSave').onclick = async () => {
+  if (newGuestBusy) return;
   const name = $('#ngName').value.trim();
   const phone = $('#ngPhone').value;
   const pin = $('#ngPin').value.trim();
   if (name.length < 2) return toast('Введите имя гостя', '✍️');
   if (ph10(phone).length < 10) return toast('Введите номер полностью', '📵');
   if (!/^\d{4}$/.test(pin)) return toast('PIN гостя должен состоять ровно из 4 цифр', '🔐');
+  const revision = cashierSelection, session = cashierSession();
+  newGuestBusy = true;
+  $('#ngSave').disabled = true;
   try {
     const r = await api('/staff/customers', {
       method: 'POST',
       body: { name, phone, pin }
     });
+    if (session !== cashierSession()) return;
     $('#ngCard').hidden = true;
     $('#ngName').value = '';
     $('#ngPhone').value = '';
     $('#ngPin').value = '';
-    showCust(r.customer);
+    if (cashierSelectionCurrent(revision, session)) showCust(r.customer);
     renderLog();
     if (r.created) {
       toast(`Профиль создан: ${esc(r.customer.name)}. Передайте гостю PIN для входа`, '✅');
@@ -121,7 +156,10 @@ $('#ngSave').onclick = async () => {
       toast(`Профиль найден и активирован. PIN установлен`, '✅');
     }
   } catch (e) {
-    toast(e.message, '⚠️');
+    if (session === cashierSession()) toast(e.message, '⚠️');
+  } finally {
+    newGuestBusy = false;
+    $('#ngSave').disabled = false;
   }
 };
 
@@ -130,15 +168,15 @@ async function refreshFoundCustomer() {
   const current = found;
   const view = document.getElementById('cashierView');
   const picker = document.getElementById('redeemPick');
-  if (!current || !current.id || foundRefreshing || document.hidden ||
+  if (!current || !current.id || foundRefreshing || stampBusy || document.hidden ||
       !view || view.hidden || (picker && picker.classList.contains('show'))) return;
 
   const customerId = current.id;
-  const revision = foundRevision;
+  const revision = foundRevision, session = cashierSession();
   foundRefreshing = true;
   try {
     const response = await api('/staff/customers/' + encodeURIComponent(customerId));
-    if (!response.customer || !found || found.id !== customerId || foundRevision !== revision) return;
+    if (session !== cashierSession() || !response.customer || !found || found.id !== customerId || foundRevision !== revision) return;
 
     const latest = response.customer;
     const changed =
@@ -199,7 +237,17 @@ function cashierClean(){
   }
 })();
 
-showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return _sc(u,last);};})(showCust);
+window.clearCustomerCard = clearCustomerCard;
+let lastCashierSession = cashierSession();
+if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
+  const session = cashierSession();
+  if (session === lastCashierSession) return;
+  lastCashierSession = session;
+  clearCustomerCard();
+  $('#ngCard').hidden = true;
+  $('#ngPin').value = '';
+  if (typeof window.closeRedeemPicker === 'function') window.closeRedeemPicker();
+});
 
 (function(){
   var modal = document.getElementById('redeemPick');
@@ -225,31 +273,38 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
   var redeemTarget = null;
   var redeemOnSuccess = null;
   var redeemReturnFocus = null;
+  var redeemGeneration = 0;
+  var redeemBusy = false;
+  var redeemIsCurrent = null;
 
   function closePicker() {
+    redeemGeneration++;
     modal.classList.remove('show');
     if (typeof window.syncOverlay === 'function') window.syncOverlay();
     var focusTarget = redeemReturnFocus || redeemButton;
     redeemTarget = null;
     redeemOnSuccess = null;
     redeemReturnFocus = null;
+    redeemIsCurrent = null;
     if (focusTarget && focusTarget.isConnected && !focusTarget.hidden && !focusTarget.disabled) {
       focusTarget.focus();
     }
   }
 
-  async function openRedeemPicker(customer, onCustomerUpdate, returnFocus) {
-    if (!customer || !customer.id) return false;
+  async function openRedeemPicker(customer, onCustomerUpdate, returnFocus, selectionCurrent) {
+    if (!customer || !customer.id || redeemBusy) return false;
+    const generation = ++redeemGeneration, session = cashierSession();
+    const isCurrent = () => session === cashierSession() && (typeof selectionCurrent !== 'function' || selectionCurrent());
 
     var latest;
     try {
       var response = await api('/staff/customers/' + encodeURIComponent(customer.id));
       latest = response.customer;
     } catch (error) {
-      toast(error.message || 'Не удалось обновить карточку гостя', '⚠️');
+      if (generation === redeemGeneration && isCurrent()) toast(error.message || 'Не удалось обновить карточку гостя', '⚠️');
       return false;
     }
-    if (!latest) return false;
+    if (!latest || latest.id !== customer.id || generation !== redeemGeneration || !isCurrent() || redeemBusy) return false;
     // Пока выполнялся lookup, кассир мог выбрать другого гостя.
     if (returnFocus === redeemButton && (!found || found.id !== customer.id)) return false;
 
@@ -266,6 +321,7 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
     }
 
     redeemTarget = latest;
+    redeemIsCurrent = isCurrent;
     redeemReturnFocus = returnFocus || redeemButton;
     modal.classList.add('show');
     if (typeof window.syncOverlay === 'function') window.syncOverlay();
@@ -279,9 +335,10 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
     redeemButton.addEventListener('click', async function(event) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      await openRedeemPicker(found, function(updatedCustomer) {
+      const customer = found, revision = cashierSelection, session = cashierSession();
+      await openRedeemPicker(customer, function(updatedCustomer) {
         showCust(updatedCustomer);
-      }, redeemButton);
+      }, redeemButton, () => cashierSelectionCurrent(revision, session) && found?.id === customer?.id);
     }, true);
   }
 
@@ -292,8 +349,9 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
     }
 
     var drinkButton = event.target.closest('[data-rp]');
-    if (!drinkButton) return;
+    if (!drinkButton || redeemBusy) return;
 
+    if (!redeemIsCurrent || !redeemIsCurrent()) { closePicker(); return; }
     var customer = redeemTarget;
     if (!customer || !(Number(customer.free) > 0)) {
       closePicker();
@@ -302,6 +360,8 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
 
     var selectedDrink = drinkButton.dataset.rp;
     var onSuccess = redeemOnSuccess;
+    const generation = redeemGeneration, isCurrent = redeemIsCurrent, session = cashierSession();
+    redeemBusy = true;
     var buttons = Array.from(modal.querySelectorAll('[data-rp]'));
     buttons.forEach(function(button) { button.disabled = true; });
 
@@ -310,23 +370,26 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
         method: 'POST',
         body: { id: customer.id, item: selectedDrink }
       });
-      closePicker();
-      if (onSuccess) {
+      if (session !== cashierSession()) return;
+      if (generation === redeemGeneration) closePicker();
+      if (onSuccess && isCurrent()) {
         try { onSuccess(result.customer); } catch (callbackError) {
           console.error('[cashier] gift picker success callback failed', callbackError);
         }
       }
       renderLog();
       if (typeof renderProfile === 'function') renderProfile();
-      toast('Списано: ' + selectedDrink, '🎁');
+      toast(customer.name + ': списано ' + selectedDrink, '🎁');
     } catch (error) {
+      if (session !== cashierSession()) return;
       try {
         var fresh = await api('/staff/customers/' + encodeURIComponent(customer.id));
-        if (fresh.customer && onSuccess) onSuccess(fresh.customer);
-        if (!fresh.customer || !(Number(fresh.customer.free) > 0)) closePicker();
+        if (fresh.customer && onSuccess && isCurrent()) onSuccess(fresh.customer);
+        if (generation === redeemGeneration && (!fresh.customer || !(Number(fresh.customer.free) > 0))) closePicker();
       } catch (_) {}
-      toast(error.message || 'Не удалось списать подарок', '⚠️');
+      if (session === cashierSession()) toast(error.message || 'Не удалось списать подарок', '⚠️');
     } finally {
+      redeemBusy = false;
       buttons.forEach(function(button) { button.disabled = false; });
     }
   });
