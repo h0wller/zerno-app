@@ -421,7 +421,10 @@ test('weekly promotion feedback is inline and clears when the operation is recon
   assert.match(f.node('wpStatus').textContent, /Повторите/);
   const retry = f.node('wpSave').onclick();
   f.pending[3].resolve({ ok: true, replayed: true }); await retry;
-  assert.match(f.node('wpStatus').textContent, /сохранён/);
+  assert.equal(f.pending[4].path, '/admin/weekpromo');
+  f.pending[4].resolve({ weekPromo: { text: 'Gift' }, pizzaMonth: null });
+  await new Promise(setImmediate);
+  assert.match(f.node('wpStatus').textContent, /Операция подтверждена/);
   assert.doesNotMatch(f.node('wpStatus').textContent, /не подтверждён/);
   assert.equal(f.toasts.length, 0);
 });
@@ -473,3 +476,52 @@ test('identity change clears all administrative promotion form data and blocks g
   assert.equal(f.node('promoModal').classList.contains('show'), false);
   assert.equal(f.pending.length, 3);
 });
+
+for (const monthly of [false, true]) {
+  for (const readFails of [false, true]) {
+    test('replayed promotion receipt reconciles authoritative settings: monthly=' + monthly + ', readFails=' + readFails, async () => {
+      const f = fixture('core/promo.js');
+      f.node('promoModal').classList.add('show');
+      const current = { weekPromo: { text: 'Newer gift', threshold: 700 }, pizzaMonth: { name: 'Newer pizza', on: false } };
+      const loaded = f.context.loadWeekPromo();
+      f.pending[0].resolve({ weekPromo: null, pizzaMonth: null }); await loaded;
+      const button = f.node(monthly ? 'pmSave' : 'wpSave');
+      f.node('wpText').value = 'Old gift';
+      f.node('pmName').value = 'Old pizza';
+      f.node('pmOn').checked = true;
+      const first = button.onclick();
+      const original = JSON.parse(JSON.stringify(f.pending[1].options.body));
+      f.pending[1].reject(new Error('response lost')); await first;
+      f.context.closePromo();
+      f.node('promoModal').classList.add('show');
+      const load = f.context.loadWeekPromo();
+      f.pending[2].resolve(current); await load;
+      const retry = button.onclick();
+      assert.deepEqual(JSON.parse(JSON.stringify(f.pending[3].options.body)), original);
+      f.pending[3].resolve({ ok: true, replayed: true }); await retry;
+      assert.equal(f.pending.length, 5);
+      assert.equal(f.pending[4].path, '/admin/weekpromo');
+      assert.equal(f.node('wpSave').disabled, true);
+      assert.equal(f.node('pmSave').disabled, true);
+      assert.equal(f.context.adminIntent.read('week-promo'), null);
+      if (readFails) {
+        f.pending[4].reject(new Error('offline'));
+      } else {
+        f.pending[4].resolve(current);
+      }
+      await new Promise(setImmediate);
+      const status = f.node(monthly ? 'pmStatus' : 'wpStatus').textContent;
+      if (readFails) {
+        assert.match(status, /Не удалось загрузить/);
+        assert.equal(button.disabled, true);
+      } else {
+        assert.equal(f.node('wpText').value, 'Newer gift');
+        assert.equal(f.node('pmName').value, 'Newer pizza');
+        assert.equal(f.node('pmOn').checked, false);
+        assert.equal(f.node('wpSave').disabled, false);
+        assert.equal(f.node('pmSave').disabled, false);
+        assert.match(status, /актуальные настройки/);
+      }
+    });
+  }
+}
