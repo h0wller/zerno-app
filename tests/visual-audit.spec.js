@@ -651,6 +651,114 @@ for (const viewport of [
 }
 
 
+
+/* Explicit retry and close/reopen evidence for both brands, without sending
+ * real promotions or notifications. The staff session belongs to the test DB. */
+for (const brand of ['coffee', 'delivery']) {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 667, height: 320 }]) {
+    test(`visual audit: ${brand} admin promotion pending/retry at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      test.skip(!!process.env.TEST_URL, 'Requires an isolated test staff session');
+      const session = await page.request.post('/__test/staff-session', { data: { role: 'admin', name: 'Visual Promotion Admin' } });
+      expect(session.ok()).toBe(true);
+      const staff = await session.json();
+      await page.addInitScript(token => {
+        localStorage.setItem('zt_user', token);
+        localStorage.setItem('zt_onb', '1');
+        localStorage.setItem('zt_inst_hide', '1');
+        sessionStorage.setItem('splashDone', '1');
+      }, staff.token);
+      await page.setViewportSize(viewport);
+      await page.route('**/api/promos', route => route.fulfill({ json: { promos: [] } }));
+      await page.route('**/api/admin/bonuses', route => route.fulfill({ json: { kinds: {}, days: 30 } }));
+      let configuration = { weekPromo: null, pizzaMonth: null };
+      const writes = [];
+      let releaseFirst, releaseRetry;
+      const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+      const retryGate = new Promise(resolve => { releaseRetry = resolve; });
+      await page.route('**/api/admin/weekpromo', async route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: configuration });
+        if (route.request().method() !== 'PUT') return route.abort();
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        if (writes.length === 1) {
+          await firstGate;
+          return route.fulfill({ status: 503, json: { error: 'Visual test: lost response' } });
+        }
+        await retryGate;
+        configuration = { ...configuration, weekPromo: { text: body.text, threshold: body.threshold, gift: body.gift, until: body.until } };
+        return route.fulfill({ json: { ok: true, replayed: true } });
+      });
+      const prefix = `${brand.toUpperCase()}-ADMIN-PROMO-${viewport.width}x${viewport.height}`;
+      const captureState = async state => {
+        await page.locator('#wpSave').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(OUT, prefix + '-' + state + '.png'), animations: 'disabled' });
+        const geometry = await page.evaluate(() => ({
+          brand: document.documentElement.dataset.brand,
+          role: document.documentElement.getAttribute('data-staff-role'),
+          documentWidth: document.documentElement.scrollWidth,
+          viewportWidth: innerWidth,
+          disabled: document.getElementById('wpSave').disabled
+        }));
+        expect(geometry.brand).toBe(brand);
+        expect(geometry.role).toBe('admin');
+        expect(geometry.documentWidth).toBeLessThanOrEqual(geometry.viewportWidth);
+        fs.writeFileSync(path.join(OUT, prefix + '-' + state + '.json'), JSON.stringify({ viewport, state, geometry }, null, 2));
+      };
+      const modal = page.locator('#promoModal');
+      const save = modal.locator('#wpSave');
+      const open = async () => {
+        await page.locator('#promoToggle').click();
+        await expect(modal).toHaveClass(/show/);
+      };
+      const close = async () => {
+        await modal.locator('#promoClose').click();
+        await expect(modal).not.toHaveClass(/show/);
+      };
+      try {
+        await page.goto('/?brand=' + brand, { waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => document.documentElement.getAttribute('data-staff-role') === 'admin' &&
+          document.documentElement.getAttribute('data-staff-ready') === '1');
+        await page.evaluate(() => window.setMode('admin'));
+        await open();
+        await expect(save).toBeEnabled();
+        await modal.locator('#wpText').fill('Визуальная проверка акции');
+        await save.click();
+        await expect.poll(() => writes.length).toBe(1);
+        await expect(save).toBeDisabled();
+        await captureState('PENDING');
+        releaseFirst();
+        await expect(page.locator('#toasts')).toContainText('Результат не подтверждён');
+        await expect(save).toBeDisabled();
+        await captureState('ERROR');
+        await close();
+        await open();
+        await expect(save).toBeEnabled();
+        await expect(save).toHaveText('Повторить сохранение акции');
+        await expect(modal.locator('#wpText')).toHaveValue('Визуальная проверка акции');
+        await expect(modal.locator('#pmSave')).toBeDisabled();
+        await captureState('RETRY');
+        await save.click();
+        await expect.poll(() => writes.length).toBe(2);
+        expect(writes[1]).toEqual(writes[0]);
+        await close();
+        await open();
+        await expect(save).toBeDisabled();
+        releaseRetry();
+        await expect(save).toBeEnabled();
+        await expect(save).toHaveText('Сохранить акцию');
+        await expect(modal.locator('#pmSave')).toBeEnabled();
+        await expect(modal.locator('#wpText')).toHaveValue('Визуальная проверка акции');
+        await captureState('RECOVERED');
+        expect(writes).toHaveLength(2);
+        await close();
+      } finally {
+        releaseFirst();
+        releaseRetry();
+      }
+    });
+  }
+}
+
 test('visual audit: delivery search states for admin at 390x844', async ({ page }, testInfo) => {
   const viewport = { id: '390x844', width: 390, height: 844 };
   const menuResponse = await page.request.get(new URL('/api/dmenu', testInfo.project.use.baseURL).href);
