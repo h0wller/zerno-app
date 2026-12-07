@@ -813,11 +813,13 @@ paths:
         Удаляет профиль гостя, токены, push-подписки, историю, чат и промо-использования.
         Заказы сохраняются без имени, телефона, адреса и комментария (обезличиваются) для учёта.
         Сотрудники (admin, cashier, dispatch) не могут удалить себя через приложение.
+        При незавершённых заказах удаление отклоняется без изменений; завершите заказ или согласуйте отмену с поддержкой.
       security: [{ BearerAuth: [] }]
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean } } } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "Сотрудник не может удалить профиль" }
+        '409': { description: ACTIVE_ORDERS_EXIST — есть незавершённые заказы }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu:
@@ -1508,7 +1510,7 @@ paths:
     get:
       tags: [Chat]
       summary: Список обращений сотрудника (chatGuard)
-      description: Все активные обращения в доступных брендах без лимита количества; closed=1 возвращает до 50 последних закрытых обращений после фильтрации по роли и бренду.
+      description: Активные или закрытые (closed=1) обращения, по 50 записей на страницу после фильтрации роли, бренда и состояния. Курсор nextBeforeMid основан на максимальном ID сообщения треда и уникален; null означает конец выдачи. UI архива сохраняет последние 50.
       security: [{ BearerAuth: [] }]
       x-authorization:
         guard: chatGuard
@@ -1521,8 +1523,21 @@ paths:
         - in: query
           name: closed
           schema: { type: string, enum: ['0', '1'] }
+        - in: query
+          name: beforeMid
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
       responses:
-        '200': { description: 'Список тредов' }
+        '200':
+          description: Страница обращений
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [threads, nextBeforeMid]
+                properties:
+                  threads: { type: array, maxItems: 50, items: { type: object } }
+                  nextBeforeMid: { type: integer, nullable: true }
+        '400': { description: Некорректный курсор }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }

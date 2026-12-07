@@ -3,11 +3,16 @@ import { test, expect } from '@playwright/test';
 test.use({ serviceWorkers: 'block' });
 
 test('dispatcher cards show the next required stage, one cancel action and no shortcuts', async ({ page }) => {
-  await page.addInitScript(() => {
+  const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'Dispatcher Test' } });
+  expect(seeded.ok()).toBe(true);
+  const staff = await seeded.json();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', 'dispatch');
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
     sessionStorage.setItem('splashDone', '1');
-  });
+  }, staff.token);
 
   await page.route('**/api/orders', route => route.fulfill({
     status: 200,
@@ -29,17 +34,10 @@ test('dispatcher cards show the next required stage, one cancel action and no sh
   }));
 
   await page.goto('/?brand=delivery');
-  await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.renderOrders === 'function');
-  await page.evaluate(() => {
-    window.setUser('dispatcher-cancel-test-token', {
-      id: 'dispatcher-cancel-test',
-      name: 'Dispatcher Test',
-      phone: '+7 900 000-00-00',
-      role: 'dispatch',
-      cups: 0, stamps: 0, free: 0, history: [], verified: 1
-    });
-    window.setMode('orders');
-  });
+  await page.waitForFunction(() => window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function');
+  await page.evaluate(() => window.setMode('orders'));
 
   const active = page.locator('.orderCard[data-oid="active-order"]');
   const cancelled = page.locator('.orderCard[data-oid="cancelled-order"]');
