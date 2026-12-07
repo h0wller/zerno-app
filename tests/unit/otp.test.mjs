@@ -54,3 +54,11 @@ test('consumeOtp supports confirmed Telegram contact sessions', () => {
   assert.equal(result.confirmed, true);
   assert.equal(Map.prototype.has.call(otpStore, 'reg:+7-test'), false);
 });
+
+ test('OTP rejects oversized entries atomically without replacing live state', () => {
+  const expires=Date.now()+60000;
+  otpStore.set('keep',{expires,code:'1234'});
+  assert.equal(otpStore.trySetMany([['keep',{expires,code:'9999'}],['large',{expires,returnUrl:'x'.repeat(8192)}]]),false);
+  assert.equal(otpStore.get('keep').code,'1234');
+  assert.equal(otpStore.has('large'),false);
+});

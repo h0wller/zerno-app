@@ -94,6 +94,9 @@ staffRouter.post('/api/staff/customers', staffGuard, (req, res) => {
 
       if (matches.length === 1) {
         const existing = matches[0];
+        if (existing.role !== 'guest') {
+          return {error:'Учётные данные сотрудника нельзя менять через кассу',code:403};
+        }
         const wasUnverified = !existing.verified;
         const ownershipVerified = verifyPendingGuestOwnership(db,existing.id);
         const pinAlreadySet = !ownershipVerified && !!existing.pin;

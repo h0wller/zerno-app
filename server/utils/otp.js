@@ -1,4 +1,5 @@
 const MAX_OTP_ENTRIES = 5000;
+const MAX_OTP_ENTRY_BYTES = 8192;
 const SWEEP_INTERVAL_MS = 10 * 1000;
 
 /**
@@ -51,6 +52,8 @@ class ExpiringOtpStore extends Map {
 
   // Allocate all keys for a logical operation or none. Never evict live state.
   trySetMany(entries) {
+    if (entries.some(([key,value]) => typeof key !== 'string' ||
+      Buffer.byteLength(key,'utf8') + Buffer.byteLength(JSON.stringify(value) ?? '','utf8') > MAX_OTP_ENTRY_BYTES)) return false;
     if (!this.canFit(entries.map(([key]) => key))) return false;
     for (const [key, value] of entries) super.set(key, value);
     return true;

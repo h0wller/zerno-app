@@ -287,7 +287,8 @@ authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
   res.json({ token: issueToken(r.customer.id), customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(r.customer.id)) });
 });
 function normalizeAppReturnUrl(value) {
-  const raw = String(value || '').trim();
+  if (typeof value !== 'string' || Buffer.byteLength(value,'utf8') > 2048) return null;
+  const raw = value.trim();
   if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) {
     return null;
   }
@@ -306,7 +307,8 @@ function normalizeAppReturnUrl(value) {
       }
       target.hash = hashParams.toString();
     }
-    return target.toString();
+    const normalized = target.toString();
+    return Buffer.byteLength(normalized,'utf8') <= 4096 ? normalized : null;
   } catch (_) {
     return null;
   }

@@ -1283,6 +1283,30 @@ test('generic Telegram contact verification revokes the pending guest credential
 });
 
 
+test('cashier cannot set credentials for a staff account matched by phone', async () => {
+  const cashierPhone='+79080001001', adminPhone='+79080001002';
+  const cashier=await api('/api/auth/register',{name:'Cashier Guard',phone:cashierPhone,pin:'1946',consent:true});
+  const admin=await api('/api/auth/register',{name:'Admin Guard',phone:adminPhone,pin:'1947',consent:true});
+  assert.equal(cashier.status,200); assert.equal(admin.status,200);
+  inspectDb.prepare("UPDATE customers SET role='cashier',verified=1 WHERE id=?").run(cashier.json.customer.id);
+  inspectDb.prepare("UPDATE customers SET role='admin',verified=1,pin='' WHERE id=?").run(admin.json.customer.id);
+  const denied=await api('/api/staff/customers',{name:'Admin Guard',phone:adminPhone,pin:'8642'},cashier.json.token);
+  assert.equal(denied.status,403);
+  assert.equal(inspectDb.prepare('SELECT pin FROM customers WHERE id=?').get(admin.json.customer.id).pin,'');
+  assert.equal((await api('/api/auth/login',{phone:adminPhone,pin:'8642'})).status,409);
+});
+
+test('both Telegram challenge endpoints reject oversized return paths before allocating state', async () => {
+  const phone='+79080001003';
+  const bad='/?q='+ 'x'.repeat(2048);
+  const reg=await api('/api/auth/request-reg-otp',{phone,consent:true,via:'tg',returnTo:bad});
+  assert.equal(reg.status,400);
+  const pending=await api('/api/auth/register',{name:'Return Path Guest',phone,pin:'1948',consent:true});
+  assert.equal(pending.status,200);
+  assert.equal((await api('/api/auth/tg-link/request',{returnTo:bad},pending.json.token)).status,400);
+  assert.equal((await api('/api/auth/tg-link/request',{returnTo:'/?brand=coffee'},pending.json.token)).status,200);
+});
+
 test('registration attempt budget is shared across rotating phone numbers and both launch entrypoints', async () => {
   const suffix = Date.now().toString().slice(-5);
   let denied = false;
