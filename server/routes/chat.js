@@ -230,7 +230,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
     if (last?.text) messageText = (last.text + String.fromCharCode(10) + '💬 ' + text).slice(0, MAX_MESSAGE_LENGTH);
   }
 
-  db.prepare('INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,?,?,?,?,0)')
+  const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,?,?,?,?,0)')
     .run(key, 'guest', messageText, nowISO(), human ? 1 : 0);
   db.prepare(`
     INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
@@ -273,7 +273,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       Promise.resolve(sendPush(person.id, notification, kb)).catch(() => {});
     }
   }
-  res.json({ ok: true, state: supportState(key) });
+  res.json({ ok: true, state: supportState(key), messageId: Number(inserted.lastInsertRowid) });
 });
 
 chatRouter.post('/api/chat/botlog', (req, res) => {
@@ -298,10 +298,10 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
     INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
     ON CONFLICT(key) DO UPDATE SET ctx=excluded.ctx
   `).run(key, authorized.ctx);
-  db.prepare('INSERT INTO chat(key,who,text,ts,read_s) VALUES(?,?,?,?,0)')
+  const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,read_s) VALUES(?,?,?,?,0)')
     .run(key, 'bot', text, nowISO());
   pruneThread(key);
-  res.json({ ok: true });
+  res.json({ ok: true, messageId: Number(inserted.lastInsertRowid) });
 });
 
 chatRouter.get('/api/chat/thread', (req, res) => {

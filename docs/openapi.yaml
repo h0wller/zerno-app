@@ -1409,7 +1409,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed' }
+        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed, messageId: целочисленный ID' }
         '400':
           description: 'Некорректный ключ, контекст или текст'
           content:
@@ -1467,7 +1467,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Сообщение бота сохранено; метаданные треда созданы или обновлены }
+        '200': { description: 'Сообщение бота сохранено; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
         '409': { description: Чат ожидает сотрудника или ведётся сотрудником }
         '400':
           description: Некорректный ключ или текст
