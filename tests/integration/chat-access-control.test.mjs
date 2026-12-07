@@ -517,3 +517,23 @@ test('human support lifecycle is authoritative, archive reads are inert and clos
   assert.equal((await dialog(true)).json.state, 'bot', 'an old staff poll must not reopen a new bot-only conversation');
   assert.equal((await botlog()).status, 200);
 });
+
+test('guest and bot acknowledgements identify the exact persisted messages', async () => {
+  const owner = await register('History Guest', 83);
+  const key = owner.customer.id + ':c';
+  const sent = await api('POST', '/api/chat/send', {
+    token: owner.token, body: { key, text: 'History question', ctx: 'coffee', human: 0 }
+  });
+  assert.equal(sent.status, 200);
+  assert.ok(Number.isSafeInteger(sent.json.messageId) && sent.json.messageId > 0);
+  const bot = await api('POST', '/api/chat/botlog', {
+    token: owner.token, body: { key, text: 'Persisted answer' }
+  });
+  assert.equal(bot.status, 200);
+  assert.ok(Number.isSafeInteger(bot.json.messageId) && bot.json.messageId > sent.json.messageId);
+  const history = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.msgs.map(m => [m.id, m.who, m.text]), [
+    [sent.json.messageId, 'guest', 'History question'], [bot.json.messageId, 'bot', 'Persisted answer']
+  ]);
+});

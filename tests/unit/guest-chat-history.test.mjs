@@ -106,3 +106,24 @@ test('same-scope duplicate initial history reads share one request', async () =>
   await Promise.all([one, two]);
   assert.equal(count, 1);
 });
+
+test('polling does not duplicate already acknowledged guest or bot messages', async () => {
+  const f = fixture();
+  const loading = f.context.loadHistory();
+  f.respond(0, []);
+  await loading;
+  f.context.recordChatMessage(10, 'me', 'Acknowledged guest');
+  f.context.recordChatMessage(11, 'bot', 'Acknowledged bot');
+  const tick = f.intervals.find(entry => entry.delay === 7000).fn();
+  f.respond(1, [
+    { id: 10, who: 'guest', text: 'Acknowledged guest' },
+    { id: 11, who: 'bot', text: 'Acknowledged bot' },
+    { id: 12, who: 'staff', text: 'New staff message' },
+  ], 'human');
+  await tick;
+  const html = f.node('#chatMsgs').innerHTML;
+  assert.equal(html.split('Acknowledged guest').length, 2);
+  assert.equal(html.split('Acknowledged bot').length, 2);
+  assert.match(html, /New staff message/);
+  assert.equal(f.context.lastChatId, 12);
+});

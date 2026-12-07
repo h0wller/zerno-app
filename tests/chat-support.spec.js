@@ -104,6 +104,7 @@ test('анонимный чат не предлагает вызвать сот�
 });
 
 test('авторизованный гость может подтвердить вызов сотрудника', async ({ page }) => {
+  await page.route('**/api/chat/botlog', route => route.fulfill({ json: { ok: true } }));
   await page.route('**/api/chat/send', route => route.fulfill({ json: { ok: true } }));
   await prepare(page);
   await page.evaluate(() => {
@@ -423,6 +424,7 @@ for (const brand of ['coffee', 'delivery']) {
     const customer = { id: 'ua1b2c3d4e5f', name: 'Тестовый гость', role: 'guest', verified: 1 };
     await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
     await page.route('**/api/chat/thread**', route => route.fulfill({ json: { msgs: [] } }));
+    await page.route('**/api/chat/botlog', route => route.fulfill({ json: { ok: true } }));
     await page.route('**/api/chat/send', route => {
       if (!route.request().postDataJSON().human) return route.fulfill({ json: { ok: true } });
       calls++;
@@ -473,9 +475,13 @@ for (const brand of ['coffee', 'delivery']) {
       if (body.human) state = 'waiting';
       else if (state === 'closed') state = 'bot';
       messages.push({ id: ++messageId, who: 'guest', text: body.text });
-      return route.fulfill({ json: { ok: true, state } });
+      return route.fulfill({ json: { ok: true, state, messageId } });
     });
-    await page.route('**/api/chat/botlog', route => route.fulfill({ json: { ok: true } }));
+    await page.route('**/api/chat/botlog', route => {
+      const body = route.request().postDataJSON();
+      messages.push({ id: ++messageId, who: 'bot', text: body.text });
+      return route.fulfill({ json: { ok: true, messageId } });
+    });
     await prepare(page, '/?brand=' + brand);
     await page.evaluate(user => window.setUser('human-handoff-test-token', user), customer);
     await page.locator('#chatFab').click();
@@ -517,5 +523,40 @@ for (const brand of ['coffee', 'delivery']) {
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('bot');
     await expect(page.locator('#chatMsgs .msg.bot')).toHaveCount(botCount + 1);
     await testInfo.attach(brand + '-handoff-bot-restored', { body: await page.screenshot(), contentType: 'image/png' });
+  });
+}
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: saved bot reply survives reload without duplication on polling`, async ({ page }) => {
+    await page.clock.install();
+    const messages = [];
+    let messageId = 0;
+    await page.route('**/api/chat/thread**', route => {
+      const after = Number(new URL(route.request().url()).searchParams.get('after') || 0);
+      return route.fulfill({ json: { msgs: messages.filter(m => m.id > after), state: 'bot' } });
+    });
+    await page.route('**/api/chat/send', route => {
+      messages.push({ id: ++messageId, who: 'guest', text: route.request().postDataJSON().text });
+      return route.fulfill({ json: { ok: true, state: 'bot', messageId } });
+    });
+    await page.route('**/api/chat/botlog', route => {
+      messages.push({ id: ++messageId, who: 'bot', text: route.request().postDataJSON().text });
+      return route.fulfill({ json: { ok: true, messageId } });
+    });
+    await prepare(page, '/?brand=' + brand);
+    await page.locator('#chatFab').click();
+    const q = brand === 'coffee' ? 'как копить штампы' : 'самовывоз';
+    await page.locator('#chatInput').fill(q);
+    await page.locator('#chatInput').press('Enter');
+    await expect.poll(() => messages.filter(m => m.who === 'bot').length).toBe(1);
+    const answer = messages.find(m => m.who === 'bot').text;
+    await expect(page.locator('#chatMsgs .msg.bot', { hasText: answer })).toHaveCount(1);
+    await page.clock.fastForward(8000);
+    await expect.poll(() => page.evaluate(() => window.lastChatId)).toBe(messageId);
+    await expect(page.locator('#chatMsgs .msg.me', { hasText: q })).toHaveCount(1);
+    await expect(page.locator('#chatMsgs .msg.bot', { hasText: answer })).toHaveCount(1);
+    await page.reload();
+    await page.locator('#chatFab').click();
+    await expect(page.locator('#chatMsgs .msg.bot', { hasText: answer })).toHaveCount(1);
   });
 }
