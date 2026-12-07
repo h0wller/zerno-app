@@ -333,50 +333,56 @@ chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
   const showClosed = req.query.closed === '1';
   const role = req.user.role;
   const scope = role === 'dispatch' ? 'delivery' : role === 'cashier' ? 'coffee' : null;
-  // Scope and eligibility precede any archive limit. The live queue is complete:
-  // neither bot-only traffic nor newer conversations may hide waiting customers.
-  const archiveLimit = showClosed ? ' LIMIT 50' : '';
+  // Scope and eligibility precede the page cap; message IDs are globally unique.
+  const cursor = req.query.beforeMid;
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^[1-9][0-9]*$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))) {
+    return res.status(400).json({ error: 'Некорректный курсор обращений' });
+  }
+  const beforeMid = cursor === undefined ? null : Number(cursor);
   const rows = db.prepare(`
-    SELECT c.key, MAX(c.id) mid,
-      SUM(CASE WHEN c.who='guest' AND c.read_s=0 THEN 1 ELSE 0 END) unread,
-      IFNULL(m.closed,0) closed, IFNULL(m.staff_in,0) staff_in, IFNULL(m.ctx,'coffee') ctx,
-      MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END) human,
-      MAX(CASE WHEN c.who='guest' AND c.human=1 THEN c.id END) callId,
-      MAX(c.ts) lastTs
-    FROM chat c LEFT JOIN chat_meta m ON m.key=c.key
-    WHERE (? IS NULL OR IFNULL(m.ctx,'coffee') = ?)
-      AND IFNULL(m.closed,0)=?
-    GROUP BY c.key
-    HAVING (? = 1 OR MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END)=1
-      OR IFNULL(m.staff_in,0)=1)
-    ORDER BY mid DESC${archiveLimit}
-  `).all(scope, scope, Number(showClosed), Number(showClosed));
-  const prevStmt = db.prepare("SELECT text FROM chat WHERE key=? AND who='guest' AND human=0 AND id<? ORDER BY id DESC LIMIT 1");
-  const callStmt = db.prepare('SELECT ts FROM chat WHERE id=?');
-  const threads = rows
-    .map(row => {
-      const customerId = row.key.replace(/:[cd]$/, '');
-      const customer = db.prepare('SELECT name FROM customers WHERE id=?').get(customerId);
-      const callTs = row.callId ? ((callStmt.get(row.callId) || {}).ts || '') : '';
-      const prev = row.callId ? prevStmt.get(row.key, row.callId) : null;
-      const lastGuest = prev?.text ? String(prev.text).split('\\n💬 ').pop().slice(0, 140) : '';
-      return {
-        key: row.key,
-        name: customer ? customer.name : 'Гость',
-        unread: row.unread,
-        human: row.human,
-        ctx: row.ctx,
-        callTs,
-        lastGuest,
-        lastTs: row.lastTs || ''
-      };
-    });
+    WITH page AS (
+      SELECT c.key, MAX(c.id) mid,
+        SUM(CASE WHEN c.who='guest' AND c.read_s=0 THEN 1 ELSE 0 END) unread,
+        IFNULL(m.ctx,'coffee') ctx,
+        MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END) human,
+        MAX(CASE WHEN c.who='guest' AND c.human=1 THEN c.id END) callId,
+        MAX(c.ts) lastTs
+      FROM chat c LEFT JOIN chat_meta m ON m.key=c.key
+      WHERE (? IS NULL OR IFNULL(m.ctx,'coffee') = ?)
+        AND IFNULL(m.closed,0)=?
+      GROUP BY c.key
+      HAVING (? = 1 OR MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END)=1
+        OR IFNULL(m.staff_in,0)=1)
+        AND (? IS NULL OR MAX(c.id) < ?)
+      ORDER BY mid DESC LIMIT 51
+    )
+    SELECT page.*, customers.name, call.ts callTs,
+      (SELECT p.text FROM chat p WHERE p.key=page.key AND p.who='guest' AND p.human=0
+        AND p.id<page.callId ORDER BY p.id DESC LIMIT 1) lastGuestText
+    FROM page LEFT JOIN customers ON customers.id=CASE
+      WHEN substr(page.key,-2) IN (':c', ':d') THEN substr(page.key,1,length(page.key)-2)
+      ELSE page.key END
+    LEFT JOIN chat call ON call.id=page.callId
+    ORDER BY page.mid DESC
+  `).all(scope, scope, Number(showClosed), Number(showClosed), beforeMid, beforeMid);
+  const page = rows.slice(0, 50);
+  const nextBeforeMid = rows.length > 50 ? page.at(-1).mid : null;
+  const threads = page.map(row => ({
+    key: row.key,
+    name: row.name || 'Гость',
+    unread: row.unread,
+    human: row.human,
+    ctx: row.ctx,
+    callTs: row.callTs || '',
+    lastGuest: row.lastGuestText ? String(row.lastGuestText).split('\\n💬 ').pop().slice(0,140) : '',
+    lastTs: row.lastTs || ''
+  }));
   threads.sort((a, b) => {
     if (a.human !== b.human) return b.human - a.human;
     if (a.human) return String(a.callTs).localeCompare(String(b.callTs));
     return String(b.lastTs).localeCompare(String(a.lastTs));
   });
-  res.json({ threads });
+  res.json({ threads, nextBeforeMid });
 });
 
 chatRouter.get('/api/chat/dialog', chatGuard, (req, res) => {

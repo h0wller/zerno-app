@@ -612,7 +612,9 @@ authRouter.delete('/api/me', userGuard, (req, res) => {
   if (['admin', 'cashier', 'dispatch'].includes(req.user.role)) {
     return res.status(403).json({ error: 'Сотрудник не может удалить профиль. Сначала снимите права.' });
   }
-  db.transaction(() => {
+  const deleted = db.transaction(() => {
+    // Preserve fulfillment and ownership until staff completes or cancels the order.
+    if (db.prepare("SELECT 1 FROM orders WHERE cid=? AND status NOT IN ('done','cancel') LIMIT 1").get(cid)) return false;
     db.prepare("DELETE FROM tokens WHERE kind='user' AND ref=?").run(cid);
     db.prepare('DELETE FROM subs WHERE cid=?').run(cid);
     db.prepare('DELETE FROM fcm WHERE cid=?').run(cid);
@@ -625,7 +627,9 @@ authRouter.delete('/api/me', userGuard, (req, res) => {
     db.prepare(`DELETE FROM chat_access WHERE key IN (${chatPlaceholders})`).run(...chatKeys);
     db.prepare("UPDATE orders SET cid='', name='', phone='', addr='', comment='' WHERE cid=?").run(cid);
     db.prepare('DELETE FROM customers WHERE id=?').run(cid);
-  })();
+    return true;
+  }).immediate();
+  if (!deleted) return res.status(409).json({ code: 'ACTIVE_ORDERS_EXIST', error: 'У вас есть незавершённые заказы. Дождитесь выполнения или обратитесь в поддержку для отмены заказа перед удалением профиля.' });
   res.json({ ok: true });
 });
 
