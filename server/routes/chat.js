@@ -174,6 +174,22 @@ function getStaffThread(req, res, rawKey) {
   return { key, ctx };
 }
 
+function supportState(key) {
+  const meta = db.prepare('SELECT closed,staff_in FROM chat_meta WHERE key=?').get(key);
+  if (!meta) return null;
+  if (meta.closed) return 'closed';
+  if (meta.staff_in) return 'human';
+  return db.prepare("SELECT 1 FROM chat WHERE key=? AND who='guest' AND human=1 LIMIT 1").get(key)
+    ? 'waiting' : 'bot';
+}
+
+function connectStaff(key) {
+  db.prepare('UPDATE chat_meta SET closed=0,staff_in=1 WHERE key=?').run(key);
+  db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
+    .run(key, 'system', '👋 Сотрудник подключился к чату — бот Ника отдыхает', nowISO());
+  pruneThread(key);
+}
+
 function pruneThread(key) {
   db.prepare(`
     DELETE FROM chat
@@ -205,8 +221,9 @@ chatRouter.post('/api/chat/send', (req, res) => {
     return res.status(403).json({ error: 'Чтобы позвать сотрудника, войдите в профиль' });
   }
 
+  const before = supportState(key);
   let messageText = text;
-  if (human) {
+  if (human && before !== 'waiting' && before !== 'human') {
     const last = db.prepare(
       "SELECT text FROM chat WHERE key=? AND who='guest' AND human=0 ORDER BY id DESC LIMIT 1"
     ).get(key);
@@ -219,6 +236,14 @@ chatRouter.post('/api/chat/send', (req, res) => {
     INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
     ON CONFLICT(key) DO UPDATE SET closed=0, ctx=excluded.ctx
   `).run(key, authorized.ctx);
+  // A waiting request must survive history retention until a member joins or closes it.
+  if (before === 'waiting' && !human) {
+    const marker = db.prepare("SELECT MAX(id) id FROM chat WHERE key=? AND who='guest' AND human=1").get(key)?.id;
+    const cutoff = db.prepare('SELECT id FROM chat WHERE key=? ORDER BY id DESC LIMIT 1 OFFSET 499').get(key)?.id;
+    if (marker && cutoff && marker < cutoff) {
+      db.prepare("UPDATE chat SET human=1 WHERE id=(SELECT MAX(id) FROM chat WHERE key=? AND who='guest')").run(key);
+    }
+  }
   pruneThread(key);
 
   const activeHumanRequest = Boolean(db.prepare(
@@ -248,7 +273,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       Promise.resolve(sendPush(person.id, notification, kb)).catch(() => {});
     }
   }
-  res.json({ ok: true });
+  res.json({ ok: true, state: supportState(key) });
 });
 
 chatRouter.post('/api/chat/botlog', (req, res) => {
@@ -261,6 +286,11 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
   if (!applyGuestThreadRateLimit(req, res, 'botlog', key, 20)) return;
   const text = parseMessage(req.body);
   if (!text) return res.status(400).json({ error: 'Сообщение должно содержать от 1 до 2000 символов' });
+
+  const state = supportState(key);
+  if (state === 'waiting' || state === 'human') {
+    return res.status(409).json({ error: 'Чат ведёт сотрудник', state });
+  }
 
   // The bot response can beat the guest send response on a slow connection.
   // The capability check above makes it safe to seed the same owned thread here.
@@ -295,7 +325,8 @@ chatRouter.get('/api/chat/thread', (req, res) => {
     ORDER BY id ASC
     LIMIT 100
   `).all(key, after);
-  res.json({ msgs });
+  const state = supportState(key);
+  res.json(state ? { msgs, state } : { msgs });
 });
 
 chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
@@ -344,21 +375,17 @@ chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
 chatRouter.get('/api/chat/dialog', chatGuard, (req, res) => {
   const thread = getStaffThread(req, res, req.query.key);
   if (!thread) return;
-  db.prepare("UPDATE chat SET read_s=1 WHERE key=? AND who='guest'").run(thread.key);
-
-  const meta = db.prepare('SELECT staff_in FROM chat_meta WHERE key=?').get(thread.key);
-  if (!meta.staff_in) {
-    db.prepare('UPDATE chat_meta SET staff_in=1 WHERE key=?').run(thread.key);
-    db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
-      .run(thread.key, 'system', '👋 Сотрудник подключился к чату — бот Ника отдыхает', nowISO());
-    pruneThread(thread.key);
+  const state = supportState(thread.key);
+  if (state !== 'closed') {
+    db.prepare("UPDATE chat SET read_s=1 WHERE key=? AND who='guest'").run(thread.key);
+    if (state !== 'human') connectStaff(thread.key);
   }
   const msgs = db.prepare(`
     SELECT id,who,text,ts FROM (
       SELECT id,who,text,ts FROM chat WHERE key=? ORDER BY id DESC LIMIT 200
     ) ORDER BY id ASC
   `).all(thread.key);
-  res.json({ msgs });
+  res.json({ msgs, state: supportState(thread.key) });
 });
 
 chatRouter.post('/api/chat/reply', chatGuard, (req, res) => {
@@ -368,6 +395,9 @@ chatRouter.post('/api/chat/reply', chatGuard, (req, res) => {
   const thread = getStaffThread(req, res, key);
   if (!thread) return;
 
+  const state = supportState(thread.key);
+  if (state === 'closed') return res.status(409).json({ error: 'Сначала переоткройте чат' });
+  if (state !== 'human') connectStaff(thread.key);
   db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
     .run(thread.key, 'staff', text, nowISO());
   pruneThread(thread.key);
@@ -386,6 +416,7 @@ chatRouter.post('/api/chat/close', chatGuard, (req, res) => {
   const thread = getStaffThread(req, res, req.body?.key);
   if (!thread) return;
 
+  if (supportState(thread.key) === 'closed') return res.json({ ok: true });
   db.prepare('UPDATE chat_meta SET closed=1, staff_in=0 WHERE key=?').run(thread.key);
   db.prepare("UPDATE chat SET human=0, read_s=1 WHERE key=? AND who='guest'").run(thread.key);
   db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
@@ -397,7 +428,7 @@ chatRouter.post('/api/chat/close', chatGuard, (req, res) => {
 chatRouter.post('/api/chat/open', chatGuard, (req, res) => {
   const thread = getStaffThread(req, res, req.body?.key);
   if (!thread) return;
-  db.prepare('UPDATE chat_meta SET closed=0 WHERE key=?').run(thread.key);
+  if (supportState(thread.key) === 'closed') connectStaff(thread.key);
   res.json({ ok: true });
 });
 

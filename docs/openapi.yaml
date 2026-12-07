@@ -1409,7 +1409,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Сообщение сохранено }
+        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed' }
         '400':
           description: 'Некорректный ключ, контекст или текст'
           content:
@@ -1438,7 +1438,7 @@ paths:
           name: after
           schema: { type: integer, minimum: 0, default: 0 }
       responses:
-        '200': { description: 'Массив msgs (пустой, пока тред не создан)' }
+        '200': { description: 'Массив msgs и state (bot/waiting/human/closed) существующего треда; до создания только пустой msgs' }
         '400': { description: Некорректный ключ или курсор }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1468,6 +1468,7 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: Сообщение бота сохранено; метаданные треда созданы или обновлены }
+        '409': { description: Чат ожидает сотрудника или ведётся сотрудником }
         '400':
           description: Некорректный ключ или текст
           content:
@@ -1518,7 +1519,7 @@ paths:
           required: true
           schema: { type: string, minLength: 1, maxLength: 80 }
       responses:
-        '200': { description: Массив msgs }
+        '200': { description: 'Массив msgs и state; чтение закрытого чата не подключает сотрудника' }
         '400': { description: Некорректный ключ треда }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1553,6 +1554,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '409': { description: Чат закрыт; сначала переоткройте }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/close:
     post:

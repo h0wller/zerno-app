@@ -8,7 +8,8 @@ var CALL_LABEL = '🙋 Позвать сотрудника';
 var scKey = null, scClosedView = false;
 var staffChatOpener = null;
 var scDialogRevision = 0, scLoadedKey = null, scLoadedSession = null;
-var scActionPending = false;
+var scActionPending = false, scRefreshPending = null;
+var scThreadClosed = false;
 
 (function () {
   'use strict';
@@ -16,6 +17,21 @@ var scActionPending = false;
   /* ── гость ↔ бот ── */
   const now = () => new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   const unreadKey = () => 'zt_unread_' + activeChatKey();
+
+  let supportSnapshot = null;
+  function guestScope() {
+    return JSON.stringify([activeChatKey(), Number(window.__authSessionRevision) || 0]);
+  }
+  function getChatSupportState() {
+    return supportSnapshot?.scope === guestScope() ? supportSnapshot.state : 'bot';
+  }
+  function applyChatSupportState(state) {
+    if (!['bot', 'waiting', 'human', 'closed'].includes(state)) return;
+    supportSnapshot = { scope: guestScope(), state };
+    window.staffIn = state === 'human';
+    $('#chatFab').classList.toggle('live', window.staffIn);
+    if (typeof window.refreshChatHints === 'function') window.refreshChatHints();
+  }
 
   function addMsg(who, text) {
     const m = document.createElement('div');
@@ -132,6 +148,7 @@ function showBadge() {
     const b = $('#chatBadge'); b.hidden = !u; b.textContent = u || '';
   }
   async function initChatPointer() {
+    const scope = guestScope();
     try {
       const r = await (
         await fetch(
@@ -141,6 +158,8 @@ function showBadge() {
             "&after=0",
         )
       ).json();
+      if (scope !== guestScope()) return;
+      if (r.state) applyChatSupportState(r.state);
       for (const m of r.msgs) lastChatId = Math.max(lastChatId, m.id);
       const rk = "zt_read_" + activeChatKey();
       let readId = +localStorage.getItem(rk) || 0;
@@ -157,6 +176,7 @@ function showBadge() {
   }
 
   async function loadHistory() {
+    const scope = guestScope();
     try {
       const r = await (
         await fetch(
@@ -166,8 +186,9 @@ function showBadge() {
             "&after=0",
         )
       ).json();
+      if (scope !== guestScope()) return;
       $("#chatMsgs").innerHTML = "";
-      staffIn = false;
+      window.staffIn = false;
       for (const m of r.msgs) {
         lastChatId = Math.max(lastChatId, m.id);
         if (m.who === "guest") addMsg("me", m.text);
@@ -177,10 +198,11 @@ function showBadge() {
           addMsg("sys", m.text);
         } else addMsg("bot", m.text);
       }
-      $("#chatFab").classList.toggle("live", staffIn);
+      if (r.state) applyChatSupportState(r.state);
+      else $("#chatFab").classList.toggle("live", staffIn);
       historyLoaded = true;
     } catch (e) {
-      historyLoaded = true;
+      if (scope === guestScope()) historyLoaded = false;
     }
   }
   /* ── стафф: чаты гостей ── */
@@ -254,8 +276,8 @@ function openStaffChatThread(key) {
     } catch (e) {}
   }
   function setScActionsEnabled(enabled) {
-    $("#scInput").disabled = !enabled || scClosedView;
-    $("#scSend").disabled = !enabled || scClosedView;
+    $("#scInput").disabled = !enabled || scThreadClosed;
+    $("#scSend").disabled = !enabled || scThreadClosed;
     $("#scCloseThread").disabled = !enabled;
   }
 
@@ -265,6 +287,8 @@ function openStaffChatThread(key) {
     scLoadedKey = null;
     scLoadedSession = null;
     scActionPending = false;
+    scRefreshPending = null;
+    scThreadClosed = false;
     $("#scDialogWrap").hidden = true;
     $("#scDialog").innerHTML = "";
     $("#scInput").value = "";
@@ -285,6 +309,42 @@ function openStaffChatThread(key) {
       scLoadedSession === currentScSession() && $("#staffChatModal").classList.contains("show");
   }
 
+  function renderScMessages(messages, forceBottom) {
+    const host = $("#scDialog");
+    const nearBottom = host.scrollHeight - host.clientHeight - host.scrollTop <= 48;
+    const previousTop = host.scrollTop;
+    const html = messages.map(m =>
+      `<div class="msg ${m.who === "guest" ? "me" : m.who === "staff" ? "staff" : "bot"}" style="max-width:92%">${esc(m.text)}</div>`
+    ).join("");
+    if (host.innerHTML !== html) {
+      host.innerHTML = html;
+      host.scrollTop = forceBottom || nearBottom ? 1e6 : previousTop;
+    }
+  }
+
+  function applyScState(result) {
+    scThreadClosed = result.state ? result.state === 'closed' : scClosedView;
+    $("#scCloseThread").textContent = scThreadClosed ? "↺ Открыть чат" : "✓ Закрыть чат";
+  }
+
+  async function refreshScDialog() {
+    if (!canActOnScDialog() || scThreadClosed || scRefreshPending) return;
+    const key = scKey, revision = scDialogRevision, session = currentScSession();
+    const pending = { key, revision, session };
+    scRefreshPending = pending;
+    try {
+      const r = await api("/chat/dialog?key=" + encodeURIComponent(key));
+      if (!isCurrentScDialog(key, revision, session) || scActionPending) return;
+      renderScMessages(r.msgs, false);
+      applyScState(r);
+      setScActionsEnabled(true);
+    } catch (e) {
+      // A transient poll failure must not discard the current transcript or draft.
+    } finally {
+      if (scRefreshPending === pending) scRefreshPending = null;
+    }
+  }
+
   async function openScDialog() {
     if (!scKey) return;
     const key = scKey, revision = ++scDialogRevision, session = currentScSession();
@@ -292,6 +352,8 @@ function openStaffChatThread(key) {
     scLoadedKey = null;
     scLoadedSession = null;
     scActionPending = false;
+    scRefreshPending = null;
+    scThreadClosed = scClosedView;
     setScActionsEnabled(false);
     $("#scDialogWrap").hidden = false;
     $("#scDialog").innerHTML = '<div class="hmini">Загрузка обращения…</div>';
@@ -301,13 +363,8 @@ function openStaffChatThread(key) {
     try {
       const r = await api("/chat/dialog?key=" + encodeURIComponent(key));
       if (!isCurrentScDialog(key, revision, session)) return;
-      $("#scDialog").innerHTML = r.msgs
-        .map(
-          (m) =>
-            `<div class="msg ${m.who === "guest" ? "me" : m.who === "staff" ? "staff" : "bot"}" style="max-width:92%">${esc(m.text)}</div>`,
-        )
-        .join("");
-      $("#scDialog").scrollTop = 1e6;
+      renderScMessages(r.msgs, true);
+      applyScState(r);
       scLoadedKey = key;
       scLoadedSession = session;
       setScActionsEnabled(true);
@@ -322,7 +379,7 @@ function openStaffChatThread(key) {
     const input = $("#scInput");
     const draft = input.value;
     const t = draft.trim();
-    if (!t || scClosedView || !canActOnScDialog()) return;
+    if (!t || scThreadClosed || !canActOnScDialog()) return;
     const key = scKey, revision = scDialogRevision, session = currentScSession();
     scActionPending = true;
     setScActionsEnabled(false);
@@ -375,9 +432,12 @@ async function updateStaffBadge() {
   $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat($('#chatInput').value); });
   setInterval(async () => {
     if (document.visibilityState !== 'visible') return;
+    const scope = guestScope();
     try {
       const r = await (await fetch(API_BASE + '/api/chat/thread?key=' + encodeURIComponent(activeChatKey()) + '&after=' + lastChatId)).json();
+      if (scope !== guestScope()) return;
       for (const m of r.msgs) {
+        if (m.id <= lastChatId) continue;
         lastChatId = Math.max(lastChatId, m.id);
         if (m.who === 'staff') {
           addMsg('staff', m.text);
@@ -390,6 +450,7 @@ async function updateStaffBadge() {
           $('#chatFab').classList.toggle('live', staffIn);
         }
       }
+      if (r.state) applyChatSupportState(r.state);
     } catch (e) {}
   }, 7000);
   $('#chatFab').onclick = async () => {
@@ -435,7 +496,7 @@ async function updateStaffBadge() {
   $('#scCloseThread').onclick = async () => {
     if (!canActOnScDialog()) return;
     const key = scKey, revision = scDialogRevision, session = currentScSession();
-    const reopening = scClosedView;
+    const reopening = scThreadClosed;
     scActionPending = true;
     setScActionsEnabled(false);
     try {
@@ -471,12 +532,19 @@ async function updateStaffBadge() {
   });
   $('#scSend').onclick = scSend;
   $('#scInput').addEventListener('keydown', e => { if (e.key === 'Enter') scSend(); });
-  setInterval(() => { if (document.visibilityState === 'visible' && typeof window.updateStaffBadge === 'function') window.updateStaffBadge(); }, 10000);
+  setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    if ($("#staffChatModal").classList.contains("show")) {
+      await refreshScDialog();
+      if ($("#staffChatModal").classList.contains("show") && typeof window.loadScList === 'function') window.loadScList();
+    }
+    if (typeof window.updateStaffBadge === 'function') window.updateStaffBadge();
+  }, 10000);
 
   /* ── shim в window — контракт F1.3 ── */
   Object.assign(window, {
     addMsg, showTyping, hideTyping, renderChips, botReply, chatKey, sendChat,
-    showBadge, initChatPointer, loadHistory,
+    showBadge, initChatPointer, loadHistory, getChatSupportState, applyChatSupportState,
     openStaffChat, openStaffChatThread, closeStaffChat, loadScList, openScDialog, scSend, updateStaffBadge,
   });
     /* ── открыть конкретное обращение из кнопки в Telegram: ?chat=<key> ── */

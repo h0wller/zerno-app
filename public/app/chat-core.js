@@ -249,6 +249,8 @@
       foot.parentNode.insertBefore(bar, foot);
     }
     bar.innerHTML = "";
+    var state = window.getChatSupportState && window.getChatSupportState();
+    if (state === 'waiting' || state === 'human') return;
     var list = (CS.getChatCtx() === "delivery" ? CS.DHINTS : CS.CHINTS).slice();
     if (callAllowed && canCallStaff() && !(typeof staffIn !== "undefined" && staffIn)) {
       list.unshift(CS.CALL_HINT);
@@ -263,6 +265,8 @@
     });
     msgs.scrollTop = 1e6;
   }
+
+  window.refreshChatHints = showHints;
 
   /* ── addMsg: обёртка ── */
   window.addMsg = (function (_am) {
@@ -297,6 +301,7 @@
     if (!response.ok) throw new Error("Chat send rejected");
     var result = await response.json();
     if (!result || result.ok !== true) throw new Error("Chat send not acknowledged");
+    return result;
   }
 
   /* ── mySend ── */
@@ -323,8 +328,9 @@
     }
 
     pendingChatSends.add(attempt);
+    var result;
     try {
-      await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+      result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
     } catch (e) {
       if (isCurrent()) {
         // A lost response is ambiguous: do not automatically retry or promise delivery.
@@ -343,6 +349,8 @@
     var hw = msgs && msgs.querySelector(".hintsWrap");
     if (hw) hw.remove();
     window.addMsg("me", q);
+    var state = result.state || (confirmedHumanCall ? 'waiting' : null);
+    if (state && window.applyChatSupportState) window.applyChatSupportState(state);
 
     if (confirmedHumanCall) {
       callAllowed = false;
@@ -353,6 +361,12 @@
           : "Запрос на подключение принят. Ответ сотрудника кофейни появится здесь."
       );
       if (typeof window.updateStaffBadge === "function") window.updateStaffBadge();
+      showHints();
+      return;
+    }
+
+    if (state === 'waiting' || state === 'human' ||
+        ['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) {
       showHints();
       return;
     }
@@ -391,6 +405,7 @@
     }
 
     if (!isCurrent()) return;
+    if (['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
     // Случай 2: Гость написал белиберду (ответа в базе знаний нет)
     var isFallback = !a || /передаю человеку|Приняла!/i.test(a);
     if (isFallback) {
@@ -450,15 +465,21 @@
     return Math.round(m / 60) + " ч";
   }
 
+  var staffListRevision = 0;
   window.loadScList = async function () {
+    var revision = ++staffListRevision;
     try {
       var closedMode = !!window.scClosedView;
+      var filterCtx = window.__staffChatFilter || null;
+      var session = Number(window.__authSessionRevision) || 0;
       var r = await api("/chat/list" + (closedMode ? "?closed=1" : ""));
+      if (revision !== staffListRevision || session !== (Number(window.__authSessionRevision) || 0) ||
+          closedMode !== !!window.scClosedView || filterCtx !== (window.__staffChatFilter || null) ||
+          !document.getElementById("staffChatModal")?.classList.contains("show")) return;
       var btnClosed = document.getElementById("scShowClosed");
       if (btnClosed) {
         btnClosed.textContent = closedMode ? "← Активные чаты" : "Показать закрытые";
       }
-      var filterCtx = window.__staffChatFilter || null;
       var threads = (r.threads || []).filter(function (t) {
         var tCtx = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
         if (filterCtx === "coffee") return tCtx === "coffee";
@@ -467,7 +488,7 @@
       });
       var listEl = document.getElementById("scList");
       if (!listEl) return;
-      listEl.innerHTML =
+      var html =
         threads
           .map(function (t) {
             var tCtx = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
@@ -504,6 +525,7 @@
         '<div class="hmini">' +
           (closedMode ? "Закрытых чатов нет" : "Пока тихо") +
           "</div>";
+      if (listEl.innerHTML !== html) listEl.innerHTML = html;
     } catch (e) {
       console.error("[chat] loadScList error:", e);
     }
