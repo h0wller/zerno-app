@@ -41,6 +41,7 @@
       };
 
       $("#promoToggle").onclick = () => {
+        if (window.me?.role !== 'admin' || !window.USER_TOKEN) return;
         $("#promoModal").classList.add("show");
         syncOverlay();
         loadPromos();
@@ -55,7 +56,7 @@
       function syncBonusSave() { if (bonusButton) bonusButton.disabled = !bonusReady || bonusSaving; }
       syncBonusSave();
       async function loadBonuses() {
-        if (!bonusButton || bonusSaving) return;
+        if (!bonusButton || bonusSaving || window.me?.role !== 'admin' || !window.USER_TOKEN) return;
         const revision = ++bonusRevision, session = promoSession();
         bonusReady = false;
         syncBonusSave();
@@ -305,11 +306,20 @@ window.ztBus?.on('auth:user-changed', () => {
   lastPromoSession = promoSession();
   promoCreate = null;
   $('#pmCreate').disabled = false;
-  $('#pmCode').value = '';
+  // Hide and invalidate previous reads before resetting the administrative form.
+  // Pending operation UUIDs remain account-scoped in adminIntent.
+  closePromo();
+  for (const [id, value] of Object.entries({
+    pmCode: '', pmKind: 'stamp', pmValue: '1', pmDays: '0', pmMax: '0',
+    wpText: '', wpThreshold: '0', wpGift: '', wpUntil: '', pmName: '', bzDays: '30'
+  })) $('#' + id).value = value;
+  $('#wpPush').checked = false;
+  $('#pmOn').checked = false;
+  document.querySelectorAll('[data-bz]').forEach(el => { el.value = '0'; });
+  document.querySelectorAll('[data-bzf]').forEach(el => { el.checked = false; });
   guestPromo = null;
   $('#promoBtn').disabled = false;
   $('#promoInput').value = '';
-  closePromo();
 });
 window.closePromo = closePromo;
 window.loadWeekPromo = loadWeekPromo;
