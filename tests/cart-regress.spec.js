@@ -1059,3 +1059,45 @@ test('delivery catalog quantity stepper keeps a 44px hit cell at narrow mobile w
     expect(geometry.points.every((point) => point.intended), JSON.stringify({ viewport, geometry })).toBe(true);
   }
 });
+
+for (const dismissal of ['backdrop', 'Escape']) {
+  test(`cart dismissal via ${dismissal} clears shared overlay for a guest before onboarding`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      localStorage.setItem('zt_inst_hide', '1');
+      localStorage.setItem('zt_ios_hide', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.goto('/?brand=delivery');
+    const card = page.locator('#deliveryGrid .card:not(.skeleton-card)').first();
+    await expect(card).toBeVisible();
+    await card.locator('.opts label.opt-btn').first().click();
+    await card.locator('button', { hasText: 'Добавить' }).first().click();
+    await page.locator('#cartFab').click();
+    const cart = page.locator('#cartPanel');
+    const overlay = page.locator('#overlay');
+    await expect(cart).toHaveClass(/open/);
+    await expect(overlay).toHaveClass(/show/);
+    // Model a guest who has not completed onboarding, without the boot-time auth prompt.
+    await page.evaluate(() => { window.onboarded = false; window.me = null; });
+    await testInfo.attach('guest-cart-before-dismissal', {
+      body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png'
+    });
+    if (dismissal === 'Escape') {
+      await page.keyboard.press('Escape');
+    } else {
+      await page.mouse.click(10, 10);
+    }
+    await testInfo.attach('guest-cart-after-dismissal', {
+      body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png'
+    });
+    await expect(cart).not.toHaveClass(/open/);
+    await expect(page.locator('body')).not.toHaveClass(/cart-open/);
+    await expect(overlay).not.toHaveClass(/show/);
+    await expect(overlay).toHaveCSS('pointer-events', 'none');
+    await expect(overlay).toHaveCSS('visibility', 'hidden');
+    await expect(overlay).toHaveCSS('opacity', '0');
+    await expect(page.locator('#cartFab')).toBeVisible();
+  });
+}
