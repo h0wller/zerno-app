@@ -129,7 +129,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `core/overlay-core.js` | `syncOverlay` (модалки/шторки/корзина), popstate/Escape/клик по оверлею; TgUx (MainButton, BackButton, haptics); Telegram BackButton/popstate закрывают верхний слой через контракт DOM-владельца | `window.syncOverlay`, `window.TgUx` |
+| `core/overlay-core.js` | `syncOverlay` (модалки/шторки/корзина), popstate/Escape/клик по оверлею; TgUx (MainButton, BackButton, haptics); Telegram BackButton/popstate/общий backdrop/необработанный Escape закрывают верхний слой через контракт DOM-владельца | `window.syncOverlay`, `window.TgUx` |
 | `core/panel.js` | Единая шторка профиля `#panel`, фокус возврата и действия «Назад»; старый вызов `openPanel('bonus')` открывает тот же профиль | `window.openPanel`, `window.closePanel`, `window.setTab` |
 | `core/swipe.js` | iOS-свайп закрытия `#panel`; отмена жеста очищает временные transform/opacity | — |
 | `ui/category-rail.js` | Runtime lifecycle category rail: очищает legacy inline sticky geometry на mobile/compact-landscape, сохраняет desktop alignment, синхронно управляет временным fade primary rail и видимого `#cartFab` при обычном scroll, исключает fade на время любого программного скролла (возврат наверх, смена категории) и публикует viewport predicate для horizontal rail. Не владеет DOM категорий, selected state или корзиной | `window.alignRailWithCard`, `window.usesHorizontalCategoryRailViewport`, `window.scrollToTopWithoutRailFade`, `window.scrollToWithoutRailFade` |

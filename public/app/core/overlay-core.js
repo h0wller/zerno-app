@@ -89,37 +89,15 @@ addEventListener("popstate", () => {
 });
 
 $("#overlay").onclick = () => {
-  closePanel();
-  closeEditor();
-  closePin();
-  closeSetPin();
-  closeQRFull();
-  closePromo();
-  closeDash();
-  const cartPanel = document.getElementById("cartPanel");
-  if (cartPanel) cartPanel.classList.remove("open");
-  if (onboarded || me) closeAuth();
+  window.TgUx.closeTop({ preserveUnonboardedAuth: true });
 };
 
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    closePanel();
-    closeEditor();
-    closePin();
-    closeSetPin();
-    closeQRFull();
-    closePromo();
-    closeDash();
-    const staffChatModal = document.getElementById("staffChatModal");
-    if (staffChatModal && staffChatModal.classList.contains("show") &&
-        typeof window.closeStaffChat === "function") {
-      window.closeStaffChat();
-    }
-    $("#chatPanel").classList.remove("open");
-    const cartPanel = document.getElementById("cartPanel");
-    if (cartPanel) cartPanel.classList.remove("open");
-    if (onboarded || me) closeAuth();
-  }
+  // Document-level owners may already have consumed Escape (settings confirmation,
+  // authentication, order history or address sheet). Native dialogs handle cancel
+  // themselves; a single keypress must not dismiss an underlying surface too.
+  if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+  window.TgUx.closeTop();
 });
 
 window.syncOverlay = syncOverlay;
@@ -270,7 +248,7 @@ function ensureTgEnvironment() {
     }
   }
 
-  function closeTop() {
+  function closeTop({ preserveUnonboardedAuth = false } = {}) {
     haptic("light");
 
     // Native dialogs are in the browser's top layer, above CSS z-index.
@@ -297,6 +275,7 @@ function ensureTgEnvironment() {
       if (z >= topZ) { top = modal; topZ = z; }
     }
     if (top) {
+      if (top.id === "authModal" && preserveUnonboardedAuth && !window.onboarded && !window.me) return;
       const closeById = {
         authModal: window.closeAuth,
         emModal: window.closeEditor,
