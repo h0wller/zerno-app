@@ -25,6 +25,10 @@ import { createOrderReviewRequest } from '../domain/order-reviews.js';
 
 
 const ordersRouter = Router();
+const ACTIVE_QUEUE_PAGE_SIZE = 50;
+const MAX_GUEST_ACTIVE_ORDERS = 20;
+const MAX_STAFF_ACTIVE_ORDERS = 100;
+const MAX_LINE_MODIFIERS = 20;
 
 /* ── конфиг доставки ── */
 const DELIVERY = {
@@ -345,6 +349,9 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     let modsSum = 0;
 
     if (Array.isArray(li.modifiers)) {
+      if (li.modifiers.length > MAX_LINE_MODIFIERS) {
+        return res.status(400).json({ error: 'Не более 20 добавок на одну позицию заказа' });
+      }
       for (const mod of li.modifiers) {
         if (!mod || !mod.id) continue;
         const modProd = db.prepare("SELECT * FROM menu WHERE id=? AND section='delivery' AND is_on=1").get(String(mod.id));
@@ -449,6 +456,13 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       }
     }
 
+    // Check inside the same immediate transaction as order creation, after replay lookup.
+    const activeLimit = byStaff ? MAX_STAFF_ACTIVE_ORDERS : MAX_GUEST_ACTIVE_ORDERS;
+    if (db.prepare("SELECT 1 FROM orders WHERE cid=? AND status NOT IN ('done','cancel') LIMIT 1 OFFSET ?")
+      .get(req.user.id, activeLimit - 1)) {
+      return { status: 409, code: 'ACTIVE_ORDER_LIMIT', error: 'Достигнут лимит активных заказов. Дождитесь завершения предыдущих или обратитесь в поддержку.' };
+    }
+
     let promoCode = '';
     let promoDiscount = 0;
     let orderFee = fee;
@@ -527,7 +541,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     return { created: true, order: o };
   }).immediate();
 
-  if (creation.status) return res.status(creation.status).json({ error: creation.error });
+  if (creation.status) return res.status(creation.status).json({ error: creation.error, ...(creation.code ? { code: creation.code } : {}) });
   if (creation.conflict) {
     return res.status(409).json({
       error: 'Предыдущая попытка с этим ключом уже создала заказ с другими данными. Проверьте его перед новым оформлением.',
@@ -567,17 +581,29 @@ ordersRouter.get('/api/orders', dispatchGuard, (req, res) => {
   const st = req.query.status;
   // ?staff=1 — только «свои» (заказы сотрудников), ?staff=0 — только гостевые, без параметра — все.
   const staffSql = req.query.staff === '1' ? ' AND by_staff=1' : req.query.staff === '0' ? ' AND by_staff=0' : '';
-  // Active work must never disappear because of its age or a newer order.
-  // Keep the legacy bounded recent view and explicit terminal-status views.
+  // Active work is never cut off by age, but each response is bounded.
+  // An optional ID tie-breaker also handles historical equal order numbers.
   const hideTerminal = !st && (!req.query.done || req.query.done === '1');
-  const terminalLimit = st === 'done' || st === 'cancel' ? ' LIMIT 50' : '';
+  const paged = hideTerminal || Boolean(st && st !== 'done' && st !== 'cancel');
+  const { beforeNo, beforeId } = req.query;
+  if ((beforeNo !== undefined && (typeof beforeNo !== 'string' || !/^[1-9][0-9]*$/.test(beforeNo) || !Number.isSafeInteger(Number(beforeNo)))) ||
+      (beforeId !== undefined && (beforeNo === undefined || typeof beforeId !== 'string' || !beforeId || beforeId.length > 128)) ||
+      (!paged && (beforeNo !== undefined || beforeId !== undefined))) {
+    return res.status(400).json({ error: 'Некорректный курсор очереди заказов' });
+  }
+  const cursorSql = beforeNo === undefined ? '' : beforeId === undefined ? ' AND no < ?' : ' AND (no, id) < (?, ?)';
+  const cursorArgs = beforeNo === undefined ? [] : beforeId === undefined ? [Number(beforeNo)] : [Number(beforeNo), beforeId];
+  const limit = paged ? ACTIVE_QUEUE_PAGE_SIZE + 1 : ACTIVE_QUEUE_PAGE_SIZE;
   const rows = st
-    ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql} ORDER BY no DESC${terminalLimit}`).all(st)
+    ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(st, ...cursorArgs, limit)
     : hideTerminal
-      ? db.prepare(`SELECT * FROM orders WHERE status NOT IN ('done', 'cancel')${staffSql} ORDER BY no DESC`).all()
-      : db.prepare(`SELECT * FROM orders WHERE created>?${staffSql} ORDER BY no DESC LIMIT 50`)
-        .all(new Date(Date.now() - 3 * 86400000).toISOString());
-  res.json({ orders: rows.map(o => ({ ...o, items: JSON.parse(o.items || '[]'), gifts: JSON.parse(o.gifts || '[]') })) });
+      ? db.prepare(`SELECT * FROM orders WHERE status NOT IN ('done','cancel')${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(...cursorArgs, limit)
+      : db.prepare(`SELECT * FROM orders WHERE created>?${staffSql} ORDER BY no DESC, id DESC LIMIT ?`)
+        .all(new Date(Date.now() - 3 * 86400000).toISOString(), limit);
+  const hasMore = paged && rows.length > ACTIVE_QUEUE_PAGE_SIZE;
+  const page = rows.slice(0, ACTIVE_QUEUE_PAGE_SIZE);
+  const last = hasMore ? page.at(-1) : null;
+  res.json({ orders: page.map(orderFromRow), nextBeforeNo: last?.no ?? null, nextBeforeId: last?.id ?? null });
 });
 
 ordersRouter.get('/api/orders/history', dispatchGuard, (req, res) => {

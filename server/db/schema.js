@@ -209,6 +209,9 @@ CREATE TABLE IF NOT EXISTS fcm(
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_orders_cid ON orders(cid);
+    CREATE INDEX IF NOT EXISTS idx_orders_active_no ON orders(no DESC, id DESC) WHERE status NOT IN ('done','cancel');
+    CREATE INDEX IF NOT EXISTS idx_orders_active_cid ON orders(cid) WHERE status NOT IN ('done','cancel');
+    CREATE INDEX IF NOT EXISTS idx_orders_status_no ON orders(status, no DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created);
     CREATE INDEX IF NOT EXISTS idx_orders_history_created ON orders(created, no DESC) WHERE status IN ('done', 'cancel');
     CREATE INDEX IF NOT EXISTS idx_orders_history_no ON orders(no DESC) WHERE status IN ('done', 'cancel');
