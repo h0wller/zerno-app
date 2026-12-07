@@ -253,7 +253,7 @@ function rerenderDispatchVisuals() {
   const host = document.getElementById('ordersList');
   if (host) {
     host.innerHTML = lastRenderedOrders.map(order => orderCard(order)).join('') ||
-      '<div class="hmini">Заказов за последние 3 дня нет</div>';
+      '<div class="hmini">Активных заказов нет</div>';
   }
 }
 
@@ -442,7 +442,7 @@ async function renderOrders(silent) {
     processNewOrderSignals(list);
     processOverdueSignals(list);
     renderDispatchAttention(list);
-    $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
+    $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Активных заказов нет</div>';
   } catch (e) {
     if (revision === ordersRenderRevision && !silent) toast(e.message, '⚠️');
   }

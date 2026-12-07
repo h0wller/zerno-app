@@ -1381,7 +1381,12 @@ function renderCartBase() {
     return true;
   }
 
-  async function resolveCheckoutInput() {
+  function checkoutSessionKey() {
+    return JSON.stringify([Number(window.__authSessionRevision) || 0,
+      window.USER_TOKEN || localStorage.getItem('zt_user'), window.me?.id ?? null]);
+  }
+
+  async function resolveCheckoutInput(sessionKey) {
     var method = (document.getElementById("checkoutMethod") || {}).value || "delivery";
     var addressState = window.CheckoutValidation.resolveAddress(method);
     if (!addressState.ok) {
@@ -1391,6 +1396,7 @@ function renderCartBase() {
     }
 
     var slotState = await window.CheckoutValidation.resolveSlot();
+    if (sessionKey !== checkoutSessionKey()) return null;
     if (!slotState.ok) {
       if (slotState.field) window.CheckoutValidation.flagField(slotState.field);
       toast(slotState.message, slotState.icon);
@@ -1571,17 +1577,22 @@ function renderCartBase() {
 
       // Acquire the lock synchronously, before async address/time validation starts.
       checkoutInProgress = true;
+      var sessionKey = checkoutSessionKey();
       var originalHtml = showCheckoutProgress(checkBtn, "Проверяем данные...");
       try {
-        var checkoutInput = await resolveCheckoutInput();
-        if (!checkoutInput) return;
+        var checkoutInput = await resolveCheckoutInput(sessionKey);
+        if (!checkoutInput || sessionKey !== checkoutSessionKey()) return;
 
         var body = buildCheckoutRequest(checkoutInput);
         checkBtn.innerHTML = '<span>⏳ Оформляем заказ...</span>';
         var result = await api("/orders", { method: "POST", body: body });
+        // The server may have committed the original customer's order. Keep that
+        // customer's pending key for reconciliation on their next checkout; never
+        // clear the new customer's cart, draft or key, or expose the old order.
+        if (sessionKey !== checkoutSessionKey()) return;
         completeCheckoutSuccess(result, checkoutInput);
       } catch (error) {
-        handleCheckoutFailure(error);
+        if (sessionKey === checkoutSessionKey()) handleCheckoutFailure(error);
       } finally {
         checkoutInProgress = false;
         // Validation failure, API error and success all release the same lock.

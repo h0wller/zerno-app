@@ -427,11 +427,11 @@ export function checkAuditSentinels({ openapi, sources }) {
   const botlogOperation = openapi.paths?.['/api/chat/botlog']?.post;
   addSentinel(diagnostics, 'C-15', 'docs/openapi.yaml', 'POST', '/api/chat/botlog', {
     has200: true,
-    has409: false,
+    humanSupportConflict: true,
     documentsAutomaticThreadCreation: true,
   }, {
     has200: Boolean(botlogOperation?.responses?.['200']),
-    has409: Boolean(botlogOperation?.responses?.['409']),
+    humanSupportConflict: /ожидает сотрудника или ведётся сотрудником/i.test(botlogOperation?.responses?.['409']?.description || ''),
     documentsAutomaticThreadCreation: /(?:автоматически\s+)?созда[её]т метаданные треда(?: автоматически)?/i.test(botlogOperation?.description || ''),
   });
 

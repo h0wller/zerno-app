@@ -1059,3 +1059,57 @@ test('empty latest-order refresh keeps the following profile section anchored', 
     expect(Math.abs(after.nextY - before.nextY), 'content after the latest-order slot does not move').toBeLessThanOrEqual(1);
     expect(Math.abs(after.hostHeight - before.hostHeight), 'latest-order slot retains its reserved height').toBeLessThanOrEqual(1);
   });
+
+test.describe('exact Telegram order routes', () => {
+  test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  const guest = { id: 'profile-link-test', name: 'Тестовый гость', phone: '+7 900 000-00-01', role: 'guest', verified: 1, cups: 0, stamps: 0, free: 0, history: [] };
+  const latest = { ...orderFixture, id: 'newest', no: 123, status: 'way' };
+  const older = { ...orderFixture, id: 'old-order', no: 12, status: 'done' };
+  async function prepareLink(page, customer, url, loggedIn = true) {
+    await page.addInitScript(active => {
+      localStorage.setItem('zt_onb', '1');
+      localStorage.setItem('zt_inst_hide', '1');
+      sessionStorage.setItem('splashDone', '1');
+      if (active) localStorage.setItem('zt_user', 'order-link-token');
+    }, loggedIn);
+    await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
+    await page.route('**/api/orders/mine**', route => {
+      const no = new URL(route.request().url()).searchParams.get('no');
+      return route.fulfill({ json: { orders: no ? (no === '12' ? [older] : []) : [latest] } });
+    });
+    await page.goto(url);
+  }
+  test('old exact number opens its own details, not a prefix-matching recent order', async ({ page }) => {
+    await prepareLink(page, guest, '/?brand=delivery&tab=orders&no=12');
+    await expect(page.locator('#orderTrackModal.show')).toContainText('12');
+    await expect(page.locator('#orderTrackModal.show')).not.toContainText('123');
+  });
+  test('missing order never highlights a different order', async ({ page }) => {
+    await prepareLink(page, guest, '/?brand=delivery&tab=orders&no=999');
+    await expect(page.locator('#toasts')).toContainText('Заказ не найден');
+    await expect(page.locator('#myOrders .flash')).toHaveCount(0);
+    await expect(page.locator('#orderTrackModal.show')).toHaveCount(0);
+  });
+  test('pending order link survives login', async ({ page }) => {
+    await prepareLink(page, guest, '/?brand=delivery&tab=orders&no=12', false);
+    await expect(page.locator('#authModal.show')).toBeVisible();
+    await page.evaluate(customer => {
+      window.setUser(null, null);
+      window.setUser('order-link-token', customer);
+      window.closeAuth?.();
+    }, guest);
+    await expect(page.locator('#orderTrackModal.show')).toContainText('12');
+  });
+  test('staff order link opens dispatch mode for an authorized dispatcher', async ({ page }) => {
+    await page.route('**/api/orders', route => route.fulfill({ json: { orders: [] } }));
+    await prepareLink(page, { ...guest, role: 'dispatch' }, '/?brand=delivery&tab=staff_orders');
+    await expect.poll(() => page.evaluate(() => window.mode)).toBe('orders');
+    await expect(page.locator('#ordersView')).toBeVisible();
+  });
+  test('staff order link does not grant guest access to dispatcher mode', async ({ page }) => {
+    await prepareLink(page, guest, '/?brand=delivery&tab=staff_orders');
+    await expect(page.locator('#toasts')).toContainText('Доступно только сотрудникам');
+    await expect.poll(() => page.evaluate(() => window.mode)).not.toBe('orders');
+    await expect(page.locator('#ordersView')).toBeHidden();
+  });
+});

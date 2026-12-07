@@ -13,7 +13,7 @@ process.env.TELEGRAM_BOT_TOKEN = 'integration-order-html-token';
 const { initDatabase } = await import('../../server/db/index.js');
 initDatabase();
 const { escapeTelegramHtml } = await import('../../server/services/telegram.js');
-const { buildOrderStaffText, buildOrderCustomerText } = await import('../../server/routes/orders.js');
+const { buildOrderStaffText, buildOrderCustomerText, buildOrderStatusNotification, buildStaffOrderKeyboard } = await import('../../server/routes/orders.js');
 const { sendPush } = await import('../../server/services/push.js');
 const { db } = await import('../../server/db/connection.js');
 
@@ -127,3 +127,31 @@ test('sendPush uses the escaped Telegram body while accepting a separate plain p
   }
 });
 
+
+test('receipt describes an unconfirmed order and does not promise cooking or an invented pickup ETA', () => {
+  const receipt = buildOrderCustomerText({ ...hostileOrder, is_preorder: 0, method: 'pickup', slot: 'asap', status: 'new' });
+  assert.match(receipt, /Заказ #73 оформлен/);
+  assert.match(receipt, /ожидает подтверждения/i);
+  assert.doesNotMatch(receipt, /уже передали|Доставка: ~45 мин|Заказ #73 принят/);
+  const delivery = buildOrderCustomerText({ ...hostileOrder, is_preorder: 0, slot: 'asap', status: 'new' });
+  assert.match(delivery, /ожидает подтверждения/i);
+  assert.doesNotMatch(delivery, /~45 мин/);
+});
+
+test('completed order retains Telegram receipt and reorder link independently of queued review', () => {
+  const order = { ...hostileOrder, id: 'order-73', status: 'done' };
+  const queued = buildOrderStatusNotification(order, 'queued', 'https://example.test');
+  assert.notEqual(queued.notification.skipTelegram, true);
+  assert.match(queued.notification.text, /Заказ #73 выполнен/);
+  assert.equal(queued.keyboard.inline_keyboard.length, 1);
+  assert.equal(new URL(queued.keyboard.inline_keyboard[0][0].web_app.url).searchParams.get('reorder'), order.id);
+  const skipped = buildOrderStatusNotification(order, 'skipped_unlinked', 'https://example.test');
+  assert.notEqual(skipped.notification.skipTelegram, true);
+  assert.equal(skipped.keyboard.inline_keyboard.length, 2);
+  assert.equal(new URL(skipped.keyboard.inline_keyboard[1][0].web_app.url).searchParams.get('tab'), 'review');
+});
+
+test('staff order notification opens a role-aware staff route, not guest history', () => {
+  const keyboard = buildStaffOrderKeyboard('https://example.test');
+  assert.equal(new URL(keyboard.inline_keyboard[0][0].web_app.url).searchParams.get('tab'), 'staff_orders');
+});

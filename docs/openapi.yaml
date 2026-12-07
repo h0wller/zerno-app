@@ -1117,7 +1117,7 @@ paths:
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
-      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает активные заказы за последние три дня; done/cancel исключены для обычных заказов и предзаказов. При status возвращает до 50 совпадений без ограничения по дате.'
+      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает все активные заказы независимо от возраста и количества; done/cancel исключены для обычных заказов и предзаказов. При активном status возвращает все совпадения; при done/cancel — до 50 без ограничения по дате. done=0 без status сохраняет старую выдачу до 50 заказов за последние три дня.'
       security: [{ BearerAuth: [] }]
       parameters:
         - in: query
@@ -1130,7 +1130,7 @@ paths:
           schema: { type: string, enum: ['0', '1'] }
         - in: query
           name: done
-          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 — не скрывает.'
+          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 без status — старая выдача до 50 последних заказов за три дня, включая терминальные.'
           schema: { type: string, enum: ['0', '1'] }
       responses:
         '200':
@@ -1202,9 +1202,18 @@ paths:
     get:
       tags: [Orders]
       summary: История заказов текущего пользователя
+      description: 'Без фильтра — 20 последних заказов. Укажите только один фильтр no или id для точного поиска независимо от возраста заказа. Для отсутствующего или чужого заказа возвращает пустой массив.'
       security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: no
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        - in: query
+          name: id
+          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
-        '200': { description: OK }
+        '200': { description: Массив orders }
+        '400': { description: Некорректный или неоднозначный фильтр }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -1409,7 +1418,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Сообщение сохранено }
+        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed, messageId: целочисленный ID' }
         '400':
           description: 'Некорректный ключ, контекст или текст'
           content:
@@ -1438,7 +1447,7 @@ paths:
           name: after
           schema: { type: integer, minimum: 0, default: 0 }
       responses:
-        '200': { description: 'Массив msgs (пустой, пока тред не создан)' }
+        '200': { description: 'Массив msgs и state (bot/waiting/human/closed) существующего треда; до создания только пустой msgs' }
         '400': { description: Некорректный ключ или курсор }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1467,7 +1476,8 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Сообщение бота сохранено; метаданные треда созданы или обновлены }
+        '200': { description: 'Сообщение бота сохранено; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
+        '409': { description: Чат ожидает сотрудника или ведётся сотрудником }
         '400':
           description: Некорректный ключ или текст
           content:
@@ -1483,6 +1493,7 @@ paths:
     get:
       tags: [Chat]
       summary: Список обращений сотрудника (chatGuard)
+      description: Все активные обращения в доступных брендах без лимита количества; closed=1 возвращает до 50 последних закрытых обращений после фильтрации по роли и бренду.
       security: [{ BearerAuth: [] }]
       x-authorization:
         guard: chatGuard
@@ -1517,8 +1528,12 @@ paths:
           name: key
           required: true
           schema: { type: string, minLength: 1, maxLength: 80 }
+        - in: query
+          name: observe
+          description: Фоновое обновление без подключения сотрудника к новому обращению.
+          schema: { type: string, enum: ['1'] }
       responses:
-        '200': { description: Массив msgs }
+        '200': { description: 'Массив msgs и state; чтение закрытого чата не подключает сотрудника' }
         '400': { description: Некорректный ключ треда }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1553,6 +1568,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '409': { description: Чат закрыт; сначала переоткройте }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/close:
     post:

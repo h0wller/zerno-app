@@ -472,3 +472,126 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
     ]
   );
 });
+
+test('human support lifecycle is authoritative, archive reads are inert and close is idempotent', async () => {
+  const owner = await register('Lifecycle Guest', 81);
+  const staff = await register('Lifecycle Dispatcher', 82);
+  const activation = await api('POST', '/api/auth/activate', {
+    token: staff.token, body: { code: 'integration-chat-dispatch-secret-2026' }
+  });
+  assert.equal(activation.status, 200);
+  const key = owner.customer.id + ':d';
+  const send = (text, human = 0) => api('POST', '/api/chat/send', {
+    token: owner.token, body: { key, text, human, ctx: 'delivery' }
+  });
+  const thread = () => api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
+  const dialog = (observe = false) => api('GET', '/api/chat/dialog?key=' + encodeURIComponent(key) + (observe ? '&observe=1' : ''), { token: staff.token });
+  const action = (name, body = {}) => api('POST', '/api/chat/' + name, { token: staff.token, body: { key, ...body } });
+  const botlog = () => api('POST', '/api/chat/botlog', { token: owner.token, body: { key, text: 'Bot response' } });
+
+  assert.equal((await send('First question')).json.state, 'bot');
+  assert.equal((await send('Call staff', 1)).json.state, 'waiting');
+  assert.equal((await thread()).json.state, 'waiting');
+  assert.equal((await botlog()).status, 409);
+  assert.equal((await dialog(true)).json.state, 'waiting', 'background refresh must not connect a staff member');
+  assert.equal((await dialog()).json.state, 'human');
+  assert.equal((await dialog()).json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
+  assert.equal((await send('Follow-up question')).json.state, 'human');
+  assert.equal((await botlog()).status, 409);
+  assert.equal((await action('reply', { text: 'Human response' })).status, 200);
+  assert.equal((await action('close')).status, 200);
+  assert.equal((await action('close')).status, 200);
+  const closed = await dialog();
+  assert.equal(closed.json.state, 'closed');
+  assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('Чат закрыт')).length, 1);
+  assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
+  assert.equal((await action('reply', { text: 'Invalid closed reply' })).status, 409);
+  assert.equal((await thread()).json.state, 'closed');
+  assert.equal((await action('open')).status, 200);
+  assert.equal((await action('open')).status, 200);
+  const reopened = await thread();
+  assert.equal(reopened.json.state, 'human');
+  assert.equal(reopened.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 2);
+  assert.equal((await action('close')).status, 200);
+  assert.equal((await send('Another bot question')).json.state, 'bot');
+  assert.equal((await dialog(true)).json.state, 'bot', 'an old staff poll must not reopen a new bot-only conversation');
+  assert.equal((await botlog()).status, 200);
+});
+
+test('guest and bot acknowledgements identify the exact persisted messages', async () => {
+  const owner = await register('History Guest', 83);
+  const key = owner.customer.id + ':c';
+  const sent = await api('POST', '/api/chat/send', {
+    token: owner.token, body: { key, text: 'History question', ctx: 'coffee', human: 0 }
+  });
+  assert.equal(sent.status, 200);
+  assert.ok(Number.isSafeInteger(sent.json.messageId) && sent.json.messageId > 0);
+  const bot = await api('POST', '/api/chat/botlog', {
+    token: owner.token, body: { key, text: 'Persisted answer' }
+  });
+  assert.equal(bot.status, 200);
+  assert.ok(Number.isSafeInteger(bot.json.messageId) && bot.json.messageId > sent.json.messageId);
+  const history = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.msgs.map(m => [m.id, m.who, m.text]), [
+    [sent.json.messageId, 'guest', 'History question'], [bot.json.messageId, 'bot', 'Persisted answer']
+  ]);
+});
+
+
+test('staff queues cannot lose waiting conversations to other brands, bot traffic or newer active threads', async () => {
+  const dispatcher = await register('Queue Dispatch', 71);
+  const cashier = await register('Queue Cashier', 72);
+  const admin = await register('Queue Admin', 73);
+  for (const [user, role] of [[dispatcher, 'dispatch'], [cashier, 'cashier'], [admin, 'admin']]) {
+    const activated = await api('POST', '/api/auth/activate', {
+      token: user.token, body: { code: 'integration-chat-' + role + '-secret-2026' }
+    });
+    assert.equal(activated.status, 200, JSON.stringify(activated.json));
+  }
+
+  const db = new Database(dbPath);
+  const deliveryKeys = [], coffeeKeys = [], archiveKeys = [];
+  const stamp = '2026-11-01T10:00:00.000Z';
+  const seed = (index, ctx, human, closed = 0, connected = 0) => {
+    const key = 'u' + (0xff00000000 + index).toString(16) + (ctx === 'delivery' ? ':d' : ':c');
+    db.prepare('INSERT INTO chat_meta(key,closed,staff_in,ctx) VALUES(?,?,?,?)').run(key, closed, connected, ctx);
+    db.prepare("INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,'guest','queue test',?,?,0)").run(key, stamp, human);
+    return key;
+  };
+  try {
+    db.transaction(() => {
+      for (let i = 0; i < 55; i++) deliveryKeys.push(seed(i, 'delivery', 1));
+      deliveryKeys.push(seed(56, 'delivery', 0, 0, 1));
+      coffeeKeys.push(seed(100, 'coffee', 1));
+      archiveKeys.push(seed(101, 'delivery', 0, 1));
+      for (let i = 0; i < 60; i++) seed(200 + i, 'coffee', 0);
+      for (let i = 0; i < 60; i++) seed(300 + i, 'coffee', 0, 1);
+    })();
+    const delivery = await api('GET', '/api/chat/list', { token: dispatcher.token });
+    assert.equal(delivery.status, 200);
+    const listed = new Set(delivery.json.threads.map(t => t.key));
+    assert.ok(deliveryKeys.every(key => listed.has(key)));
+    assert.ok(delivery.json.threads.every(t => t.ctx === 'delivery'));
+    assert.ok(!listed.has(archiveKeys[0]));
+
+    const coffee = await api('GET', '/api/chat/list', { token: cashier.token });
+    assert.equal(coffee.status, 200);
+    assert.ok(coffee.json.threads.some(t => t.key === coffeeKeys[0]));
+    assert.ok(coffee.json.threads.every(t => t.ctx === 'coffee'));
+
+    const all = await api('GET', '/api/chat/list', { token: admin.token });
+    assert.equal(all.status, 200);
+    assert.ok([...deliveryKeys, ...coffeeKeys].every(key => all.json.threads.some(t => t.key === key)));
+
+    const archive = await api('GET', '/api/chat/list?closed=1', { token: dispatcher.token });
+    assert.equal(archive.status, 200);
+    assert.ok(archive.json.threads.some(t => t.key === archiveKeys[0]));
+    assert.ok(archive.json.threads.every(t => t.ctx === 'delivery'));
+    const coffeeArchive = await api('GET', '/api/chat/list?closed=1', { token: cashier.token });
+    assert.equal(coffeeArchive.status, 200);
+    assert.equal(coffeeArchive.json.threads.length, 50);
+  } finally {
+    db.close();
+  }
+});

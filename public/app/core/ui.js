@@ -16,11 +16,13 @@
 
     const token = (typeof USER_TOKEN !== 'undefined' && USER_TOKEN) || localStorage.getItem('zt_user');
 
-    const headers = {
+    const sessionRevision = Number(window.__authSessionRevision) || 0;
+    const headers = new Headers({
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
-      ...(opts.headers || {})
-    };
+      ...(token ? { Authorization: 'Bearer ' + token } : {})
+    });
+    new Headers(opts.headers || {}).forEach((value, key) => headers.set(key, value));
+    const requestAuthorization = headers.get('authorization');
 
     const controller = new AbortController();
     const externalSignal = opts.signal;
@@ -60,7 +62,12 @@
       if (externalSignal) externalSignal.removeEventListener('abort', abortFromCaller);
     }
 
-    if (res.status === 401) {
+    // An expired request (or an explicit alternate bearer) must never log out
+    // a newer session. Compare both the token and the monotonic revision.
+    const currentToken = window.USER_TOKEN || localStorage.getItem('zt_user');
+    const currentAuthorization = currentToken ? 'Bearer ' + currentToken : null;
+    if (res.status === 401 && (Number(window.__authSessionRevision) || 0) === sessionRevision &&
+        token === currentToken && requestAuthorization === currentAuthorization) {
       window.__ztAuthDead = true;
       if (typeof window.setUser === 'function') {
         window.setUser(null, null);
@@ -166,7 +173,7 @@
     // A caller-owned AbortSignal must never cancel another consumer's shared GET.
     if (m !== 'GET' || (opts && (opts.headers || opts.signal))) return orig.apply(this, arguments);
     var token = (typeof USER_TOKEN !== 'undefined' && USER_TOKEN) || localStorage.getItem('zt_user') || '';
-    var k = String(token) + '|' + String(path);
+    var k = String(Number(window.__authSessionRevision) || 0) + '|' + String(token) + '|' + String(path);
     if (inflight[k]) return inflight[k];
     var p = orig.apply(this, arguments);
     p.then(function () { delete inflight[k]; }, function () { delete inflight[k]; });

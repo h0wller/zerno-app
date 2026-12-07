@@ -225,6 +225,7 @@
      2) когда гость написал непонятный боту текст (fallback)
      После подтверждённого нажатия кнопка пропадает до следующего такого вызова. */
   var callAllowed = false;
+  var pendingChatSends = new Set();
 
   /* An anonymous capability can send messages but cannot request staff escalation. */
   function canCallStaff() {
@@ -248,6 +249,8 @@
       foot.parentNode.insertBefore(bar, foot);
     }
     bar.innerHTML = "";
+    var state = window.getChatSupportState && window.getChatSupportState();
+    if (state === 'waiting' || state === 'human') return;
     var list = (CS.getChatCtx() === "delivery" ? CS.DHINTS : CS.CHINTS).slice();
     if (callAllowed && canCallStaff() && !(typeof staffIn !== "undefined" && staffIn)) {
       list.unshift(CS.CALL_HINT);
@@ -262,6 +265,8 @@
     });
     msgs.scrollTop = 1e6;
   }
+
+  window.refreshChatHints = showHints;
 
   /* ── addMsg: обёртка ── */
   window.addMsg = (function (_am) {
@@ -282,34 +287,66 @@
     };
   })(window.addMsg);
 
-  async function sendToChatApi(textVal, humanFlag, ctxVal) {
+  async function sendToChatApi(key, textVal, humanFlag, ctxVal) {
+    var response = await fetch(API_BASE + "/api/chat/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: key,
+        text: textVal,
+        human: humanFlag ? 1 : 0,
+        ctx: ctxVal,
+      }),
+    });
+    if (!response.ok) throw new Error("Chat send rejected");
+    var result = await response.json();
+    if (!result || result.ok !== true) throw new Error("Chat send not acknowledged");
+    return result;
+  }
+
+  // A local answer is displayed as history only after it has been stored.
+  // The server rejects a late bot response if a human handoff has started.
+  async function publishBotReply(key, text, isCurrent) {
+    if (!isCurrent() || ['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
     try {
-      await fetch(API_BASE + "/api/chat/send", {
+      const response = await fetch(API_BASE + "/api/chat/botlog", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          key: window.chatKey(),
-          text: textVal,
-          human: humanFlag ? 1 : 0,
-          ctx: ctxVal,
-        }),
+        body: JSON.stringify({ key, text })
       });
+      const result = await response.json();
+      if (!isCurrent()) return;
+      if (response.status === 409) {
+        if (window.applyChatSupportState) window.applyChatSupportState(result.state, true);
+        return;
+      }
+      if (!response.ok || result.ok !== true) throw new Error("Bot answer not acknowledged");
+      if (['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
+      if (window.recordChatMessage) window.recordChatMessage(result.messageId, "bot", text);
+      else window.addMsg("bot", text);
     } catch (e) {
-      console.log("chat send err", e);
+      if (isCurrent()) window.toast("Не удалось подтвердить сохранение ответа Ники. Проверьте историю чата.", "⚠️");
     }
   }
 
   /* ── mySend ── */
   async function mySend(q, confirmedHumanCall) {
+    q = String(q || "").trim();
+    if (!q) return;
     var inp = document.getElementById("chatInput");
-    if (inp) inp.value = "";
-    var msgs = document.getElementById("chatMsgs");
-    var hw = msgs && msgs.querySelector(".hintsWrap");
-    if (hw) hw.remove();
-
+    var draft = inp && inp.value;
     var curCtx = activeCtxNow();
     CS.setChatCtx(curCtx);
+    var key = window.chatKey();
+    var revision = Number(window.__authSessionRevision) || 0;
+    var scope = window.getChatScope && window.getChatScope();
+    var attempt = scope || JSON.stringify([key, revision]);
+    var isCurrent = function () {
+      return (Number(window.__authSessionRevision) || 0) === revision && window.chatKey() === key &&
+        (!scope || scope === window.getChatScope());
+    };
 
+    if (pendingChatSends.has(attempt)) return;
     if (confirmedHumanCall && !canCallStaff()) {
       callAllowed = false;
       window.addMsg("bot", "Чтобы подключить сотрудника, войдите в профиль. Анонимный чат доступен только для переписки с ботом.");
@@ -317,79 +354,113 @@
       return;
     }
 
-    if (confirmedHumanCall) {
-      callAllowed = false;
-      window.addMsg("me", q);
-      await sendToChatApi(q, 1, curCtx);
-      window.addMsg(
-        "bot",
-        curCtx === "delivery"
-          ? "Зову диспетчера доставки 🍕 Он получит уведомление и ответит прямо сюда."
-          : "Зову сотрудника кофейни ☕ Он получит уведомление и ответит сюда."
-      );
-      if (typeof window.updateStaffBadge === "function") window.updateStaffBadge();
-      showHints();
-      return;
-    }
-
-    window.addMsg("me", q);
-    await sendToChatApi(q, 0, curCtx);
-
-    // Случай 1: Гость явно попросил текстом позвать сотрудника/оператора/диспетчера
-    var isExplicitRequest = /позов|позови|сотрудн|человек|менедж|оператор|диспетчер|живой/i.test(
-      q
-    );
-    if (isExplicitRequest) {
-      callAllowed = canCallStaff();
-      if (!callAllowed) {
-        window.addMsg("bot", "Чтобы подключить сотрудника, войдите в профиль. Пока можно продолжить переписку со мной.");
-        showHints();
-        return;
-      }
-      window.addMsg(
-        "bot",
-        "Хотите подключить к чату сотрудника? Нажмите кнопку «" +
-          CS.CALL_HINT +
-          "» ниже и подтвердите вызов 👇"
-      );
-      showHints();
-      return;
-    }
-
-    // Ищем ответ в базе знаний
-    var a = null;
+    pendingChatSends.add(attempt);
     try {
-      a = await kbAnswer(q, CS.getChatCtx() || "coffee");
-    } catch (e) {}
-    if (!a && typeof _br === "function") {
+      var result;
       try {
-        a = await _br(q);
-      } catch (e) {}
-    }
+        if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
+        if (!isCurrent()) return;
+        result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+      } catch (e) {
+        if (isCurrent()) {
+          // A lost response is ambiguous: do not automatically retry or promise delivery.
+          window.toast("Не удалось подтвердить отправку. Проверьте историю чата перед повтором.", "⚠️");
+          if (confirmedHumanCall) callAllowed = canCallStaff();
+          showHints();
+        }
+        return;
+      }
+      if (!isCurrent()) return;
 
-    // Случай 2: Гость написал белиберду (ответа в базе знаний нет)
-    var isFallback = !a || /передаю человеку|Приняла!/i.test(a);
-    if (isFallback) {
-      callAllowed = canCallStaff();
-      if (!callAllowed) {
-        window.addMsg("bot", "Не удалось подобрать ответ. Чтобы подключить сотрудника, войдите в профиль. Пока можно продолжить переписку со мной.");
+      if (inp && inp.value === draft && String(draft || "").trim() === q) inp.value = "";
+      var msgs = document.getElementById("chatMsgs");
+      var hw = msgs && msgs.querySelector(".hintsWrap");
+      if (hw) hw.remove();
+      if (window.recordChatMessage) window.recordChatMessage(result.messageId, "me", q);
+      else window.addMsg("me", q);
+      var state = result.state || (confirmedHumanCall ? 'waiting' : null);
+      if (state && window.applyChatSupportState) window.applyChatSupportState(state, true);
+
+      if (confirmedHumanCall) {
+        callAllowed = false;
+        window.addMsg(
+          "bot",
+          curCtx === "delivery"
+            ? "Запрос на подключение принят. Ответ диспетчера доставки появится здесь."
+            : "Запрос на подключение принят. Ответ сотрудника кофейни появится здесь."
+        );
+        if (typeof window.updateStaffBadge === "function") window.updateStaffBadge();
         showHints();
         return;
       }
-      window.addMsg(
-        "bot",
-        "Хм, не уверена, что поняла 🤔 Хотите, позову сотрудника? Тапните «" +
-          CS.CALL_HINT +
-          "» ниже."
-      );
-      showHints();
-      return;
-    }
 
-    // Обычный ответ из базы знаний — кнопка «Позвать сотрудника» не нужна
-    callAllowed = false;
-    window.addMsg("bot", a);
-    showHints();
+      if (state === 'waiting' || state === 'human' ||
+          ['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) {
+        showHints();
+        return;
+      }
+
+      // Случай 1: Гость явно попросил текстом позвать сотрудника/оператора/диспетчера
+      var isExplicitRequest = /позов|позови|сотрудн|человек|менедж|оператор|диспетчер|живой/i.test(
+        q
+      );
+      if (isExplicitRequest) {
+        callAllowed = canCallStaff();
+        if (!callAllowed) {
+          await publishBotReply(key, "Чтобы подключить сотрудника, войдите в профиль. Пока можно продолжить переписку со мной.", isCurrent);
+          if (!isCurrent()) return;
+          showHints();
+          return;
+        }
+        await publishBotReply(key,
+          "Хотите подключить к чату сотрудника? Нажмите кнопку «" +
+            CS.CALL_HINT +
+            "» ниже и подтвердите вызов 👇", isCurrent);
+        if (!isCurrent()) return;
+        showHints();
+        return;
+      }
+
+      // Ищем ответ в базе знаний
+      var a = null;
+      try {
+        a = await kbAnswer(q, curCtx);
+      } catch (e) {}
+      if (!isCurrent()) return;
+      if (!a && typeof _br === "function") {
+        try {
+          a = await _br(q);
+        } catch (e) {}
+      }
+
+      if (!isCurrent()) return;
+      if (['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
+      // Случай 2: Гость написал белиберду (ответа в базе знаний нет)
+      var isFallback = !a || /передаю человеку|Приняла!/i.test(a);
+      if (isFallback) {
+        callAllowed = canCallStaff();
+        if (!callAllowed) {
+          await publishBotReply(key, "Не удалось подобрать ответ. Чтобы подключить сотрудника, войдите в профиль. Пока можно продолжить переписку со мной.", isCurrent);
+          if (!isCurrent()) return;
+          showHints();
+          return;
+        }
+        await publishBotReply(key,
+          "Хм, не уверена, что поняла 🤔 Хотите, позову сотрудника? Тапните «" +
+            CS.CALL_HINT +
+            "» ниже.", isCurrent);
+        if (!isCurrent()) return;
+        showHints();
+        return;
+      }
+
+      // Обычный ответ из базы знаний — кнопка «Позвать сотрудника» не нужна
+      callAllowed = false;
+      await publishBotReply(key, a, isCurrent);
+      if (isCurrent()) showHints();
+    } finally {
+      pendingChatSends.delete(attempt);
+    }
   }
 
   window.sendChat = function (text, human) {
@@ -400,14 +471,15 @@
   window.reloadChatThread = async function () {
     var msgs = document.getElementById("chatMsgs");
     if (!msgs) return;
-    msgs.innerHTML = "";
-    lastChatId = 0;
-    historyLoaded = false;
+    var scope = window.getChatScope && window.getChatScope();
     callAllowed = false;
+    var loaded = false;
     try {
-      if (typeof loadHistory === "function") await loadHistory();
+      if (typeof loadHistory === "function") loaded = await loadHistory();
     } catch (e) {}
-    if (!CS.getSupportPending() && !msgs.children.length)
+    if (scope && scope !== window.getChatScope()) return;
+    if (loaded && !CS.getSupportPending() && !msgs.children.length &&
+        !['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState()))
       window.addMsg(
         "bot",
         CS.getChatCtx() === "delivery" ? CS.GREET_D : CS.GREET_C
@@ -426,15 +498,21 @@
     return Math.round(m / 60) + " ч";
   }
 
+  var staffListRevision = 0;
   window.loadScList = async function () {
+    var revision = ++staffListRevision;
     try {
       var closedMode = !!window.scClosedView;
+      var filterCtx = window.__staffChatFilter || null;
+      var session = Number(window.__authSessionRevision) || 0;
       var r = await api("/chat/list" + (closedMode ? "?closed=1" : ""));
+      if (revision !== staffListRevision || session !== (Number(window.__authSessionRevision) || 0) ||
+          closedMode !== !!window.scClosedView || filterCtx !== (window.__staffChatFilter || null) ||
+          !document.getElementById("staffChatModal")?.classList.contains("show")) return;
       var btnClosed = document.getElementById("scShowClosed");
       if (btnClosed) {
         btnClosed.textContent = closedMode ? "← Активные чаты" : "Показать закрытые";
       }
-      var filterCtx = window.__staffChatFilter || null;
       var threads = (r.threads || []).filter(function (t) {
         var tCtx = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
         if (filterCtx === "coffee") return tCtx === "coffee";
@@ -443,7 +521,7 @@
       });
       var listEl = document.getElementById("scList");
       if (!listEl) return;
-      listEl.innerHTML =
+      var html =
         threads
           .map(function (t) {
             var tCtx = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
@@ -480,6 +558,7 @@
         '<div class="hmini">' +
           (closedMode ? "Закрытых чатов нет" : "Пока тихо") +
           "</div>";
+      if (listEl.innerHTML !== html) listEl.innerHTML = html;
     } catch (e) {
       console.error("[chat] loadScList error:", e);
     }
@@ -555,10 +634,21 @@
     playStaffChatTone(context);
   }
 
+  var badgeSession = null;
+  var badgeRequest = 0;
   window.updateStaffBadge = async function () {
     if (!me || !["admin", "cashier", "dispatch"].includes(me.role)) return;
+    var session = Number(window.__authSessionRevision) || 0;
+    var role = me.role;
+    var request = ++badgeRequest;
+    if (badgeSession !== session) {
+      badgeSession = session;
+      staffChatSeenUnread.clear();
+      staffChatUnreadBaselineReady = false;
+    }
     try {
       var r = await api("/chat/list");
+      if (request !== badgeRequest || session !== (Number(window.__authSessionRevision) || 0) || !me || me.role !== role) return;
       var list = r.threads || [];
       var cntCoffee = 0;
       var cntDelivery = 0;

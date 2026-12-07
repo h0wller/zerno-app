@@ -68,9 +68,10 @@ if (typeof window.__initialSearch === 'undefined') {
     var t0 = Date.now(), iv = setInterval(function() {
       if (typeof api === 'function' && typeof window.setUser === 'function') {
         clearInterval(iv);
+        var revision = Number(window.__authSessionRevision) || 0;
         api('/me', { headers: { Authorization: 'Bearer ' + at } })
           .then(function(res) {
-            if (res && res.customer) {
+            if (res && res.customer && (Number(window.__authSessionRevision) || 0) === revision) {
               window.setUser(at, res.customer);
               if (typeof renderAll === 'function') renderAll();
               if (typeof toast === 'function') toast('Вход выполнен! С возвращением, ' + res.customer.name, '👋');
@@ -113,24 +114,51 @@ if (typeof window.__initialSearch === 'undefined') {
     }
   }
 
-  function focusCard() {
-    var cards = document.querySelectorAll('#myOrders .myOrderCard');
-    if (!cards.length) return false;
-    var target = null;
-    if (no) {
-      for (var i = 0; i < cards.length; i++) {
-        if (cards[i].textContent.indexOf('#' + no) > -1) { target = cards[i]; break; }
-      }
+  function orderSession() {
+    return JSON.stringify([Number(window.__authSessionRevision) || 0,
+      window.USER_TOKEN || localStorage.getItem('zt_user'), window.me?.id ?? null]);
+  }
+
+  function isOrderSession(session) {
+    return !!window.me && session === orderSession() && window.brand === 'delivery';
+  }
+
+  async function openRequestedOrder() {
+    var session = orderSession();
+    openOrdersView();
+    if (!no) {
+      if (typeof window.renderOrdersModal === 'function') window.renderOrdersModal();
+      return;
     }
-    if (!target) target = cards[0];
     try {
-      target.scrollIntoView({
-        block: 'center',
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth'
-      });
-    } catch(e) {}
-    target.classList.add('flash');
-    return true;
+      var recent = await api('/orders/mine');
+      if (!isOrderSession(session)) return;
+      var order = (recent.orders || []).find(function(item) { return String(item.no) === no; });
+      if (!order && /^[1-9][0-9]*$/.test(no)) {
+        var exact = await api('/orders/mine?no=' + encodeURIComponent(no));
+        if (!isOrderSession(session)) return;
+        order = (exact.orders || []).find(function(item) { return String(item.no) === no; });
+      }
+      if (!order) {
+        if (typeof toast === 'function') toast('Заказ не найден в вашем профиле', 'ℹ️');
+        return;
+      }
+      if (typeof window.loadMyOrders === 'function') await window.loadMyOrders();
+      if (!isOrderSession(session)) return;
+      if (typeof window.focusMyOrder === 'function' && window.focusMyOrder(order.no, prefersReducedMotion())) return;
+      if (typeof window.openOrderTrackModal === 'function') window.openOrderTrackModal(order);
+    } catch (e) {
+      if (isOrderSession(session) && typeof toast === 'function') toast('Не удалось открыть заказ. Попробуйте ещё раз.', '⚠️');
+    }
+  }
+
+  function openStaffOrdersView() {
+    if (!window.me || !['dispatch', 'cashier', 'admin'].includes(window.me.role)) {
+      if (typeof toast === 'function') toast('Доступно только сотрудникам', '⚠️');
+      return;
+    }
+    if (typeof window.closePanel === 'function') window.closePanel();
+    if (typeof window.setMode === 'function') window.setMode('orders');
   }
 
   function openOrdersView() {
@@ -172,15 +200,11 @@ if (typeof window.__initialSearch === 'undefined') {
         if (brand === 'delivery' && (!window.DMENU || !window.DMENU.length) && typeof loadDelivery === 'function') loadDelivery();
       }
 
-      if (tab === 'orders') {
-        if (window.me) { 
-          openOrdersView(); 
-          var t0 = Date.now();
-          var ivFocus = setInterval(function() {
-            if (focusCard() || Date.now() - t0 > 4000) clearInterval(ivFocus);
-          }, 200);
-        }
-        else { window.__ztPendingDeep = 'orders'; openAuth(); }
+      if (tab === 'orders' || tab === 'staff_orders') {
+        if (window.me) {
+          if (tab === 'staff_orders') openStaffOrdersView();
+          else openRequestedOrder();
+        } else { window.__ztPendingDeep = tab; openAuth(); }
       }
       if (tab === 'profile' || tab === 'review') {
         if (window.me) { openReviewView(tab === 'review'); }
@@ -228,19 +252,20 @@ if (typeof window.__initialSearch === 'undefined') {
     if (ready || Date.now() - t0 > 4000) { clearInterval(iv); apply(); }
   }, 150);
 
-  if (typeof window.setUser === 'function' && !window.setUser.__deepWrap) {
-    window.setUser = (function(_su) {
-      return function (_t, _c) {
-        var r = _su.apply(this, arguments);
-        var pend = window.__ztPendingDeep; window.__ztPendingDeep = null;
-        if (pend === 'orders') setTimeout(openOrdersView, 150);
-        if (pend === 'bonus') setTimeout(function() { openPanel('profile'); setTab('bonus'); }, 150);
-        if (pend === 'profile' || pend === 'review') setTimeout(function() { openReviewView(pend === 'review'); }, 150);
-        return r;
-      };
-    })(window.setUser);
-    window.setUser.__deepWrap = 1;
-  }
+  if (window.ztBus) window.ztBus.on('auth:user-changed', function(customer) {
+    if (!customer || !window.me) return;
+    var pend = window.__ztPendingDeep;
+    if (!pend) return;
+    window.__ztPendingDeep = null;
+    var session = orderSession();
+    setTimeout(function() {
+      if (!window.me || session !== orderSession()) return;
+      if (pend === 'orders') openRequestedOrder();
+      else if (pend === 'staff_orders') openStaffOrdersView();
+      else if (pend === 'bonus') { openPanel('profile'); setTab('bonus'); }
+      else if (pend === 'profile' || pend === 'review') openReviewView(pend === 'review');
+    }, 150);
+  });
 
   // [tg-mini-app-reorder]
   (function () {
@@ -251,20 +276,26 @@ if (typeof window.__initialSearch === 'undefined') {
       tries++;
       if (window.me && typeof api === 'function') {
         clearInterval(ivReorder);
-        api('/orders/mine').then(async function (data) {
+        var session = orderSession();
+        api('/orders/mine?id=' + encodeURIComponent(rid)).then(async function (data) {
+          if (!isOrderSession(session)) return;
           var order = (data.orders || []).find(function (x) { return x.id === rid; });
-          if (!order) return;
+          if (!order) {
+            if (typeof toast === 'function') toast('Заказ не найден в вашем профиле', 'ℹ️');
+            return;
+          }
           if ((!Array.isArray(window.DMENU) || !window.DMENU.length) &&
               (order.items || []).some(function (item) { return item.opt && !Number.isInteger(item.oi); }) &&
               typeof window.loadDelivery === 'function') {
             await window.loadDelivery();
           }
+          if (!isOrderSession(session)) return;
           var restored = restoreOrderItems(order.items, window.DMENU);
           if (restored.some(function (item) { return item.opt && item.oi < 0; })) {
             if (typeof toast === 'function') toast('Не удалось восстановить вариант одной из позиций. Проверьте меню и повторите заказ.', '⚠️');
             return;
           }
-          if (typeof window.replaceCartItems !== 'function') return;
+          if (!isOrderSession(session) || typeof window.replaceCartItems !== 'function') return;
           window.replaceCartItems(restored);
           if (typeof window.syncAddButtons === 'function') window.syncAddButtons();
           var cp = document.getElementById('cartPanel');
