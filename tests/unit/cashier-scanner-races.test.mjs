@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
+import { webcrypto } from 'node:crypto';
 
-function fixture(file) {
+function fixture(file, storage = new Map()) {
   const elements = new Map(), pending = [], events = new Map();
   function node(selector) {
     const id = selector.replace(/^#/, '');
@@ -22,7 +23,8 @@ function fixture(file) {
     $: node, document: { getElementById: node, addEventListener() {}, hidden: false },
     addEventListener() {}, setInterval() {}, clearInterval() {},
     toast() {}, confetti() {}, renderBonus() {}, stampIcon() { return ''; },
-    esc: String, fmtTs: String, ph10: String, console,
+    esc: String, fmtTs: String, ph10: String, console, crypto: webcrypto,
+    sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     USER_TOKEN: 'staff-token', __authSessionRevision: 1, me: { id: 'staff', role: 'cashier' },
     ztBus: { on(event, handler) { if (!events.has(event)) events.set(event, []); events.get(event).push(handler); } },
     api(path, options) {
@@ -31,6 +33,7 @@ function fixture(file) {
     },
   });
   context.window = context;
+  if (file === 'scanner.js') runInContext(readFileSync(new URL('../../public/app/cashier.js', import.meta.url), 'utf8'), context);
   runInContext(readFileSync(new URL('../../public/app/' + file, import.meta.url), 'utf8'), context);
   return { context, node, pending, emit(event) { for (const fn of events.get(event) || []) fn(); } };
 }
@@ -103,4 +106,38 @@ test('scanner renders nine-stamp loyalty goal', async () => {
   const f = fixture('scanner.js');
   const a = scan(f, 'A'); f.pending[0].resolve({ customer: guest('A', 8) }); await a;
   assert.match(f.node('gcStamps').textContent, /8 из 9/);
+});
+
+test('uncertain stamp outcome retains its key through reload and QR path; next purchase receives a new key', async () => {
+  const storage = new Map();
+  const a = fixture('cashier.js', storage);
+  a.context.showCust(guest('A'));
+  const first = a.node('giveStampBtn').onclick();
+  const key = a.pending[0].options.body.operation_id;
+  a.pending[0].reject(new Error('response lost')); await first;
+  assert.match(key || '', /^[a-f0-9-]{36}$/);
+  assert.match(a.node('giveStampBtn').textContent, /Повторить/);
+  const b = fixture('scanner.js', storage);
+  const lookup = scan(b, 'A'); b.pending[0].resolve({ customer: guest('A', 2) }); await lookup;
+  assert.match(b.node('gcStamp').textContent, /Повторить/);
+  const retry = b.node('gcStamp').onclick();
+  assert.equal(b.pending[1].options.body.operation_id, key);
+  b.pending[1].resolve({ customer: guest('A', 2), replayed: true }); await retry;
+  const next = b.node('gcStamp').onclick();
+  assert.notEqual(b.pending[2].options.body.operation_id, key);
+  b.pending[2].resolve({ customer: guest('A', 3) }); await next;
+});
+
+test('ambiguous redemption locks its payload and rejects a different drink before retry', async () => {
+  const f = fixture('cashier.js');
+  const first = f.context.performStaffLoyaltyAction('redeem', 'A', 'Латте');
+  const rejection = assert.rejects(first);
+  const key = f.pending[0].options.body.operation_id;
+  f.pending[0].reject(new Error('offline')); await rejection;
+  await assert.rejects(f.context.performStaffLoyaltyAction('redeem', 'A', 'Капучино'));
+  assert.equal(f.pending.length, 1);
+  const retry = f.context.performStaffLoyaltyAction('redeem', 'A', 'Латте');
+  assert.equal(f.pending[1].options.body.operation_id, key);
+  f.pending[1].resolve({ customer: guest('A'), replayed: true }); await retry;
+  assert.equal(f.context.staffLoyaltyPending('A'), null);
 });
