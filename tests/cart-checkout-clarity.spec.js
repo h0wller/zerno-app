@@ -1327,3 +1327,107 @@ test('continue-shopping navigation uses instant scroll under reduced motion', as
     block: 'start'
   });
 });
+
+
+async function prepareCheckoutSessionRace(page, onPost) {
+  await page.clock.install({ time: new Date('2026-11-04T13:00:00.000Z') });
+  const account = id => ({
+    id, name: 'Checkout ' + id, phone: '+7 999 123-45-67', role: 'guest',
+    verified: 1, cups: 0, stamps: 0, free: 0, history: [], qr: id
+  });
+  const accountA = account('checkout-race-a');
+  const accountB = account('checkout-race-b');
+  const item = { key: 'pz-marg_1', id: 'pz-marg', oi: 1, name: 'Маргарита', opt: '35 см, пышное', price: 735, sz: 35, qty: 1 };
+  await page.addInitScript(cartItem => {
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    localStorage.setItem('zt_user', 'checkout-race-token-a');
+    localStorage.setItem('zt_cart', JSON.stringify([cartItem]));
+    sessionStorage.setItem('splashDone', '1');
+  }, item);
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    let body = { ok: true, items: [], orders: [], pending: [], customers: [], threads: [], msgs: [], promos: [] };
+    if (url.pathname === '/api/me') {
+      body = { customer: request.headers().authorization === 'Bearer checkout-race-token-b' ? accountB : accountA };
+    } else if (url.pathname === '/api/dmenu') {
+      body = { items: [MENU_ITEM], updatedAt: '2026-11-03T10:00:00.000Z' };
+    } else if (url.pathname === '/api/delivery/info') {
+      body = {
+        zones: [{ fee: 200, min: 0, places: ['Янтарный'] }],
+        today: { isOpen: true, canAcceptAsap: true, open: 11, close: 22 },
+        schedule: { open: 11, close: 22 },
+        days: [
+          { offset: 0, date: '2026-11-04', isOpen: true, open: 11, close: 22 },
+          { offset: 1, date: '2026-11-05', isOpen: true, open: 11, close: 22 }
+        ],
+        busySlots: [], weekPromo: null, pizzaMonth: null
+      };
+    } else if (url.pathname === '/api/me/free-delivery') {
+      body = { code: null };
+    } else if (url.pathname === '/api/orders' && request.method() === 'POST') {
+      body = await onPost(request);
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() => window.me?.id === 'checkout-race-a' &&
+    window.DMENU?.some(item => item.id === 'pz-marg'));
+  await page.locator('#cartFab').click();
+  await page.locator('#checkoutMethod').selectOption('pickup');
+  await expect(page.locator('#checkoutBtn')).toBeEnabled();
+  return { accountB, item };
+}
+
+test('checkout cannot submit for another account after async slot validation', async ({ page }) => {
+  let posts = 0;
+  const { accountB } = await prepareCheckoutSessionRace(page, () => {
+    posts++;
+    return { order: { id: 'unexpected', no: 901, status: 'new', items: [] } };
+  });
+  await page.evaluate(() => {
+    window.CheckoutValidation.resolveSlot = () => new Promise(resolve => {
+      window.__releaseSessionRaceSlot = () => resolve({ ok: true, slotVal: 'asap', isPreorder: false, preorderDate: '' });
+    });
+  });
+  await page.locator('#checkoutBtn').click();
+  await page.waitForFunction(() => typeof window.__releaseSessionRaceSlot === 'function');
+  await page.evaluate(customer => {
+    window.setUser('checkout-race-token-b', customer);
+    window.__releaseSessionRaceSlot();
+  }, accountB);
+  await expect(page.locator('#checkoutBtn')).toBeEnabled();
+  expect(posts).toBe(0);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_pending_order_id:checkout-race-b'))).toBeNull();
+  await expect(page.locator('#orderTrackModal.show')).toHaveCount(0);
+});
+
+test('old checkout response preserves the new account cart, draft and pending key', async ({ page }, testInfo) => {
+  let submittedId;
+  let releasePost;
+  const response = new Promise(resolve => { releasePost = resolve; });
+  const { accountB, item } = await prepareCheckoutSessionRace(page, async request => {
+    submittedId = request.postDataJSON().client_order_id;
+    await response;
+    return { order: { id: 'order-for-a', no: 901, status: 'new', total: 735,
+      items: [{ id: 'pz-marg', name: 'Маргарита', qty: 1, price: 735 }] } };
+  });
+  await page.locator('#checkoutBtn').click();
+  await expect.poll(() => submittedId || '').toMatch(/^ord_/);
+  await page.evaluate(({ customer, cartItem }) => {
+    window.setUser('checkout-race-token-b', customer);
+    window.replaceCartItems([{ ...cartItem, qty: 2 }]);
+    localStorage.setItem('zt_pending_order_id:checkout-race-b', 'ord_existing_b');
+  }, { customer: accountB, cartItem: item });
+  await page.locator('#checkoutComment').fill('Новый черновик');
+  await testInfo.attach('checkout-new-session-before-old-response', { body: await page.screenshot(), contentType: 'image/png' });
+  releasePost();
+  await expect(page.locator('#checkoutBtn')).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => window.cart.map(item => item.qty))).toEqual([2]);
+  await expect(page.locator('#checkoutComment')).toHaveValue('Новый черновик');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_pending_order_id:checkout-race-b'))).toBe('ord_existing_b');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_pending_order_id:checkout-race-a'))).toBe(submittedId);
+  await expect(page.locator('#orderTrackModal.show')).toHaveCount(0);
+  await testInfo.attach('checkout-new-session-after-old-response', { body: await page.screenshot(), contentType: 'image/png' });
+});
