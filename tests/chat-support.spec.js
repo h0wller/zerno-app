@@ -454,3 +454,68 @@ for (const brand of ['coffee', 'delivery']) {
     await testInfo.attach(brand + '-staff-call-accepted', { body: await page.screenshot(), contentType: 'image/png' });
   });
 }
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: acknowledged human handoff silences Nika until staff closes the conversation`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const customer = { id: 'ua1b2c3d4e5f', name: 'Тестовый гость', role: 'guest', verified: 1 };
+    let state = 'bot';
+    let messages = [];
+    let messageId = 0;
+    await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
+    await page.route('**/api/chat/thread**', route => {
+      const after = Number(new URL(route.request().url()).searchParams.get('after') || 0);
+      return route.fulfill({ json: { state, msgs: messages.filter(m => m.id > after) } });
+    });
+    await page.route('**/api/chat/send', route => {
+      const body = route.request().postDataJSON();
+      if (body.human) state = 'waiting';
+      else if (state === 'closed') state = 'bot';
+      messages.push({ id: ++messageId, who: 'guest', text: body.text });
+      return route.fulfill({ json: { ok: true, state } });
+    });
+    await page.route('**/api/chat/botlog', route => route.fulfill({ json: { ok: true } }));
+    await prepare(page, '/?brand=' + brand);
+    await page.evaluate(user => window.setUser('human-handoff-test-token', user), customer);
+    await page.locator('#chatFab').click();
+    const input = page.locator('#chatInput');
+    await input.fill('позови сотрудника');
+    await input.press('Enter');
+    const call = page.locator('.chatHint', { hasText: 'Позвать сотрудника' });
+    await expect(call).toBeVisible();
+    await call.click();
+    await page.locator('.chatHint.armed').click();
+    await expect(page.locator('#chatMsgs')).toContainText('Запрос на подключение принят');
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('waiting');
+    await expect(call).toHaveCount(0);
+    await testInfo.attach(brand + '-handoff-waiting', { body: await page.screenshot(), contentType: 'image/png' });
+
+    const botCount = await page.locator('#chatMsgs .msg.bot').count();
+    await input.fill('Ещё один вопрос сотруднику');
+    await input.press('Enter');
+    await expect(page.locator('#chatMsgs .msg.me', { hasText: 'Ещё один вопрос сотруднику' })).toBeVisible();
+    await expect(page.locator('#chatMsgs .msg.bot')).toHaveCount(botCount);
+    await page.clock.install();
+    state = 'human';
+    messages.push({ id: ++messageId, who: 'system', text: 'Сотрудник подключился к чату' });
+    await page.clock.fastForward(8000);
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('human');
+    await expect(page.locator('#chatFab')).toHaveClass(/live/);
+    await input.fill('Вопрос после подключения');
+    await input.press('Enter');
+    await expect(page.locator('#chatMsgs .msg.me', { hasText: 'Вопрос после подключения' })).toBeVisible();
+    await expect(page.locator('#chatMsgs .msg.bot')).toHaveCount(botCount);
+    await testInfo.attach(brand + '-handoff-human', { body: await page.screenshot(), contentType: 'image/png' });
+
+    state = 'closed';
+    messages.push({ id: ++messageId, who: 'system', text: 'Чат закрыт. Бот Ника снова на связи.' });
+    await page.clock.fastForward(8000);
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('closed');
+    await expect(page.locator('#chatFab')).not.toHaveClass(/live/);
+    await input.fill(brand === 'delivery' ? 'самовывоз' : 'как копить штампы');
+    await input.press('Enter');
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('bot');
+    await expect(page.locator('#chatMsgs .msg.bot')).toHaveCount(botCount + 1);
+    await testInfo.attach(brand + '-handoff-bot-restored', { body: await page.screenshot(), contentType: 'image/png' });
+  });
+}
