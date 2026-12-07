@@ -546,7 +546,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Phone already registered }
         '429': { description: Telegram or SMS registration rate limit reached }
-        '503': { description: SMS is disabled, provider did not accept delivery or OTP capacity is full }
+        '503': { description: 'SMS is disabled, provider did not accept delivery or OTP capacity is full' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/check-reg:
