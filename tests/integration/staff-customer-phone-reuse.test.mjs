@@ -162,3 +162,51 @@ test('cashier guest reuse keeps indexed matches and legacy ambiguity semantics',
   assert.equal(ambiguous.status, 409);
   assert.match(ambiguous.json.error, /несколько профилей/i);
 });
+
+test('loyalty operation key survives response loss without duplicate balance or history changes', async () => {
+  const staff = await requestJson('/api/auth/register', {
+    method: 'POST', body: { name: 'Loyalty Cashier', phone: '+7 900 000-00-12', pin: '1234', consent: 1 },
+  });
+  assert.equal(staff.status, 200);
+  const token = staff.json.token;
+  assert.equal((await requestJson('/api/auth/activate', { method: 'POST', token, body: { code: CASHIER_CODE } })).status, 200);
+  const create = async (name, phone) => {
+    const r = await requestJson('/api/staff/customers', { method: 'POST', token, body: { name, phone, pin: '5678' } });
+    assert.equal(r.status, 200);
+    return r.json.customer.id;
+  };
+  const id = await create('Loyalty Guest', '+7 900 123-45-68');
+  const other = await create('Other Guest', '+7 900 123-45-69');
+  const database = new Database(databasePath);
+  try {
+    database.prepare('UPDATE customers SET stamps=8,free=2,cups=0 WHERE id=?').run(id);
+    const historyCount = () => database.prepare('SELECT COUNT(*) n FROM history WHERE cid=?').get(id).n;
+    const before = historyCount();
+    const row = () => database.prepare('SELECT stamps,free,cups FROM customers WHERE id=?').get(id);
+    const send = (kind, body) => requestJson('/api/staff/' + kind, { method: 'POST', token, body });
+    const body = { id, operation_id: 'a0b10000-0000-4000-8000-000000000001' };
+    const [first, retry] = await Promise.all([send('stamp', body), send('stamp', body)]);
+    assert.equal(first.status, 200);
+    assert.equal(retry.status, 200);
+    assert.equal(first.json.ten, true);
+    assert.equal(retry.json.ten, true);
+    assert.deepEqual(row(), { stamps: 0, free: 3, cups: 1 });
+    assert.equal(historyCount(), before + 2);
+    assert.equal((await send('stamp', { ...body, id: other })).status, 409);
+    assert.equal((await send('redeem', { ...body, item: 'Латте' })).status, 409);
+    assert.equal((await send('stamp', { id, operation_id: 'bad' })).status, 400);
+    const next = await send('stamp', { id, operation_id: 'a0b10000-0000-4000-8000-000000000002' });
+    assert.equal(next.status, 200);
+    assert.equal(next.json.customer.stamps, 1);
+    const replay = await send('stamp', body);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.json.replayed, true);
+    assert.equal(replay.json.customer.stamps, 1, 'replay returns current balance, not stale snapshot');
+    const gift = { id, item: 'Латте', operation_id: 'a0b10000-0000-4000-8000-000000000003' };
+    const gifts = await Promise.all([send('redeem', gift), send('redeem', gift)]);
+    assert.deepEqual(gifts.map(r => r.status), [200, 200]);
+    assert.deepEqual(row(), { stamps: 1, free: 2, cups: 2 });
+    assert.equal((await send('redeem', { ...gift, item: 'Капучино' })).status, 409);
+    assert.equal(historyCount(), before + 4);
+  } finally { database.close(); }
+});
