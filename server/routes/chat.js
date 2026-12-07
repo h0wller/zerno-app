@@ -339,32 +339,39 @@ chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
     return res.status(400).json({ error: 'Некорректный курсор обращений' });
   }
   const beforeMid = cursor === undefined ? null : Number(cursor);
+  // Seek through latest-message candidates using the primary key. Only the
+  // selected page is aggregated; do not group the entire chat history each poll.
+  const cursorSql = beforeMid === null ? '' : ' AND c.id < ?';
+  const cursorArgs = beforeMid === null ? [] : [beforeMid];
   const rows = db.prepare(`
-    WITH page AS (
-      SELECT c.key, MAX(c.id) mid,
-        SUM(CASE WHEN c.who='guest' AND c.read_s=0 THEN 1 ELSE 0 END) unread,
-        IFNULL(m.ctx,'coffee') ctx,
-        MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END) human,
-        MAX(CASE WHEN c.who='guest' AND c.human=1 THEN c.id END) callId,
-        MAX(c.ts) lastTs
+    WITH page AS MATERIALIZED (
+      SELECT c.key, c.id mid, IFNULL(m.ctx,'coffee') ctx
       FROM chat c LEFT JOIN chat_meta m ON m.key=c.key
       WHERE (? IS NULL OR IFNULL(m.ctx,'coffee') = ?)
         AND IFNULL(m.closed,0)=?
-      GROUP BY c.key
-      HAVING (? = 1 OR MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END)=1
-        OR IFNULL(m.staff_in,0)=1)
-        AND (? IS NULL OR MAX(c.id) < ?)
-      ORDER BY mid DESC LIMIT 51
+        AND NOT EXISTS (SELECT 1 FROM chat newer WHERE newer.key=c.key AND newer.id>c.id)
+        AND (? = 1 OR IFNULL(m.staff_in,0)=1 OR EXISTS (
+          SELECT 1 FROM chat h WHERE h.key=c.key AND h.who='guest' AND h.human=1
+        ))${cursorSql}
+      ORDER BY c.id DESC LIMIT 51
+    ), summary AS (
+      SELECT page.key, page.mid, page.ctx,
+        SUM(CASE WHEN c.who='guest' AND c.read_s=0 THEN 1 ELSE 0 END) unread,
+        MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END) human,
+        MAX(CASE WHEN c.who='guest' AND c.human=1 THEN c.id END) callId,
+        MAX(c.ts) lastTs
+      FROM page JOIN chat c ON c.key=page.key
+      GROUP BY page.key, page.mid, page.ctx
     )
-    SELECT page.*, customers.name, call.ts callTs,
-      (SELECT p.text FROM chat p WHERE p.key=page.key AND p.who='guest' AND p.human=0
-        AND p.id<page.callId ORDER BY p.id DESC LIMIT 1) lastGuestText
-    FROM page LEFT JOIN customers ON customers.id=CASE
-      WHEN substr(page.key,-2) IN (':c', ':d') THEN substr(page.key,1,length(page.key)-2)
-      ELSE page.key END
-    LEFT JOIN chat call ON call.id=page.callId
-    ORDER BY page.mid DESC
-  `).all(scope, scope, Number(showClosed), Number(showClosed), beforeMid, beforeMid);
+    SELECT summary.*, customers.name, call.ts callTs,
+      (SELECT p.text FROM chat p WHERE p.key=summary.key AND p.who='guest' AND p.human=0
+        AND p.id<summary.callId ORDER BY p.id DESC LIMIT 1) lastGuestText
+    FROM summary LEFT JOIN customers ON customers.id=CASE
+      WHEN substr(summary.key,-2) IN (':c', ':d') THEN substr(summary.key,1,length(summary.key)-2)
+      ELSE summary.key END
+    LEFT JOIN chat call ON call.id=summary.callId
+    ORDER BY summary.mid DESC
+  `).all(scope, scope, Number(showClosed), Number(showClosed), ...cursorArgs);
   const page = rows.slice(0, 50);
   const nextBeforeMid = rows.length > 50 ? page.at(-1).mid : null;
   const threads = page.map(row => ({

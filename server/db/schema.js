@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS fcm(
     CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_order_id ON orders(cid, client_order_id) WHERE client_order_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_history_cid ON history(cid);
     CREATE INDEX IF NOT EXISTS idx_chat_key ON chat(key);
+    CREATE INDEX IF NOT EXISTS idx_chat_waiting_key ON chat(key) WHERE who='guest' AND human=1;
     CREATE TABLE IF NOT EXISTS bonus_grants(cid TEXT, kind TEXT, ts TEXT, PRIMARY KEY(cid, kind));
   `);
 

@@ -267,13 +267,16 @@
   }
 
   async function performAccountDeletion() {
-    await unsubscribePushSubscription(false);
     try {
       await api('/me', { method: 'DELETE' });
     } catch (error) {
-      alert('Не удалось удалить профиль. Попробуйте позже или напишите на почту из политики конфиденциальности.');
+      alert(error?.data?.code === 'ACTIVE_ORDERS_EXIST'
+        ? error.message
+        : 'Не удалось удалить профиль. Попробуйте позже или напишите на почту из политики конфиденциальности.');
       return false;
     }
+    // A rejected deletion must not disable delivery notifications on this device.
+    await unsubscribePushSubscription(false);
     resetAuthenticatedUser();
     alert('Профиль удалён.');
     openAuth();
