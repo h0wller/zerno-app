@@ -15,13 +15,14 @@ import {
   getDeliveryDays,
   getDeliveryHours,
   validateDeliverySlot,
+  MAX_DELIVERY_SLOT_BYTES,
   isWeekdayLunchDiscountActive,
 } from '../domain/delivery-hours.js';
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 import { parseOrderHistoryQuery, selectOrderHistory } from '../domain/order-history.js';
-import { ORDER_READ_COLUMNS } from '../domain/order-read.js';
+import { ORDER_READ_COLUMNS, COMPACT_SLOT_SQL, VALID_COMPACT_SLOT_SQL } from '../domain/order-read.js';
 import { createOrderReviewRequest } from '../domain/order-reviews.js';
 
 
@@ -215,16 +216,18 @@ function orderNotifyCustomer(o) {
 /* ── публичный конфиг доставки + занятые слоты ── */
 ordersRouter.get('/api/delivery/info', (req, res) => {
   const busyRows = db.prepare(`
-    SELECT slot, COUNT(*) as cnt 
-    FROM orders 
-    WHERE status NOT IN ('cancel', 'done') 
-      AND is_preorder = 1 
-      AND slot != 'asap'
-    GROUP BY slot
+    SELECT ${COMPACT_SLOT_SQL} AS compact_slot, COUNT(*) as cnt
+    FROM orders
+    WHERE status NOT IN ('cancel', 'done')
+      AND is_preorder = 1
+      AND length(CAST(slot AS BLOB))<=${MAX_DELIVERY_SLOT_BYTES}
+      AND ${VALID_COMPACT_SLOT_SQL}
+    GROUP BY compact_slot
     HAVING cnt >= ?
+    LIMIT 100
   `).all(DELIVERY.maxPreordersPerSlot);
 
-  const busySlots = busyRows.map(r => r.slot);
+  const busySlots = busyRows.map(r => r.compact_slot.replace('|',' | '));
   const now = new Date();
   const hours = getDeliveryHours(now);
   const days = getDeliveryDays(now, DELIVERY.slotDays);
@@ -289,6 +292,9 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       error: 'Некорректный идентификатор попытки заказа',
       code: 'INVALID_CLIENT_ORDER_ID',
     });
+  }
+  if (b.slot != null && (typeof b.slot !== 'string' || Buffer.byteLength(b.slot,'utf8') > MAX_DELIVERY_SLOT_BYTES)) {
+    return res.status(400).json({error:'Некорректная длина интервала доставки',code:'SLOT_TOO_LONG'});
   }
   const requestHash = clientOrderId ? hashOrderRequest(b) : null;
 
@@ -395,7 +401,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     ? new Date(process.env.ZERNO_TEST_NOW)
     : new Date();
   const hoursNow = getDeliveryHours(now);
-  const slotStr = String(b.slot || 'asap').trim();
+  let slotStr = String(b.slot || 'asap').trim();
   const isTestEnv = process.env.NODE_ENV === 'test';
 
   let isPreorder = 0;
@@ -407,6 +413,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
         error: 'Выбранный интервал больше недоступен или не соответствует графику. Обновите время и выберите другой слот.',
       });
     }
+    slotStr = slotValidation.slot;
     isPreorder = 1;
     preorderDate = slotValidation.datePart;
   } else if (!isTestEnv && !hoursNow.canAcceptAsap) {
@@ -415,21 +422,6 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
         ? 'Для доставки сегодня уже недостаточно времени. Выберите интервал предзаказа.'
         : 'Доставка сейчас закрыта. Пожалуйста, выберите интервал для предзаказа.',
     });
-  }
-
-  // Защита от переполнения: проверяем квоту слота на сервере
-  if (isPreorder && slotStr && slotStr !== 'asap' && !isTestEnv) {
-    const slotCheck = db.prepare(`
-      SELECT COUNT(*) as cnt 
-      FROM orders 
-      WHERE slot = ? AND status NOT IN ('cancel', 'done') AND is_preorder = 1
-    `).get(slotStr);
-
-    if (slotCheck && slotCheck.cnt >= DELIVERY.maxPreordersPerSlot) {
-      return res.status(409).json({ 
-        error: `Интервал доставки ${slotStr} уже полностью заполнен. Пожалуйста, выберите другое время.` 
-      });
-    }
   }
 
   const lunchPromoActive = isWeekdayLunchDiscountActive(hoursNow);
@@ -462,6 +454,18 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
           conflict: existing.request_hash !== requestHash,
           order: orderFromRow(existing),
         };
+      }
+    }
+
+    // Count equivalent slot spellings inside the same immediate write transaction.
+    if (isPreorder && !isTestEnv) {
+      const slotCheck = db.prepare(`
+        SELECT COUNT(*) AS cnt FROM orders
+        WHERE is_preorder=1 AND status NOT IN ('cancel','done')
+          AND ${COMPACT_SLOT_SQL}=?
+      `).get(slotStr.replaceAll(' ',''));
+      if (slotCheck.cnt >= DELIVERY.maxPreordersPerSlot) {
+        return {status:409,error:`Интервал доставки ${slotStr} уже полностью заполнен. Пожалуйста, выберите другое время.`};
       }
     }
 

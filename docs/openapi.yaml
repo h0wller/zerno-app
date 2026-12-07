@@ -1044,7 +1044,7 @@ paths:
                 street: { type: string, maxLength: 120, description: Новое поле адреса; используется вместе с house }
                 house: { type: string, maxLength: 20, description: Номер дома; используется вместе со street }
                 addr: { type: string, maxLength: 500, description: Legacy-поле адреса вместо street/house }
-                slot: { type: string, default: asap, description: asap либо идентификатор интервала предзаказа }
+                slot: { type: string, maxLength: 64, default: asap, description: 'asap либо идентификатор интервала предзаказа; до 64 UTF-8 байт; канонизируется сервером' }
                 pay: { type: string, enum: [cash, card], default: cash }
                 comment: { type: string, description: Сервер сохраняет не более 300 символов }
                 promo: { type: string, description: Необязательный промокод доставки }

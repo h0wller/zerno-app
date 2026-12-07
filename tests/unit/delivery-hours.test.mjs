@@ -111,3 +111,10 @@ test('проверка ASAP учитывает запас на доставку 
   assert.equal(atCutoff.isOpen, true);
   assert.equal(atCutoff.canAcceptAsap, false);
 });
+
+test('delivery slots reject oversized input and canonicalize separator variants', () => {
+  const now=new Date('2026-10-26T17:30:00Z');
+  assert.equal(validateDeliverySlot('26.10'+' '.repeat(100)+'|20:30–21:00',now).valid,false);
+  assert.equal(validateDeliverySlot('26.10|20:30-21:00',now).slot,'26.10 | 20:30–21:00');
+  assert.equal(validateDeliverySlot('26.10\n|20:30–21:00',now).valid,false);
+});

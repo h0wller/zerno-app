@@ -688,3 +688,26 @@ test('oversized delivery addresses are rejected and historical oversized rows ar
   assert.equal(mine.json.orders[0].address_truncated,true);
   assert.equal(db.prepare('SELECT addr FROM orders WHERE id=?').get(id).addr,legacy);
 });
+
+test('oversized delivery slots are rejected and legacy slot values remain bounded in public and staff reads',async()=>{
+  const token=await registerVerified('Slot Guest','+7 900 200-03-30');
+  const staff=await registerVerified('Slot Dispatcher','+7 900 200-03-31');
+  await activateStaff(staff,'integration-order-verification-dispatch-2026');
+  const long='26.10'+' '.repeat(10000)+'|20:30–21:00';
+  const rejected=await request('/orders',{method:'POST',token,body:{...orderBody('slot-limit-001'),slot:long}});
+  assert.equal(rejected.status,400);
+  assert.equal(rejected.json.code,'SLOT_TOO_LONG');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0);
+  const created=await request('/orders',{method:'POST',token,body:orderBody('slot-limit-002')});
+  assert.equal(created.status,200);
+  const id=created.json.order.id;
+  db.prepare('UPDATE orders SET slot=?,is_preorder=1 WHERE id=?').run(long,id);
+  const queue=await request('/orders',{token:staff});
+  assert.ok(queue.json.orders.find(o=>o.id===id).slot.length<=64);
+  const mine=await request('/orders/mine?id='+id,{token});
+  assert.ok(mine.json.orders[0].slot.length<=64);
+  const delivery=await request('/delivery/info');
+  assert.equal(delivery.status,200);
+  assert.ok(delivery.json.busySlots.every(s=>s.length<=64));
+  assert.equal(db.prepare('SELECT slot FROM orders WHERE id=?').get(id).slot,long);
+});
