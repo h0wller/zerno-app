@@ -605,3 +605,25 @@ test('staff inbox and badge include waiting guests on subsequent pages', async (
   await page.evaluate(() => window.loadScList());
   await expect(list).toHaveCount(51);
 });
+
+for (const brand of ['coffee','delivery']) {
+  test(`${brand}: pending profile can use Nika but cannot enter the staff queue`, async ({page}) => {
+    let calls=0;
+    const customer={id:'ua1b2c3d4e5f',name:'Pending profile',role:'guest',verified:0};
+    await page.route('**/api/me',route=>route.fulfill({json:{customer}}));
+    await page.route('**/api/chat/thread**',route=>route.fulfill({json:{msgs:[],state:'bot'}}));
+    await page.route('**/api/chat/send',route=>{
+      if(route.request().postDataJSON().human) calls++;
+      return route.fulfill({json:{ok:true,state:'bot'}});
+    });
+    await page.route('**/api/chat/botlog',route=>route.fulfill({json:{ok:true}}));
+    await prepare(page,'/?brand='+brand);
+    await page.evaluate(user=>window.setUser('pending-profile-token',user),customer);
+    await page.locator('#chatFab').click();
+    await page.locator('#chatInput').fill('позови сотрудника');
+    await page.locator('#chatInput').press('Enter');
+    await expect(page.locator('#chatMsgs')).toContainText('подтвердите профиль через Telegram');
+    await expect(page.locator('.chatHint',{hasText:'Позвать сотрудника'})).toHaveCount(0);
+    expect(calls).toBe(0);
+  });
+}

@@ -1770,3 +1770,27 @@ test('P0 Telegram registration attempt expires at its server TTL', async ({ page
   await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_tg_registration'))).toBeNull();
 });
 
+
+test('legacy bearer URL is scrubbed and never replaces an existing browser login', async ({page}) => {
+  const staff = await page.request.post('/__test/staff-session',{data:{role:'dispatch',name:'Own session'}});
+  expect(staff.ok()).toBe(true);
+  const own=await staff.json();
+  let foreignRequests=0;
+  await page.addInitScript(token=>{
+    localStorage.setItem('zt_user',token);
+    localStorage.setItem('zt_onb','1');
+    sessionStorage.setItem('splashDone','1');
+  },own.token);
+  await page.route('**/api/me',route=>{
+    if(route.request().headers().authorization==='Bearer untrusted-bearer') {
+      foreignRequests++;
+      return route.fulfill({json:{customer:{id:'foreign',role:'guest',name:'Foreign'}}});
+    }
+    return route.fallback();
+  });
+  await page.goto('/?brand=delivery&auth_token=untrusted-bearer');
+  await page.waitForFunction(id=>window.me?.id===id,own.customer.id);
+  await expect.poll(()=>page.evaluate(()=>new URL(location.href).searchParams.has('auth_token'))).toBe(false);
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBe(own.token);
+  expect(foreignRequests).toBe(0);
+});

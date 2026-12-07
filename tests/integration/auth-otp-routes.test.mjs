@@ -1194,3 +1194,37 @@ test('Telegram phone linking requires explicit consent and accepts true or numer
   assert.equal(numericOne.status, 200, JSON.stringify(numericOne.json));
   assert.equal(numericOne.json.needBotConfirm, true);
 });
+
+test('Telegram registration without return URL emits credential-free Mini App links and signs in by Telegram identity', async () => {
+  const phone = '+7 900 000-01-94';
+  const chatId = 900000194;
+  const requested = await api('/api/auth/request-reg-otp', {
+    name: 'Mini App Link Guest', phone, pin: '2468', consent: true, via: 'tg'
+  });
+  assert.equal(requested.status, 200, JSON.stringify(requested.json));
+  const start = new URL(requested.json.tgUrl).searchParams.get('start');
+  assert.equal((await webhook({
+    message: {chat:{id:chatId,type:'private'},from:{id:chatId},text:'/start '+start}
+  })).status,200);
+  assert.equal((await webhook({
+    message:{chat:{id:chatId,type:'private'},from:{id:chatId,first_name:'Mini App Link Guest'},
+      contact:{phone_number:phone,user_id:chatId}}
+  })).status,200);
+  const confirmation = await waitForTelegramMessage(message =>
+    String(message.chat_id)===String(chatId) && /Профиль готов,/.test(message.text || ''));
+  const buttons = confirmation.reply_markup.inline_keyboard.flat();
+  assert.equal(buttons.length,2);
+  const links = buttons.map(button => new URL(button.web_app.url));
+  assert.deepEqual(links.map(url=>url.searchParams.get('brand')),['coffee','delivery']);
+  for (const url of links) {
+    for (const name of ['auth_token','token','access_token','pollToken']) assert.equal(url.searchParams.has(name),false);
+  }
+  const signed = await api('/api/auth/tg-link',{initData:signTelegramInitData(chatId)});
+  assert.equal(signed.status,200,JSON.stringify(signed.json));
+  assert.equal(signed.json.customer.phone,phone);
+  assert.ok(signed.json.token);
+  const poll = await api('/api/auth/check-reg',{pollToken:requested.json.pollToken});
+  assert.equal(poll.status,200);
+  assert.equal(poll.json.customer.id,signed.json.customer.id);
+  assert.ok(poll.json.token);
+});
