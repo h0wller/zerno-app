@@ -40,6 +40,7 @@ var scThreadClosed = false;
       if (hints) hints.innerHTML = "";
       const badge = $('#chatBadge');
       if (badge) { badge.hidden = true; badge.textContent = ""; }
+      if (typeof window.setBotName === 'function') window.setBotName('bot');
     }
     return guestContext;
   }
@@ -54,7 +55,10 @@ var scThreadClosed = false;
     supportSnapshot = { scope, state };
     window.staffIn = state === 'human';
     $('#chatFab').classList.toggle('live', window.staffIn);
-    if (changed && typeof window.refreshChatHints === 'function') window.refreshChatHints();
+    if (changed) {
+      if (typeof window.setBotName === 'function') window.setBotName(state);
+      if (typeof window.refreshChatHints === 'function') window.refreshChatHints();
+    }
   }
 
   function addMsg(who, text) {

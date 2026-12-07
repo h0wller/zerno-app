@@ -125,27 +125,28 @@
   })();
 
   /* ── setBotName ── */
-  window.setBotName = function () {
-    var head =
-      document.querySelector("#chatPanel .chatHead") ||
-      document.getElementById("chatPanel");
-    var name = CS.getSupportPending()
-      ? "Ника · поддержка"
-      : CS.getChatCtx() === "delivery"
-        ? "Ника · 🍕 доставка"
-        : "Ника · ☕ кофейня";
-    if (head) {
-      var nodes = head.querySelectorAll("div,span,b");
-      for (var i = 0; i < nodes.length; i++) {
-        var el = nodes[i];
-        if (el.children.length === 0 && /Ника/.test(el.textContent || "")) {
-          el.textContent = name;
-          break;
-        }
-      }
-    }
-    var b = document.getElementById("ctxSwitch");
-    if (b) b.textContent = (CS.getChatCtx() === "delivery" ? "🍕" : "") + " ▾";
+  window.setBotName = function (knownState) {
+    var ctx = activeCtxNow();
+    var pending = CS.getSupportPending();
+    var state = ['bot', 'waiting', 'human', 'closed'].includes(knownState)
+      ? knownState
+      : (window.getChatSupportState ? window.getChatSupportState() : 'bot');
+    var topic = ctx === 'delivery' ? 'доставка' : 'кофейня';
+    var name = pending ? 'Ника · поддержка'
+      : state === 'human' ? 'Сотрудник · ' + topic
+      : state === 'waiting' ? 'Поддержка · ' + topic
+      : 'Ника · ' + (ctx === 'delivery' ? '🍕 доставка' : '☕ кофейня');
+    var status = pending ? 'Выберите тему обращения'
+      : state === 'human' ? 'Сотрудник подключён'
+      : state === 'waiting' ? 'Ожидаем сотрудника'
+      : state === 'closed' ? 'Снова на связи'
+      : 'Автоматический помощник';
+    var title = document.querySelector('#chatPanel .chName');
+    var detail = document.getElementById('chatSupportStatus');
+    if (title && title.textContent !== name) title.textContent = name;
+    if (detail && detail.textContent !== status) detail.textContent = status;
+    var b = document.getElementById('ctxSwitch');
+    if (b) b.textContent = (ctx === 'delivery' ? '🍕' : '') + ' ▾';
   };
 
   /* ── dinfoP: кэширование /api/delivery/info ── */
