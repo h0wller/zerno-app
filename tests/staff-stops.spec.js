@@ -319,7 +319,8 @@ test.describe('Cashier guest PIN and reward picker', () => {
         await expect.poll(() => redemptions).toHaveLength(1);
         expect(redemptions[0]).toEqual({
           id: cashierGuest.id,
-          item: 'Капучино'
+          item: 'Капучино',
+          operation_id: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
         });
         await expect(modal).not.toHaveClass(/show/);
         await expect(page.locator('#redeemBtn')).toBeHidden();
@@ -384,7 +385,8 @@ test.describe('Cashier guest PIN and reward picker', () => {
     await expect.poll(() => redemptions).toHaveLength(1);
     expect(redemptions[0]).toEqual({
       id: cashierGuest.id,
-      item: 'Капучино'
+      item: 'Капучино',
+      operation_id: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
     });
     await expect(page.locator('#gcStamps')).toContainText('Бесплатных: 0');
     await expect(page.locator('#gcRedeem')).toBeDisabled();
