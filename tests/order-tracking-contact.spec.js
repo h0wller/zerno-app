@@ -481,7 +481,10 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
   const staff = await staffResponse.json();
   const staffContext = await browser.newContext({
     baseURL: testInfo.project.use.baseURL,
-    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block'
+    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+    // Functional flow uses real controls with the existing accessibility motion preference.
+    // The dispatcher visual suite separately exercises normal-motion urgency animations.
+    reducedMotion: 'reduce'
   });
   try {
     async function initSession(target, token) {
@@ -576,7 +579,7 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
     for (const [status, index] of [['accept', 1], ['cook', 2], ['way', 3], ['done', 4]]) {
       const changed = dispatch.waitForResponse(response => new URL(response.url()).pathname === '/api/orders/' + order.id + '/status' &&
         response.request().method() === 'POST');
-      await card.locator('[data-os="' + status + '"]').click();
+      await card.locator('[data-os="' + status + '"]').click({ timeout: 10000 });
       expect((await changed).ok()).toBe(true);
       await expect(tracker.locator('.ot-progress')).toHaveAttribute('data-step-idx', String(index), { timeout: 20000 });
     }
