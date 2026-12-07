@@ -74,3 +74,86 @@ test('dispatcher cards show the next required stage, one cancel action and no sh
 
   await expect(cancelled).toHaveCount(0);
 });
+
+test('stale status conflict refreshes the queue immediately and removes the terminal order', async ({ page }) => {
+  const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'Conflict Dispatcher' } });
+  expect(seeded.ok()).toBe(true);
+  const staff = await seeded.json();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', 'dispatch');
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    sessionStorage.setItem('splashDone', '1');
+  }, staff.token);
+  let terminal = false, requests = 0;
+  const order = { id: 'conflict-order', no: 61, status: 'new', name: 'Test Buyer',
+    phone: '+7 900 000-00-00', method: 'delivery', place: 'Янтарный', addr: 'Советская 1',
+    slot: 'asap', pay: 'cash', created: new Date().toISOString(), total: 500,
+    items: [{ qty: 1, name: 'Пицца' }] };
+  await page.route('**/api/orders', route => route.fulfill({ json: { orders: terminal ? [] : [order] } }));
+  await page.route('**/api/orders/conflict-order/status', route => {
+    requests++;
+    terminal = true;
+    return route.fulfill({ status: 409, json: { error: 'Недопустимый переход статуса заказа' } });
+  });
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() => window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function');
+  await page.evaluate(() => window.setMode('orders'));
+  const card = page.locator('.orderCard[data-oid="conflict-order"]');
+  await expect(card).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await card.locator('[data-os="cancel"]').click();
+  await expect(card).toHaveCount(0, { timeout: 3000 });
+  expect(requests).toBe(1);
+});
+
+test('pending status action remains locked after queue rerender and offline refresh blocks stale actions', async ({ page }) => {
+  const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'Pending Dispatcher' } });
+  expect(seeded.ok()).toBe(true);
+  const staff = await seeded.json();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', 'dispatch');
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    sessionStorage.setItem('splashDone', '1');
+  }, staff.token);
+  let offline = false, requests = 0, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const order = { id: 'pending-order', no: 62, status: 'new', name: 'Test Buyer',
+    phone: '+7 900 000-00-00', method: 'delivery', place: 'Янтарный', addr: 'Советская 1',
+    slot: 'asap', pay: 'cash', created: new Date().toISOString(), total: 500,
+    items: [{ qty: 1, name: 'Пицца' }] };
+  await page.route('**/api/orders', route => offline
+    ? route.fulfill({ status: 503, json: { error: 'offline' } })
+    : route.fulfill({ json: { orders: [order] } }));
+  await page.route('**/api/orders/pending-order/status', async route => {
+    requests++;
+    await gate;
+    return route.fulfill({ status: 503, json: { error: 'offline' } });
+  });
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() => window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function');
+  await page.evaluate(() => window.setMode('orders'));
+  const card = page.locator('.orderCard[data-oid="pending-order"]');
+  const accept = card.locator('[data-os="accept"]');
+  await expect(accept).toBeEnabled();
+  await accept.click();
+  await expect.poll(() => requests).toBe(1);
+  try {
+    await page.evaluate(() => window.renderOrders(true, true));
+    await expect(accept).toBeDisabled({ timeout: 2000 });
+    offline = true;
+  } finally { release(); }
+  await expect(page.locator('#ordersQueueStatus')).toBeVisible();
+  await expect(accept).toBeDisabled();
+  offline = false;
+  await page.locator('#ordersRefresh').click();
+  await expect(accept).toBeEnabled();
+  expect(requests).toBe(1);
+});
