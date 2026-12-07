@@ -568,3 +568,40 @@ for (const brand of ['coffee', 'delivery']) {
     await expect(page.locator('#chatMsgs .msg.bot', { hasText: answer })).toHaveCount(1);
   });
 }
+
+test('staff inbox and badge include waiting guests on subsequent pages', async ({ page }) => {
+  const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'Paged support test' } });
+  expect(seeded.ok()).toBe(true);
+  const staff = await seeded.json();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    sessionStorage.setItem('splashDone', '1');
+  }, staff.token);
+  const first = Array.from({length:50}, (_,i) => ({
+    key:'page-thread-'+i+':d', name:'Guest '+i, ctx:'delivery', unread:1, human:1,
+    callTs:'2026-12-01T10:00:00Z', lastTs:'2026-12-01T10:00:00Z'
+  }));
+  const old = {key:'old-page-thread:d', name:'Earlier guest', ctx:'delivery', unread:1, human:1,
+    callTs:'2026-11-30T10:00:00Z', lastTs:'2026-11-30T10:00:00Z'};
+  let fail = false;
+  await page.route('**/api/chat/list**', route => {
+    const cursor = new URL(route.request().url()).searchParams.get('beforeMid');
+    return cursor ? route.fulfill({status:fail?503:200, json:fail?{error:'Temporary failure'}:{threads:[old],nextBeforeMid:null}})
+      : route.fulfill({json:{threads:first,nextBeforeMid:100}});
+  });
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() => window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.loadStaffChatPages === 'function');
+  await page.evaluate(() => { window.setMode('orders'); window.openStaffChat('delivery'); });
+  const list = page.locator('#scList [data-sck]');
+  await expect(list).toHaveCount(51);
+  await expect(list.first()).toHaveAttribute('data-sck',old.key);
+  await page.evaluate(() => window.updateStaffBadge());
+  await expect(page.locator('#chatsToggleD')).toContainText('51');
+  fail = true;
+  await page.evaluate(() => window.loadScList());
+  await expect(list).toHaveCount(51);
+});
