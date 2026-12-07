@@ -629,6 +629,23 @@ test('staff queues cannot lose waiting conversations to other brands, bot traffi
     assert.ok(delivery.json.threads.every(t => t.ctx === 'delivery'));
     assert.ok(!listed.has(archiveKeys[0]));
 
+    // Read one guest message and receive a different one between badge snapshots.
+    const key = deliveryKeys.at(-1);
+    const before = delivery.json.threads.find(t => t.key === key);
+    assert.equal(before.unread, 1);
+    assert.ok(Number.isSafeInteger(before.latestGuestMessageId));
+    const dialog = await api('GET', '/api/chat/dialog?key=' + encodeURIComponent(key), { token: dispatcher.token });
+    assert.equal(dialog.status, 200);
+    const insert = db.prepare('INSERT INTO chat(key,who,text,ts,human,read_s) VALUES(?,?,?,?,0,?)');
+    const nextGuestId = Number(insert.run(key, 'guest', 'A different message', stamp, 0).lastInsertRowid);
+    insert.run(key, 'staff', 'Staff reply', stamp, 1);
+    const after = await api('GET', '/api/chat/list', { token: dispatcher.token });
+    assert.equal(after.status, 200);
+    const updated = after.json.threads.find(t => t.key === key);
+    assert.equal(updated.unread, before.unread);
+    assert.ok(nextGuestId > before.latestGuestMessageId);
+    assert.equal(updated.latestGuestMessageId, nextGuestId);
+
     const coffee = await api('GET', '/api/chat/list', { token: cashier.token });
     assert.equal(coffee.status, 200);
     assert.ok(coffee.json.threads.some(t => t.key === coffeeKeys[0]));

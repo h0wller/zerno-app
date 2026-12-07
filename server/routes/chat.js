@@ -564,6 +564,7 @@ chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
     ), summary AS (
       SELECT page.key, page.mid, page.ctx,
         SUM(CASE WHEN c.who='guest' AND c.read_s=0 THEN 1 ELSE 0 END) unread,
+        MAX(CASE WHEN c.who='guest' THEN c.id END) latestGuestMessageId,
         MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END) human,
         MAX(CASE WHEN c.who='guest' AND c.human=1 THEN c.id END) callId,
         MAX(c.ts) lastTs
@@ -585,6 +586,7 @@ chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
     key: row.key,
     name: row.name || 'Гость',
     unread: row.unread,
+    latestGuestMessageId: row.latestGuestMessageId,
     human: row.human,
     ctx: row.ctx,
     callTs: row.callTs || '',
