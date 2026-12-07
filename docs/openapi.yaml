@@ -516,7 +516,7 @@ paths:
                       enum: [true]
                     - type: integer
                       enum: [1]
-                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Root-relative path, at most 2048 UTF-8 bytes before normalization; normalized URL at most 4096 bytes; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
+                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin, at most 2048 UTF-8 bytes before normalization; normalized URL at most 4096 bytes; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
                 via: { type: string, enum: [tg, sms], default: tg, description: 'SMS is separately gated; it is not offered by the PWA' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
@@ -688,7 +688,7 @@ paths:
               type: object
               required: [returnTo]
               properties:
-                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Root-relative path, at most 2048 UTF-8 bytes before normalization; normalized URL at most 4096 bytes; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
+                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin, at most 2048 UTF-8 bytes before normalization; normalized URL at most 4096 bytes; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -2051,7 +2051,11 @@ paths:
             schema: { type: object, required: [id, pin], properties: { id: { type: string }, pin: { type: string, pattern: '^[0-9]{4}$' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { description: Новый PIN обязателен и должен отличаться от прежнего }
+        '400':
+          description: Новый PIN обязателен и должен отличаться от прежнего
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Операция выполнена успешно (ok: true); старые сессии отозваны' }
         '401': { $ref: '#/components/responses/Unauthorized' }

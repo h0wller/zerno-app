@@ -3,7 +3,7 @@ const FLOW_CAPACITY = Object.freeze({ registration: 2000, activation: 1500, logi
 
 function flowOf(key) {
   if (/^(reg:|regtg:|regchat:|regpoll:)/.test(key)) return 'registration';
-  if (/^tgactivate(?:-chat)?:/.test(key)) return 'activation';
+  if (/^tgactivate(?:-chat|-user)?:/.test(key)) return 'activation';
   return 'login';
 }
 const MAX_OTP_ENTRY_BYTES = 8192;
