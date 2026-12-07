@@ -529,7 +529,7 @@
           throw new Error("Некорректный курсор списка обращений");
         }
         cursor = next;
-      } while (true);
+      } while (cursor !== null);
       return list.sort(function (a,b) {
         if (a.human !== b.human) return b.human - a.human;
         if (a.human) return String(a.callTs || "").localeCompare(String(b.callTs || ""));
