@@ -430,6 +430,10 @@ test('chat rate-limit retention prunes expired rows and storage cardinality has 
     assert.equal(full.status, 503);
     assert.equal(full.json.code, 'CHAT_RATE_LIMIT_STORAGE_FULL');
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM chat_rate_limits').get().count, MAX_ROWS);
+    db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(owner.customer.id);
+    const verified = await api('POST','/api/chat/send',{token:owner.token,body:{key,text:'Verified customer still has support',ctx:'coffee'}});
+    assert.equal(verified.status,200,JSON.stringify(verified.json));
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM chat_rate_limits WHERE key LIKE 'verified:%'").get().count,2);
   } finally {
     db.close();
   }
@@ -829,6 +833,9 @@ test('one client cannot exhaust anonymous claims or limiter storage belonging to
     assert.equal(denied.json.code,'CHAT_CLIENT_CAPACITY');
     assert.equal(db.prepare("SELECT COUNT(*) n FROM chat_rate_limits WHERE key LIKE 'thread:%'").get().n,0);
     assert.equal((await send(ipB,keyFor(101))).status,200);
+    db.prepare('UPDATE chat_access SET created_at=? WHERE client_hash=?').run(new Date(Date.now()-11*60000).toISOString(),clientHash);
+    assert.equal((await send(ipA,keyFor(102))).status,200);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM chat_access WHERE client_hash=?').get(clientHash).n,51);
     db.prepare('DELETE FROM chat_rate_limits').run();
     const insert=db.prepare('INSERT INTO chat_rate_limits(key,requests,window_started_at,client_hash) VALUES(?,1,?,?)');
     db.transaction(()=>{for(let i=0;i<256;i++) insert.run('thread:fixture-'+i,Date.now(),clientHash);})();

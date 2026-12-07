@@ -316,10 +316,16 @@
     return result;
   }
 
-  // A local answer is displayed as history only after it has been stored.
-  // The server rejects a late bot response if a human handoff has started.
+  function capacityRefusal(code) {
+    return ['CHAT_RATE_LIMIT','CHAT_RATE_LIMIT_STORAGE_FULL','CHAT_ANONYMOUS_CAPACITY_FULL','CHAT_CLIENT_CAPACITY'].includes(code);
+  }
+
+  // A server-backed answer is displayed only after storage acknowledgement.
+  // Anonymous FAQ mode is explicitly labelled as local, never acknowledged.
   async function publishBotReply(key, text, isCurrent) {
     if (!isCurrent() || ['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
+    const scope = window.getChatScope && window.getChatScope();
+    if (scope?.localOnly) { window.addMsg('bot',text); return; }
     try {
       const response = await fetch(API_BASE + "/api/chat/botlog", {
         method: "POST",
@@ -330,6 +336,10 @@
       if (!isCurrent()) return;
       if (response.status === 409) {
         if (window.applyChatSupportState) window.applyChatSupportState(result.state, true);
+        return;
+      }
+      if (!response.ok && capacityRefusal(result.code) && window.enableLocalGuestChat?.(scope)) {
+        window.addMsg('bot',text);
         return;
       }
       if (!response.ok || result.ok !== true) throw new Error("Bot answer not acknowledged");
@@ -370,18 +380,24 @@
     try {
       var result;
       try {
-        if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
-        if (!isCurrent()) return;
-        result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+        if (scope?.localOnly && !confirmedHumanCall) result = {state:'bot',localOnly:true};
+        else {
+          if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
+          if (!isCurrent()) return;
+          result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+        }
       } catch (e) {
-        if (isCurrent()) {
+        if (!isCurrent()) return;
+        if (!confirmedHumanCall && capacityRefusal(e?.code) && window.enableLocalGuestChat?.(scope)) {
+          result = {state:'bot',localOnly:true};
+        } else {
           // A lost response is ambiguous: do not automatically retry or promise delivery.
-          var refused = ['CHAT_VERIFICATION_REQUIRED', 'CHAT_QUEUE_FULL', 'CHAT_ANONYMOUS_CAPACITY_FULL', 'CHAT_CLIENT_CAPACITY'].includes(e?.code);
+          var refused = capacityRefusal(e?.code) || ['CHAT_VERIFICATION_REQUIRED','CHAT_QUEUE_FULL'].includes(e?.code);
           window.toast(refused ? e.message : "Не удалось подтвердить отправку. Проверьте историю чата перед повтором.", "⚠️");
           if (confirmedHumanCall) callAllowed = canCallStaff();
           showHints();
+          return;
         }
-        return;
       }
       if (!isCurrent()) return;
 
@@ -389,7 +405,7 @@
       var msgs = document.getElementById("chatMsgs");
       var hw = msgs && msgs.querySelector(".hintsWrap");
       if (hw) hw.remove();
-      if (window.recordChatMessage) window.recordChatMessage(result.messageId, "me", q);
+      if (!result.localOnly && window.recordChatMessage) window.recordChatMessage(result.messageId, "me", q);
       else window.addMsg("me", q);
       var state = result.state || (confirmedHumanCall ? 'waiting' : null);
       if (state && window.applyChatSupportState) window.applyChatSupportState(state, true);

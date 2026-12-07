@@ -627,3 +627,27 @@ for (const brand of ['coffee','delivery']) {
     expect(calls).toBe(0);
   });
 }
+
+
+test('anonymous FAQ remains available in explicitly labelled local mode when storage is full',async({page})=>{
+  let writes=0, botWrites=0;
+  await page.route('**/api/chat/thread**',route=>route.fulfill({json:{msgs:[]}}));
+  await page.route('**/api/chat/send',route=>{
+    writes++;
+    return route.fulfill({status:503,json:{error:'История недоступна',code:'CHAT_ANONYMOUS_CAPACITY_FULL'}});
+  });
+  await page.route('**/api/chat/botlog',route=>{botWrites++;return route.fulfill({json:{ok:true}});});
+  await prepare(page,'/?brand=coffee');
+  await page.locator('#chatFab').click();
+  await page.locator('#chatInput').fill('позови сотрудника');
+  await page.locator('#chatInput').press('Enter');
+  await expect(page.locator('#chatMsgs')).toContainText('История временно не сохраняется');
+  await expect(page.locator('#chatMsgs .bot').last()).toContainText('войдите в профиль');
+  await page.locator('#chatInput').fill('как копить штампы');
+  await page.locator('#chatInput').press('Enter');
+  await expect(page.locator('#chatMsgs')).toContainText('как копить штампы');
+  await expect(page.locator('#chatInput')).toHaveValue('');
+  expect(writes).toBe(1);
+  expect(botWrites).toBe(0);
+  await expect(page.locator('.chatHint',{hasText:'Позвать сотрудника'})).toHaveCount(0);
+});

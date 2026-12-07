@@ -27,7 +27,7 @@ var scThreadClosed = false;
     if (!guestContext || guestContext.key !== key || guestContext.revision !== revision) {
       const first = !guestContext;
       // A new object also fences A -> B -> A, even with the same bearer token.
-      guestContext = { key, revision, displayedIds: new Set(), stateVersion: 0 };
+      guestContext = { key, revision, displayedIds: new Set(), stateVersion: 0, localOnly: false };
       supportSnapshot = null;
       window.lastChatId = 0;
       window.historyLoaded = false;
@@ -68,6 +68,19 @@ var scThreadClosed = false;
     m.innerHTML = `${safe}<time>${now()}</time>`;
     $('#chatMsgs').append(m);
     $('#chatMsgs').scrollTop = 1e6;
+  }
+
+  // This is a degraded, browser-only FAQ mode, not a server acknowledgement.
+  // Never switch an authenticated or known staff conversation into this mode.
+  function enableLocalGuestChat(scope) {
+    if (scope !== guestScope() || !scope.key.startsWith('anon-') ||
+        getChatSupportState() !== 'bot') return false;
+    if (!scope.localOnly) {
+      scope.localOnly = true;
+      scope.stateVersion++;
+      addMsg('sys','История временно не сохраняется. Ника отвечает только в этом окне; сообщения не отправляются сотруднику. Войдите в профиль, чтобы обратиться в поддержку.');
+    }
+    return true;
   }
 
   function showTyping() {
@@ -214,6 +227,7 @@ function showBadge() {
 
   function loadHistory() {
     const scope = guestScope();
+    if (scope.localOnly) return Promise.resolve(false);
     if (guestHistoryRequest?.scope === scope) return guestHistoryRequest.promise;
     if (historyLoaded) return Promise.resolve(true);
     const request = { scope, promise: null };
@@ -226,14 +240,14 @@ function showBadge() {
         // The server retains at most 500 messages and serves 100 per page.
         for (let page = 0; page < 5; page++) {
           const result = await readGuestPage(scope, cursor);
-          if (scope !== guestScope()) return false;
+          if (scope !== guestScope() || scope.localOnly) return false;
           state = result.state;
           messages.push(...result.msgs);
           const next = result.msgs.reduce((max, m) => Math.max(max, Number(m.id) || 0), cursor);
           if (result.msgs.length < 100 || next === cursor) break;
           cursor = next;
         }
-        if (scope !== guestScope()) return false;
+        if (scope !== guestScope() || scope.localOnly) return false;
         $('#chatMsgs').innerHTML = "";
         scope.displayedIds.clear();
         window.lastChatId = 0;
@@ -511,6 +525,7 @@ async function updateStaffBadge() {
   setInterval(async () => {
     if (document.visibilityState !== 'visible') return;
     const scope = guestScope();
+    if (scope.localOnly) return;
     if (!historyLoaded) { await loadHistory(); return; }
     if (guestPollRequest?.scope === scope) return;
     const request = { scope };
@@ -518,7 +533,7 @@ async function updateStaffBadge() {
     try {
       const version = scope.stateVersion;
       const r = await readGuestPage(scope, lastChatId);
-      if (scope !== guestScope()) return;
+      if (scope !== guestScope() || scope.localOnly) return;
       let newlyUnread = 0;
       for (const m of r.msgs) {
         if (m.id <= lastChatId) continue;
@@ -633,7 +648,7 @@ async function updateStaffBadge() {
   /* ── shim в window — контракт F1.3 ── */
   Object.assign(window, {
     addMsg, showTyping, hideTyping, renderChips, botReply, chatKey, sendChat,
-    showBadge, initChatPointer, loadHistory, getChatScope: guestScope, recordChatMessage, getChatSupportState, applyChatSupportState,
+    showBadge, initChatPointer, loadHistory, getChatScope: guestScope, enableLocalGuestChat, recordChatMessage, getChatSupportState, applyChatSupportState,
     openStaffChat, openStaffChatThread, closeStaffChat, loadScList, openScDialog, scSend, updateStaffBadge,
   });
     /* ── открыть конкретное обращение из кнопки в Telegram: ?chat=<key> ── */
