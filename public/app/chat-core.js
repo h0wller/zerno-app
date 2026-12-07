@@ -314,9 +314,11 @@
     CS.setChatCtx(curCtx);
     var key = window.chatKey();
     var revision = Number(window.__authSessionRevision) || 0;
-    var attempt = JSON.stringify([key, revision]);
+    var scope = window.getChatScope && window.getChatScope();
+    var attempt = scope || JSON.stringify([key, revision]);
     var isCurrent = function () {
-      return (Number(window.__authSessionRevision) || 0) === revision && window.chatKey() === key;
+      return (Number(window.__authSessionRevision) || 0) === revision && window.chatKey() === key &&
+        (!scope || scope === window.getChatScope());
     };
 
     if (pendingChatSends.has(attempt)) return;
@@ -330,6 +332,8 @@
     pendingChatSends.add(attempt);
     var result;
     try {
+      if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
+      if (!isCurrent()) return;
       result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
     } catch (e) {
       if (isCurrent()) {
@@ -348,9 +352,10 @@
     var msgs = document.getElementById("chatMsgs");
     var hw = msgs && msgs.querySelector(".hintsWrap");
     if (hw) hw.remove();
-    window.addMsg("me", q);
+    if (window.recordChatMessage) window.recordChatMessage(result.messageId, "me", q);
+    else window.addMsg("me", q);
     var state = result.state || (confirmedHumanCall ? 'waiting' : null);
-    if (state && window.applyChatSupportState) window.applyChatSupportState(state);
+    if (state && window.applyChatSupportState) window.applyChatSupportState(state, true);
 
     if (confirmedHumanCall) {
       callAllowed = false;
@@ -439,14 +444,15 @@
   window.reloadChatThread = async function () {
     var msgs = document.getElementById("chatMsgs");
     if (!msgs) return;
-    msgs.innerHTML = "";
-    lastChatId = 0;
-    historyLoaded = false;
+    var scope = window.getChatScope && window.getChatScope();
     callAllowed = false;
+    var loaded = false;
     try {
-      if (typeof loadHistory === "function") await loadHistory();
+      if (typeof loadHistory === "function") loaded = await loadHistory();
     } catch (e) {}
-    if (!CS.getSupportPending() && !msgs.children.length)
+    if (scope && scope !== window.getChatScope()) return;
+    if (loaded && !CS.getSupportPending() && !msgs.children.length &&
+        !['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState()))
       window.addMsg(
         "bot",
         CS.getChatCtx() === "delivery" ? CS.GREET_D : CS.GREET_C
