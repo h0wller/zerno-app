@@ -496,7 +496,7 @@ paths:
       summary: Начать регистрацию через Telegram-бота
       description: >-
         Создаёт Telegram deep link для проверки собственного номера телефона.
-        Для PWA returnTo обязателен; PIN и consent обязательны. SMS не показывается
+        Для PWA returnTo обязателен; consent обязателен. Legacy name/PIN не используются для Telegram-профиля; PIN задаётся после входа. SMS не показывается
         в PWA; legacy SMS-вариант остаётся отдельно управляемой серверной интеграцией.
       requestBody:
         required: true
@@ -508,9 +508,9 @@ paths:
               properties:
                 phone: { type: string }
                 name: { type: string, maxLength: 24 }
-                pin: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$', description: 'Required for PWA requests with returnTo' }
+                pin: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$', description: 'Legacy optional field; ignored for Telegram account credentials' }
                 consent:
-                  description: 'Required for PWA requests with returnTo or PIN; accepts numeric 1 or boolean true'
+                  description: 'Required; accepts numeric 1 or boolean true'
                   oneOf:
                     - type: boolean
                       enum: [true]
@@ -553,7 +553,7 @@ paths:
     post:
       tags: [Auth]
       summary: Проверка конкретной попытки Telegram-регистрации
-      description: Использует одноразовый случайный pollToken, выданный тому же браузеру при запросе Telegram-ссылки. После успешного чтения ключ удаляется. По номеру телефона токен или статус получить нельзя.
+      description: Использует одноразовый случайный pollToken, выданный тому же браузеру при запросе Telegram-ссылки. После успешного чтения ключ удаляется. Возвращается только статус; сессия или профиль никогда не выдаются. По номеру телефона статус получить нельзя.
       requestBody:
         required: true
         content:
@@ -567,15 +567,13 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
-          description: Подтверждение ещё ожидается либо профиль готов; при успехе возвращаются token и customer
+          description: Подтверждение ещё ожидается либо профиль готов; вход выполняется отдельно
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   confirmed: { type: boolean }
-                  token: { type: string }
-                  customer: { $ref: '#/components/schemas/Customer' }
         '400':
           description: Неверный pollToken
           content:
@@ -719,8 +717,8 @@ paths:
   /api/auth/tg-link:
     post:
       tags: [Auth]
-      summary: Вход или привязка Telegram initData
-      description: Публичный маршрут; проверяет подпись и свежесть initData. При необходимости запускает подтверждение номера телефона в боте.
+      summary: Определение следующего шага по Telegram initData
+      description: Публичный маршрут; проверяет подпись и свежесть initData, но не выдаёт сессию. При необходимости запускает подтверждение собственного контакта в боте того же Telegram-аккаунта.
       requestBody:
         required: true
         content:
@@ -759,8 +757,8 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
           description: >-
-            Вход выполнен ({token, customer}), либо needBotConfirm=true с tgUrl: номер нужно подтвердить в боте
-            тем же аккаунтом Telegram, затем повторить вызов.
+            needLogin=true для связанного профиля, needPhone=true для незарегистрированного, либо needBotConfirm=true с tgUrl.
+            Для входа после подтверждения контакта необходим отдельный PIN или OTP из Telegram. Сессионный токен не возвращается.
         '401': { description: "Подпись initData неверна или устарела" }
         '400':
           description: "Номер введён не полностью"
@@ -768,6 +766,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Telegram уже привязан к нескольким профилям; требуется проверка администратором }
+        '429': { description: Слишком много запросов подтверждения }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/me:

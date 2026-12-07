@@ -39,13 +39,13 @@ import { openTelegramLink } from './telegram-link.js';
     };
   }
 
-  function validateRegistrationForm(form) {
+  function validateRegistrationForm(form, telegramOnly = false) {
     var consentBox = document.getElementById('consentBox');
     if (!consentBox || !consentBox.checked) {
       toast('Отметь согласие с политикой конфиденциальности', '⚠️');
       return false;
     }
-    if (form.name.length < 2) {
+    if (!telegramOnly && form.name.length < 2) {
       toast('Введите имя', '✍️');
       return false;
     }
@@ -53,7 +53,7 @@ import { openTelegramLink } from './telegram-link.js';
       toast('Введите номер полностью', '📵');
       return false;
     }
-    if (!/^\d{4}$/.test(form.pin)) {
+    if (!telegramOnly && !/^\d{4}$/.test(form.pin)) {
       toast('PIN — ровно 4 цифры', '🔐');
       return false;
     }
@@ -168,8 +168,6 @@ import { openTelegramLink } from './telegram-link.js';
         body: {
           initData: window.__tgInitData,
           phone: form.phone,
-          name: form.name,
-          pin: form.pin,
           consent: 1,
           src: getRegSource()
         }
@@ -182,12 +180,12 @@ import { openTelegramLink } from './telegram-link.js';
         return true;
       }
 
-      if (response && response.token && response.customer) {
-        await completeRegistration(response, response.isNew === true ? true : response.isNew === false ? false : undefined);
+      if (response && response.needLogin) {
+        promptTelegramLogin(form.phone);
         return true;
       }
-
-      return false;
+      toast('Не удалось подтвердить состояние регистрации. Войдите по коду из Telegram.', '⚠️');
+      return true;
     } catch (error) {
       if (error.code === 409) {
         openExistingProfile(form.phone, 'Номер уже зарегистрирован — входим');
@@ -196,6 +194,14 @@ import { openTelegramLink } from './telegram-link.js';
       }
       return true;
     }
+  }
+
+  function promptTelegramLogin(phone) {
+    if (typeof window.openAuth === 'function') window.openAuth(true);
+    else authSwap(true);
+    var input = document.getElementById('logPhone');
+    if (input && phone) input.value = fmtPhone(phone);
+    toast('Номер подтверждён. Получите код для входа в Telegram. PIN можно задать после входа.', '🔑');
   }
 
   var TELEGRAM_REGISTRATION_SESSION_KEY = 'zt_tg_registration';
@@ -223,6 +229,7 @@ import { openTelegramLink } from './telegram-link.js';
     try {
       localStorage.setItem(TELEGRAM_REGISTRATION_SESSION_KEY, JSON.stringify({
         pollToken: attempt.pollToken,
+        phone: attempt.phone || '',
         expiresAt: attempt.expiresAt,
         authSessionRevision: attempt.authSessionRevision,
         sessionToken: attempt.sessionToken
@@ -314,16 +321,12 @@ import { openTelegramLink } from './telegram-link.js';
           return;
         }
 
-        if (result && result.confirmed && result.token && result.customer) {
+        if (result && result.confirmed === true) {
           activeTelegramRegistration = null;
           clearSavedTelegramAttempt(attempt.pollToken);
           try { localStorage.removeItem('zt_src'); } catch (_) {}
-          setRegistrationTelegramState('confirmed', 'Номер подтверждён. Профиль готов.');
-          await completeRegistration(
-            { token: result.token, customer: result.customer },
-            true,
-            { preserveContext: true }
-          );
+          setRegistrationTelegramState('confirmed', 'Номер подтверждён. Войдите по коду из Telegram.');
+          promptTelegramLogin(attempt.phone);
           return;
         }
         setRegistrationTelegramState('waiting', 'Откройте бота и поделитесь своим номером.', registrationTelegramUi.url);
@@ -368,6 +371,7 @@ import { openTelegramLink } from './telegram-link.js';
     telegramRegistrationGeneration += 1;
     var attempt = {
       pollToken: saved.pollToken,
+      phone: saved.phone || '',
       expiresAt: Number(saved.expiresAt),
       authSessionRevision: authSessionRevision(),
       sessionToken: saved.sessionToken || null,
@@ -381,7 +385,7 @@ import { openTelegramLink } from './telegram-link.js';
   async function startTelegramRegistration(button) {
     if (!button) return;
     var form = readRegistrationForm();
-    if (!validateRegistrationForm(form)) return;
+    if (!validateRegistrationForm(form, true)) return;
 
     // A new click supersedes the previous attempt, including an in-flight poll.
     if (activeTelegramRegistration) {
@@ -404,9 +408,7 @@ import { openTelegramLink } from './telegram-link.js';
         var response = await api('/auth/request-reg-otp', {
           method: 'POST',
           body: {
-            name: form.name,
             phone: form.phone,
-            pin: form.pin,
             consent: 1,
             via: 'tg',
             returnTo: getRegistrationReturnPath(),
@@ -429,6 +431,7 @@ import { openTelegramLink } from './telegram-link.js';
         }
         attempt = {
           pollToken: response.pollToken,
+          phone: form.phone,
           expiresAt: expiry,
           authSessionRevision: revision,
           sessionToken: sessionToken,
@@ -520,7 +523,7 @@ import { openTelegramLink } from './telegram-link.js';
   async function submitRegistration(button) {
     if (button.disabled) return;
     var form = readRegistrationForm();
-    if (!validateRegistrationForm(form)) return;
+    if (!validateRegistrationForm(form, !!window.__tgInitData)) return;
 
     beginAuthOperation();
     setRegistrationButtonBusy(button, true);

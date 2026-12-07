@@ -111,100 +111,50 @@ authRouter.post('/api/auth/tg-link', (req, res) => {
   const tgId = String(valid.user.id);
   const tgName = [valid.user.first_name, valid.user.last_name].filter(Boolean).join(' ') || valid.user.username || 'Гость';
 
-  // 1. Проверяем, есть ли уже профиль с таким Telegram ID
-  const linkedRows = db.prepare('SELECT id FROM customers WHERE tg=?').all(tgId);
+  const linkedRows = db.prepare('SELECT id FROM customers WHERE tg=? LIMIT 2').all(tgId);
   if (linkedRows.length > 1) {
     return res.status(409).json({ error: 'Этот Telegram привязан к нескольким профилям. Обратитесь к администратору.' });
   }
-  let c = linkedRows.length === 1 ? db.prepare('SELECT * FROM customers WHERE id=?').get(linkedRows[0].id) : null;
-  if (c) {
-    addHist(c.id, 'Вход через Telegram Mini App', 'Telegram');
-    return res.json({ token: issueToken(c.id), customer: cust(c), isNew: false });
+  if (linkedRows.length === 1) {
+    // Launch data can be copied into an ordinary browser. Authentication requires
+    // a separate one-time code delivered to the verified Telegram identity (or existing PIN).
+    return res.json({ needLogin: true });
   }
-
-  // 2. Если профиля нет по TG — проверяем, передан ли номер
   const rawPhone = String(req.body.phone || '').trim();
   if (!rawPhone) {
-    return res.json({
-      needPhone: true,
-      tgUser: {
-        id: tgId,
-        name: tgName,
-        username: valid.user.username || null
-      }
-    });
+    return res.json({ needPhone: true, tgUser: { id: tgId, name: tgName, username: valid.user.username || null } });
   }
-
   const p = fmtPhone(rawPhone);
-  if (ph10(p).length < 10) {
-    return res.status(400).json({ error: 'Введите номер полностью' });
-  }
-  // Не полагаемся только на UI: согласие обязательно для привязки/создания профиля по номеру.
+  if (ph10(p).length !== 10) return res.status(400).json({ error: 'Введите номер полностью' });
   if (req.body.consent !== 1 && req.body.consent !== true) {
     return res.status(400).json({ error: 'Нужно согласие с политикой конфиденциальности' });
   }
-
-  // Номер не доказан: привязка и создание профиля по номеру возможны только после подтверждения контактом в боте
-  // от того же Telegram-аккаунта (см. webhook: tgChat совпадает с этим tgId).
-  const confirmed = otpStore.get('reg:' + p);
-  const botOk = isOtpLive(confirmed) && !!confirmed.confirmed && String(confirmed.tgChat) === tgId;
-  if (!botOk) {
-    const botToken = crypto.randomBytes(6).toString('hex');
-    otpStore.set('regtg:' + botToken, { phone: p, name: String(req.body.name || '').trim(), expires: Date.now() + 10 * 60 * 1000 });
-    otpStore.set('reg:' + p, { code: null, confirmed: false, expires: Date.now() + 10 * 60 * 1000 });
-    registerFail(req, 'reg-otp-send', p);
-    return res.json({ needBotConfirm: true, tgUrl: `https://t.me/${TG_BOT_USERNAME}?start=reg_${botToken}` });
-  }
-  otpStore.delete('reg:' + p);
-  clearLock(req, 'reg', p);
-  clearLock(req, 'reg-otp-send', p);
-
-  // 3. Ищем существующего клиента по номеру телефона
-  c = db.prepare('SELECT * FROM customers WHERE phone=?').get(p);
-  if (c) {
-    const linked = linkTelegram(db, c.id, tgId);
-    if (!linked.ok) return res.status(409).json({ error: 'Не удалось привязать Telegram к профилю. Возможно, он уже связан с другим аккаунтом.' });
-    db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(c.id);
-    if (!c.welcome) {
-      grantWelcome(c.id, 'Telegram');
-    }
-    grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
-    addHist(c.id, 'Telegram привязан через Mini App', 'Telegram');
-    const updated = db.prepare('SELECT * FROM customers WHERE id=?').get(c.id);
-    return res.json({ token: issueToken(c.id), customer: cust(updated), isNew: false });
-  }
-
-  // 4. Создаем нового клиента сразу верифицированным через Telegram
-  const finalName = String(req.body.name || '').trim() || tgName;
-  const pin = String(req.body.pin || '').trim();
-  const r = createCustomerWithSource(res, finalName, p, pin, req.body.src);
-  if (!r) return;
-  const linked = linkTelegram(db, r.customer.id, tgId);
-  if (!linked.ok) {
-    db.prepare('DELETE FROM customers WHERE id=?').run(r.customer.id);
-    return res.status(409).json({ error: 'Не удалось привязать Telegram к новому профилю. Попробуйте войти снова.' });
-  }
-  db.prepare('UPDATE customers SET verified=1, consent=? WHERE id=?')
-    .run(nowISO() + ' v1', r.customer.id);
-  grantWelcome(r.customer.id, 'Telegram');
-  grantBonus(r.customer.id, req.body.src === QR_SOURCE ? 'qr' : 'signup');
-  addHist(r.customer.id, 'Регистрация через Telegram Mini App', 'Telegram');
-
-  const newCust = db.prepare('SELECT * FROM customers WHERE id=?').get(r.customer.id);
-  return res.json({ token: issueToken(r.customer.id), customer: cust(newCust), isNew: true });
+  const now = Date.now();
+  const wait = Math.max(lockedSeconds(req,'reg',p),lockedSeconds(req,'reg-otp-send',p));
+  if (wait > 0) return res.status(429).json({ error: 'Слишком часто. Пауза ' + wait + ' сек.' });
+  if (respondOtpSendBlock(res,getOtpSendBlockReason(getOtpSendState('register',p),now))) return;
+  const botToken = crypto.randomBytes(16).toString('hex');
+  // The actual contact share must come from the same Telegram identity. Never
+  // accept a requester-selected PIN/name or hand a session to the launch browser.
+  otpStore.set('regtg:' + botToken, {
+    phone:p, expectedTelegramId:tgId, src:req.body.src===QR_SOURCE ? QR_SOURCE : '',
+    expires:now+10*60*1000
+  });
+  recordOtpSend('register',p,now);
+  registerFail(req,'reg-otp-send',p);
+  return res.json({ needBotConfirm:true, tgUrl:'https://t.me/'+TG_BOT_USERNAME+'?start=reg_'+botToken });
 });
 
 authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   const p = fmtPhone(req.body.phone || '');
   const reqPin = String(req.body.pin || '').trim();
   const reqSource = req.body.src === QR_SOURCE ? QR_SOURCE : '';
-  if ((req.body.returnTo || req.body.pin) && req.body.consent !== 1 && req.body.consent !== true) {
+  if (req.body.consent !== 1 && req.body.consent !== true) {
     return res.status(400).json({ error: 'Нужно согласие с политикой конфиденциальности' });
   }
   if (reqPin && !/^\d{4}$/.test(reqPin)) return res.status(400).json({ error: 'PIN — ровно 4 цифры' });
   const returnUrl = req.body.returnTo ? normalizeAppReturnUrl(req.body.returnTo) : null;
   if (req.body.returnTo && !returnUrl) return res.status(400).json({ error: 'Некорректный адрес возврата в приложение' });
-  if (returnUrl && !/^\d{4}$/.test(reqPin)) return res.status(400).json({ error: 'Для регистрации через Telegram задайте PIN из четырёх цифр' });
   const via = req.body.via === 'sms' ? 'sms' : 'tg';
   if (ph10(p).length < 10) return res.status(400).json({ error: 'Введите номер полностью' });
   if (via === 'sms' && !SMS_AUTH_ENABLED) {
@@ -223,9 +173,8 @@ authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   if (via === 'tg') {
     const token = crypto.randomBytes(16).toString('hex');
     const pollToken = crypto.randomBytes(32).toString('hex');
-    const reqName = String(req.body.name || '').trim();
     otpStore.set('regtg:' + token, {
-      phone: p, name: reqName, pin: reqPin, src: reqSource, returnUrl, pollToken, expires: Date.now() + 10 * 60 * 1000
+      phone: p, src: reqSource, returnUrl, pollToken, expires: Date.now() + 10 * 60 * 1000
     });
     otpStore.set('reg:' + p, { code: null, confirmed: false, expires: now + 10 * 60 * 1000 });
     recordOtpSend('register', p, now);
@@ -261,7 +210,7 @@ authRouter.post('/api/auth/check-reg', (req, res) => {
     return res.json({ confirmed: false });
   }
   otpStore.delete('regpoll:' + pollToken);
-  return res.json({ confirmed: true, token: st.token, customer: st.customer });
+  return res.json({ confirmed: true });
 });
 
 authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
@@ -336,7 +285,14 @@ function normalizeAppReturnUrl(value) {
   try {
     const target = new URL(raw, APP_URL);
     if (target.origin !== new URL(APP_URL).origin) return null;
-    ['auth_token', 'access_token', 'token', 'pollToken'].forEach(key => target.searchParams.delete(key));
+    ['auth_token', 'access_token', 'token', 'pollToken','tgWebAppData'].forEach(key => target.searchParams.delete(key));
+    const hashParams = new URLSearchParams(target.hash.slice(1));
+    if (hashParams.has('tgWebAppData') || hashParams.has('auth_token') || hashParams.has('access_token')) {
+      for (const key of [...hashParams.keys()]) {
+        if (key.startsWith('tgWebApp') || ['auth_token','access_token','token','pollToken'].includes(key)) hashParams.delete(key);
+      }
+      target.hash = hashParams.toString();
+    }
     return target.toString();
   } catch (_) {
     return null;

@@ -93,10 +93,10 @@
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
 | `core/auth-session.js` | Установка/сброс клиентской сессии, монотонная ревизия `window.__authSessionRevision` для защиты асинхронных auth-flow от устаревших ответов, сброс `__ztAuthDead`, безопасная запись localStorage, повторная привязка сохранённого FCM token после входа | `window.setUser`; `window.__authSessionRevision`; `ztBus` event `auth:user-changed` |
-| `core/auth.js` | Единственный владелец `#authModal` (open/close/swap и сброс временного состояния), вход по PIN/OTP, `#profileTopBtn`, выход и удаление аккаунта; отдельный входной OTP не связан с регистрационным SMS UI | `window.openAuth`, `window.closeAuth`, `window.authSwap` |
+| `core/auth.js` | Единственный владелец `#authModal` (open/close/swap и сброс временного состояния), вход по PIN/OTP; Telegram launch только определяет следующий шаг, без установки сессии, `#profileTopBtn`, выход и удаление аккаунта; отдельный входной OTP не связан с регистрационным SMS UI | `window.openAuth`, `window.closeAuth`, `window.authSwap` |
 | `core/auth-pin.js` | Единственный владелец `#setPinModal`: задание PIN для старого профиля и смена PIN | `window.openSetPin`, `window.closeSetPin` |
 | `core/telegram-link.js` | Общий helper внешних Telegram deep links: синхронный popup в обычном браузере, нативный `openTelegramLink` только в Mini App, blocked-popup fallback возвращается вызывающему модулю; DOM status принадлежат registration/profile owners | `isTelegramMiniApp`, `openTelegramLink` |
-| `core/registration.js` | Создание профиля и согласие; web/PWA имеет «Зарегистрироваться через Telegram» с одноразовым `check-reg` polling, TTL, resume, отменой предыдущей попытки и защитой `__authSessionRevision`; обычное «Создать профиль» оставляет pending-активацию; регистрацию и профиль обслуживает общий helper `core/telegram-link.js`; регистрационный SMS UI отсутствует | — |
+| `core/registration.js` | Создание профиля и согласие; web/PWA имеет «Зарегистрироваться через Telegram» с одноразовым `check-reg` polling статуса без токена, переходом к отдельному входу по OTP, TTL, resume, отменой предыдущей попытки и защитой `__authSessionRevision`; обычное «Создать профиль» оставляет pending-активацию; регистрацию и профиль обслуживает общий helper `core/telegram-link.js`; регистрационный SMS UI отсутствует | — |
 | `core/staffpin.js` | `#pinModal` (код сотрудника), `tryActivate`, делегирование submit форм | `window.openPin`, `window.closePin`, `window.tryActivate` |
 
 ## 8. Персонал: кассир и сканер

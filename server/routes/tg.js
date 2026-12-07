@@ -9,7 +9,7 @@ import { grantWelcome } from '../domain/loyalty.js';
 import { grantBonusDetailed, findFreeDeliveryCode, QR_SOURCE } from '../domain/bonuses.js';
 import { formatWelcomeBonusMessage } from '../domain/welcome-bonus-message.js';
 import { formatTelegramBenefitsMessage } from '../domain/telegram-benefits-message.js';
-import { cust, addHist, issueToken } from '../domain/helpers.js';
+import { cust, addHist } from '../domain/helpers.js';
 import { createCustomer } from '../domain/customers.js';
 import { linkTelegram, findUniqueTelegramCustomer } from '../domain/telegram-link.js';
 import { nowISO } from '../utils/id-time.js';
@@ -385,12 +385,15 @@ export function createTgRouter({ appKb }) {
         tgSend(chatId, 'Ссылка для подтверждения устарела ⏳\nНажмите «Зарегистрироваться через Telegram» в приложении ещё раз.');
         return;
       }
+      if (st.expectedTelegramId && String(st.expectedTelegramId) !== chatId) {
+        await tgSend(chatId, 'Эта ссылка предназначена для другого аккаунта Telegram. Откройте приложение заново.');
+        return;
+      }
       otpStore.set('regchat:' + chatId, {
         token, pollToken: st.pollToken || null, phone: st.phone,
-        name: st.name || '', pin: st.pin || '', src: st.src || '', returnUrl: st.returnUrl || null,
-        expires: st.expires
+        src: st.src || '', returnUrl: st.returnUrl || null, expires: st.expires
       });
-      await tgSend(chatId, 'Чтобы завершить регистрацию, поделитесь своим номером кнопкой ниже 👇', appKb());
+      await tgSend(chatId, 'Чтобы создать или подтвердить свой профиль, поделитесь своим номером кнопкой ниже. Вход в приложение выполняется отдельно, по коду из Telegram. Никому не передавайте этот код.', appKb());
       return;
     }
 
@@ -531,19 +534,29 @@ export function createTgRouter({ appKb }) {
           const targetCust = db.prepare('SELECT * FROM customers WHERE phone=?').get(contactPhone);
           let bonusOutcome = { status: 'unknown' };
           if (targetCust) {
-            const linked = linkTelegram(db, targetCust.id, String(chatId));
+            const linked = db.transaction(() => {
+              const result = linkTelegram(db,targetCust.id,String(chatId));
+              if (result.ok && !targetCust.verified && targetCust.role === 'guest') {
+                // A pending profile may have been created by someone else. The
+                // contact owner must set their own PIN after proving fresh login.
+                db.prepare("UPDATE customers SET pin='', actcode=NULL WHERE id=?").run(targetCust.id);
+                db.prepare("DELETE FROM tokens WHERE ref=? AND kind='user'").run(targetCust.id);
+              }
+              if (result.ok) db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(targetCust.id);
+              return result;
+            }).immediate();
             if (!linked.ok) {
               await tgSend(chatId, 'Этот Telegram уже привязан к другому профилю. Напишите администратору, чтобы безопасно разобраться с аккаунтами.');
               return;
             }
-            db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(targetCust.id);
             if (!targetCust.welcome) grantWelcome(targetCust.id, 'Telegram');
             bonusOutcome = grantBonusDetailed(targetCust.id, targetCust.src === QR_SOURCE ? 'qr' : 'signup');
             addHist(targetCust.id, 'Вход через Telegram-подтверждение', 'Telegram');
           } else {
             const tgUserName = [u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' ');
-            const newName = pend.name || tgUserName || 'Гость';
-            const r = createCustomer(newName, contactPhone, pend.pin || '');
+            const safeName = tgUserName.trim().slice(0,24);
+            const newName = safeName.length >= 2 ? safeName : 'Гость';
+            const r = createCustomer(newName, contactPhone, '');
             if (!r.err && r.customer) {
               if (pend.src === QR_SOURCE) db.prepare('UPDATE customers SET src=? WHERE id=?').run(QR_SOURCE, r.customer.id);
               const linked = linkTelegram(db, r.customer.id, String(chatId));
@@ -560,31 +573,18 @@ export function createTgRouter({ appKb }) {
           }
 
           const finalCust = db.prepare('SELECT * FROM customers WHERE phone=?').get(contactPhone);
-          const sessionToken = finalCust && pend.pollToken ? issueToken(finalCust.id) : null;
           const custObj = finalCust ? cust(finalCust) : null;
 
-          // Phone-keyed state is used only by signed Telegram initData linking.
-          // Browser registration receives the session through its per-attempt pollToken.
-          otpStore.set('reg:' + contactPhone, {
-            code: null,
-            confirmed: true,
-            tgChat: chatId,
-            expires: Date.now() + 10 * 60 * 1000
-          });
-          if (pend.pollToken && sessionToken && custObj) {
-            otpStore.set('regpoll:' + pend.pollToken, {
-              confirmed: true,
-              token: sessionToken,
-              customer: custObj,
-              expires: Date.now() + 10 * 60 * 1000
-            });
+          // Registration completion is only a status notification. Neither the
+          // requesting browser nor its poll token receives any login credential.
+          if (pend.pollToken && custObj) {
+            otpStore.set('regpoll:' + pend.pollToken, { confirmed: true, expires: Date.now() + 10 * 60 * 1000 });
           }
           otpStore.delete('regchat:' + chatId);
           otpStore.delete('regtg:' + pend.token);
 
           await tgSend(chatId, '👍 Номер подтверждён', { remove_keyboard: true });
-          // Browser registration completes through the one-time poll; never put the session token into its return URL.
-          // Mini App authenticates the actual Telegram identity using signed initData.
+          // Return links contain no credentials. Login requires a separate PIN or Telegram OTP.
           const authQuery = '?src=tg';
           const returnKeyboard = pend.returnUrl
             ? [[{ text: 'Вернуться в приложение', url: pend.returnUrl }]]
@@ -600,8 +600,8 @@ export function createTgRouter({ appKb }) {
             '🎉 <b>Профиль готов, ' + escapeTelegramHtml(custObj ? custObj.name : '') + '!</b>\n\n' +
             formatWelcomeBonusMessage(bonusOutcome) + '\n\n' + benefitDetails +
             (pend.returnUrl
-              ? '\n\nРегистрация завершена. Вернитесь в приложение по кнопке ниже.'
-              : '\n\nОткройте нужный раздел в Telegram — приложение выполнит вход 👇'),
+              ? '\n\nРегистрация завершена. Вернитесь в приложение и войдите по коду из Telegram. После входа сможете задать свой PIN.'
+              : '\n\nОткройте нужный раздел и войдите по коду из Telegram 👇'),
             { inline_keyboard: returnKeyboard }
           );
         } else {
