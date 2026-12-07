@@ -28,6 +28,12 @@ const reviewDialogSubtitle = document.getElementById('dashReviewDetailSubtitle')
 let reviewCursor = null;
 let reviewLoading = false;
 let reviewRevision = 0;
+let reviewDetailRevision = 0;
+let reviewAppliedQuery = null;
+function reviewSession() {
+  return JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+}
+function reviewAuthorized() { return window.me?.role === 'admin' && document.documentElement.getAttribute('data-staff-role') === 'admin'; }
 
 function formatReviewDate(value) {
   const date = new Date(value);
@@ -95,15 +101,23 @@ function renderReviewRows(rows, append = false) {
 }
 
 async function loadOrderReviews(reset = true) {
-  if (!reviewHost || reviewLoading) return;
-  if (document.documentElement.getAttribute('data-staff-role') !== 'admin') {
+  if (!reviewHost) return;
+  if (!reviewAuthorized()) {
     reviewStatus.textContent = 'Просмотр отзывов доступен только владельцу.';
     return;
   }
+  const filter = reviewQuery(false);
+  if (!reset && filter !== reviewAppliedQuery) reset = true;
+  if (!reset && (reviewLoading || !reviewCursor)) return;
   reviewLoading = true;
-  const revision = ++reviewRevision;
+  const revision = ++reviewRevision, session = reviewSession();
+  const isCurrent = () => revision === reviewRevision && session === reviewSession() && reviewAuthorized();
+  reviewMore.disabled = true;
   if (reset) {
     reviewCursor = null;
+    reviewAppliedQuery = null;
+    reviewMore.hidden = true;
+    reviewSummary.innerHTML = '';
     reviewList.innerHTML = '';
     reviewStatus.textContent = 'Загружаем отзывы…';
   } else {
@@ -113,7 +127,11 @@ async function loadOrderReviews(reset = true) {
   try {
     const query = reviewQuery(!reset);
     const response = await api('/admin/reviews' + (query ? '?' + query : ''));
-    if (revision !== reviewRevision) return;
+    if (!isCurrent()) return;
+    if (filter !== reviewQuery(false)) {
+      return loadOrderReviews(true);
+    }
+    reviewAppliedQuery = filter;
     const rows = Array.isArray(response.reviews) ? response.reviews : [];
     renderReviewSummary(response.summary || {});
     renderReviewRows(rows, !reset);
@@ -123,12 +141,12 @@ async function loadOrderReviews(reset = true) {
       ? (response.hasMore ? 'Отзывы загружены. Можно открыть следующую страницу.' : 'Показаны все отзывы по выбранным фильтрам.')
       : (reset ? 'По выбранным фильтрам отзывов нет.' : 'Больше отзывов нет.');
   } catch (error) {
-    if (revision === reviewRevision) {
+    if (isCurrent()) {
       reviewStatus.textContent = 'Не удалось загрузить отзывы: ' + (error.message || 'ошибка запроса');
       if (reset) reviewList.innerHTML = '<div class="bt">Не удалось получить список. Проверьте соединение и повторите запрос.</div>';
     }
   } finally {
-    if (revision === reviewRevision) {
+    if (isCurrent()) {
       reviewLoading = false;
       reviewMore.disabled = false;
     }
@@ -136,12 +154,15 @@ async function loadOrderReviews(reset = true) {
 }
 
 async function openReviewDetails(id) {
-  if (!reviewDialog || !id) return;
+  if (!reviewDialog || !id || !reviewAuthorized()) return;
+  const revision = ++reviewDetailRevision, session = reviewSession();
+  const isCurrent = () => revision === reviewDetailRevision && session === reviewSession() && reviewAuthorized() && reviewDialog.open;
   reviewDialogContent.innerHTML = '<p>Загружаем сведения о заказе…</p>';
   reviewDialogSubtitle.textContent = '';
-  reviewDialog.showModal();
+  if (!reviewDialog.open) reviewDialog.showModal();
   try {
     const response = await api('/admin/reviews/' + encodeURIComponent(id));
+    if (!isCurrent()) return;
     const review = response.review || {};
     const order = response.order || {};
     const items = Array.isArray(order.items) ? order.items : [];
@@ -165,6 +186,7 @@ async function openReviewDetails(id) {
       (order.comment ? '<p><b>Комментарий к заказу:</b> ' + esc(order.comment) + '</p>' : '') +
       '</section>';
   } catch (error) {
+    if (!isCurrent()) return;
     reviewDialogContent.innerHTML = '<p>Не удалось загрузить сведения: ' + esc(error.message || 'ошибка запроса') + '</p>';
   }
 }
@@ -184,9 +206,29 @@ if (reviewHost) {
     if (button) openReviewDetails(button.dataset.openReview);
   });
   reviewDialogClose?.addEventListener('click', () => reviewDialog.close());
+  reviewDialog?.addEventListener('close', () => { if (!reviewDialog.open) reviewDetailRevision++; });
   reviewDialog?.addEventListener('click', event => {
     if (event.target === reviewDialog) reviewDialog.close();
   });
 }
 
+let lastReviewSession = reviewSession();
+window.ztBus?.on('auth:user-changed', () => {
+  if (lastReviewSession === reviewSession()) return;
+  lastReviewSession = reviewSession();
+  reviewRevision++;
+  reviewDetailRevision++;
+  reviewLoading = false;
+  reviewCursor = null;
+  reviewAppliedQuery = null;
+  if (reviewHost) {
+    reviewList.innerHTML = '';
+    reviewSummary.innerHTML = '';
+    reviewStatus.textContent = '';
+    reviewMore.hidden = true;
+    if (reviewDialog?.open) reviewDialog.close();
+    reviewDialogContent.innerHTML = '';
+    reviewDialogSubtitle.textContent = '';
+  }
+});
 window.loadOrderReviews = loadOrderReviews;
