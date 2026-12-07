@@ -682,10 +682,12 @@ for (const brand of ['coffee', 'delivery']) {
         writes.push(body);
         if (writes.length === 1) {
           await firstGate;
+          // Original write committed; another tab then replaced the configuration.
+          configuration = { ...configuration, weekPromo: { text: 'Актуальная акция другого администратора', threshold: 700, gift: '', until: null } };
           return route.fulfill({ status: 503, json: { error: 'Visual test: lost response' } });
         }
         await retryGate;
-        configuration = { ...configuration, weekPromo: { text: body.text, threshold: body.threshold, gift: body.gift, until: body.until } };
+        // A replay confirms the receipt without overwriting newer configuration.
         return route.fulfill({ json: { ok: true, replayed: true } });
       });
       const prefix = `${brand.toUpperCase()}-ADMIN-PROMO-${viewport.width}x${viewport.height}`;
@@ -756,10 +758,11 @@ for (const brand of ['coffee', 'delivery']) {
         releaseRetry();
         await expect(save).toBeEnabled();
         await expect(save).toHaveText('Сохранить акцию');
-        await expect(status).toHaveText('Пятничный подарок сохранён');
+        await expect(status).toHaveText('Операция подтверждена. Показаны актуальные настройки.');
         await expect(page.locator('#toasts')).not.toContainText('Результат не подтверждён');
         await expect(modal.locator('#pmSave')).toBeEnabled();
-        await expect(modal.locator('#wpText')).toHaveValue('Визуальная проверка акции');
+        await expect(modal.locator('#wpText')).toHaveValue('Актуальная акция другого администратора');
+        await expect(modal.locator('#wpThreshold')).toHaveValue('700');
         await captureState('RECOVERED');
         expect(writes).toHaveLength(2);
         await close();
