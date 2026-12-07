@@ -111,7 +111,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), список обращений и 10-секундный таймер обновления счётчиков | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
+| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), привязка просмотра/ответа/закрытия к ключу обращения и ревизии сессии, список обращений и 10-секундный таймер обновления счётчиков | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
 | `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), `#chatHintsBar`, `#supportChooseOverlay`, fetch-контракт чата, брендовые счётчики непрочитанных обращений и визуально-звуковые сигналы для кассы/диспетчера | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay`, `window.updateStaffBadge` |
 | `core/chat-head.js` | Стабильные классы шапки чата (`.chatHead`/`.chName`) | — |
 | `core/chat-state.js` | Мост контекста чата (`window.chatState`); views.js держит дубль `__fvChatState` для легаси | `window.chatState` |

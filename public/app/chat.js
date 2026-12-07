@@ -7,6 +7,8 @@ window.lastChatId = 0; window.historyLoaded = false; window.staffIn = false; /* 
 var CALL_LABEL = '🙋 Позвать сотрудника';
 var scKey = null, scClosedView = false;
 var staffChatOpener = null;
+var scDialogRevision = 0, scLoadedKey = null, scLoadedSession = null;
+var scActionPending = false;
 
 (function () {
   'use strict';
@@ -206,23 +208,21 @@ function openStaffChat(forceCtx) {
   syncOverlay();
   const closeButton = staffChatModal.querySelector('#scClose');
   if (closeButton) closeButton.focus({ preventScroll: true });
-  $('#scDialogWrap').hidden = true;
-  scKey = null;
+  resetScDialog();
   if (typeof window.loadScList === 'function') window.loadScList();
 }
 
 function openStaffChatThread(key) {
   if (!key) return;
   openStaffChat(key.endsWith(':d') ? 'delivery' : 'coffee');
-  setTimeout(() => {
-    scKey = key;
-    openScDialog();
-  }, 600);
+  scKey = key;
+  openScDialog();
 }
   function closeStaffChat() {
     const modal = $("#staffChatModal");
     const wasOpen = modal.classList.contains("show");
     modal.classList.remove("show");
+    resetScDialog();
     syncOverlay();
 
     const opener = staffChatOpener;
@@ -253,13 +253,54 @@ function openStaffChatThread(key) {
         `<div class="hmini">${scClosedView ? "Закрытых чатов нет" : "Пока тихо"}</div>`;
     } catch (e) {}
   }
+  function setScActionsEnabled(enabled) {
+    $("#scInput").disabled = !enabled || scClosedView;
+    $("#scSend").disabled = !enabled || scClosedView;
+    $("#scCloseThread").disabled = !enabled;
+  }
+
+  function resetScDialog() {
+    scDialogRevision++;
+    scKey = null;
+    scLoadedKey = null;
+    scLoadedSession = null;
+    scActionPending = false;
+    $("#scDialogWrap").hidden = true;
+    $("#scDialog").innerHTML = "";
+    $("#scInput").value = "";
+    setScActionsEnabled(false);
+  }
+
+  function currentScSession() {
+    return Number(window.__authSessionRevision) || 0;
+  }
+
+  function isCurrentScDialog(key, revision, session) {
+    return key === scKey && revision === scDialogRevision &&
+      session === currentScSession() && $("#staffChatModal").classList.contains("show");
+  }
+
+  function canActOnScDialog() {
+    return !!scKey && !scActionPending && scLoadedKey === scKey &&
+      scLoadedSession === currentScSession() && $("#staffChatModal").classList.contains("show");
+  }
+
   async function openScDialog() {
+    if (!scKey) return;
+    const key = scKey, revision = ++scDialogRevision, session = currentScSession();
+    if (scLoadedKey !== key || scLoadedSession !== session) $("#scInput").value = "";
+    scLoadedKey = null;
+    scLoadedSession = null;
+    scActionPending = false;
+    setScActionsEnabled(false);
     $("#scDialogWrap").hidden = false;
+    $("#scDialog").innerHTML = '<div class="hmini">Загрузка обращения…</div>';
     $("#scCloseThread").textContent = scClosedView
       ? "↺ Открыть чат"
       : "✓ Закрыть чат";
     try {
-      const r = await api("/chat/dialog?key=" + encodeURIComponent(scKey));
+      const r = await api("/chat/dialog?key=" + encodeURIComponent(key));
+      if (!isCurrentScDialog(key, revision, session)) return;
       $("#scDialog").innerHTML = r.msgs
         .map(
           (m) =>
@@ -267,21 +308,39 @@ function openStaffChatThread(key) {
         )
         .join("");
       $("#scDialog").scrollTop = 1e6;
-    } catch (e) {}
+      scLoadedKey = key;
+      scLoadedSession = session;
+      setScActionsEnabled(true);
+    } catch (e) {
+      if (!isCurrentScDialog(key, revision, session)) return;
+      $("#scDialog").innerHTML = '<div class="hmini">Не удалось загрузить обращение. Выберите его ещё раз.</div>';
+    }
     updateStaffBadge();
   }
+
   async function scSend() {
-    const t = $("#scInput").value.trim();
-    if (!t || !scKey) return;
+    const input = $("#scInput");
+    const draft = input.value;
+    const t = draft.trim();
+    if (!t || scClosedView || !canActOnScDialog()) return;
+    const key = scKey, revision = scDialogRevision, session = currentScSession();
+    scActionPending = true;
+    setScActionsEnabled(false);
     try {
       await api("/chat/reply", {
         method: "POST",
-        body: { key: scKey, text: t },
+        body: { key, text: t },
       });
-      $("#scInput").value = "";
+      if (!isCurrentScDialog(key, revision, session)) return;
+      if (input.value === draft) input.value = "";
       openScDialog();
     } catch (e) {
-      toast(e.message, "⚠️");
+      if (isCurrentScDialog(key, revision, session)) toast(e.message, "⚠️");
+    } finally {
+      if (isCurrentScDialog(key, revision, session)) {
+        scActionPending = false;
+        setScActionsEnabled(true);
+      }
     }
   }
 
@@ -368,27 +427,48 @@ async function updateStaffBadge() {
   if ($('#chatsToggleD')) $('#chatsToggleD').onclick = () => openStaffChat('delivery');
   $('#scClose').onclick = closeStaffChat;
   $('#scShowClosed').onclick = () => {
+    resetScDialog();
     scClosedView = !scClosedView;
     window.scClosedView = scClosedView;
     if (typeof window.loadScList === 'function') window.loadScList();
   };
   $('#scCloseThread').onclick = async () => {
-    if (!scKey) return;
+    if (!canActOnScDialog()) return;
+    const key = scKey, revision = scDialogRevision, session = currentScSession();
+    const reopening = scClosedView;
+    scActionPending = true;
+    setScActionsEnabled(false);
     try {
-      if (window.scClosedView) { await api('/chat/open', { method: 'POST', body: { key: scKey } }); toast('Чат снова активен', '↺'); }
-      else { await api('/chat/close', { method: 'POST', body: { key: scKey } }); toast('Чат закрыт','✅'); }
-      $('#scDialogWrap').hidden = true; scKey = null;
+      await api(reopening ? '/chat/open' : '/chat/close', { method: 'POST', body: { key } });
+      if (!isCurrentScDialog(key, revision, session)) return;
+      toast(reopening ? 'Чат снова активен' : 'Чат закрыт', reopening ? '↺' : '✅');
+      resetScDialog();
       if (typeof window.loadScList === 'function') window.loadScList();
       if (typeof window.updateStaffBadge === 'function') window.updateStaffBadge();
-    } catch (e) { toast(e.message, '⚠️'); }
+    } catch (e) {
+      if (isCurrentScDialog(key, revision, session)) toast(e.message, '⚠️');
+    } finally {
+      if (isCurrentScDialog(key, revision, session)) {
+        scActionPending = false;
+        setScActionsEnabled(true);
+      }
+    }
   };
   $('#scList').addEventListener('click', e => { const el = e.target.closest('[data-sck]'); if (!el) return; scKey = el.dataset.sck; openScDialog(); });
   $('#scBack').onclick = () => {
-    $('#scDialogWrap').hidden = true;
-    scKey = null;
+    resetScDialog();
     if (typeof window.loadScList === 'function') window.loadScList();
     if (typeof window.updateStaffBadge === 'function') window.updateStaffBadge();
   };
+  // Same-user profile refreshes emit the same event; invalidate only on identity change.
+  let observedScSession = currentScSession();
+  if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
+    const nextSession = currentScSession();
+    if (nextSession === observedScSession) return;
+    observedScSession = nextSession;
+    if ($('#staffChatModal').classList.contains('show')) closeStaffChat();
+    else resetScDialog();
+  });
   $('#scSend').onclick = scSend;
   $('#scInput').addEventListener('keydown', e => { if (e.key === 'Enter') scSend(); });
   setInterval(() => { if (document.visibilityState === 'visible' && typeof window.updateStaffBadge === 'function') window.updateStaffBadge(); }, 10000);
