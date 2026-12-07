@@ -544,8 +544,23 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
 });
 
 ordersRouter.get('/api/orders/mine', userGuard, (req, res) => {
-  res.json({ orders: db.prepare('SELECT * FROM orders WHERE cid=? ORDER BY no DESC LIMIT 20').all(req.user.id)
-    .map(o => ({ ...o, items: JSON.parse(o.items || '[]'), gifts: JSON.parse(o.gifts || '[]') })) });
+  const { no, id } = req.query;
+  if (no !== undefined && id !== undefined) return res.status(400).json({ error: 'Укажите номер или ID заказа' });
+  let rows;
+  if (no !== undefined) {
+    if (typeof no !== 'string' || !/^[1-9][0-9]*$/.test(no) || !Number.isSafeInteger(Number(no))) {
+      return res.status(400).json({ error: 'Некорректный номер заказа' });
+    }
+    rows = db.prepare('SELECT * FROM orders WHERE cid=? AND no=? LIMIT 1').all(req.user.id, Number(no));
+  } else if (id !== undefined) {
+    if (typeof id !== 'string' || !id.trim() || id.length > 128) {
+      return res.status(400).json({ error: 'Некорректный ID заказа' });
+    }
+    rows = db.prepare('SELECT * FROM orders WHERE cid=? AND id=? LIMIT 1').all(req.user.id, id);
+  } else {
+    rows = db.prepare('SELECT * FROM orders WHERE cid=? ORDER BY no DESC LIMIT 20').all(req.user.id);
+  }
+  res.json({ orders: rows.map(orderFromRow) });
 });
 
 ordersRouter.get('/api/orders', dispatchGuard, (req, res) => {

@@ -1202,9 +1202,18 @@ paths:
     get:
       tags: [Orders]
       summary: История заказов текущего пользователя
+      description: 'Без фильтра — 20 последних заказов. Укажите только один фильтр no или id для точного поиска независимо от возраста заказа. Для отсутствующего или чужого заказа возвращает пустой массив.'
       security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: no
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        - in: query
+          name: id
+          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
-        '200': { description: OK }
+        '200': { description: Массив orders }
+        '400': { description: Некорректный или неоднозначный фильтр }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
