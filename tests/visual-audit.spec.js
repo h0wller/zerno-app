@@ -711,6 +711,22 @@ test('visual audit: delivery search states for admin at 390x844', async ({ page 
       pizzaMonth: { name: 'Грибная' }
     })
   }));
+  // Admin configuration is deliberately separate from the public, active-only
+  // delivery endpoint. This visual fixture uses a synthetic staff token, so
+  // the new protected read must be intercepted as well.
+  await page.route('**/api/admin/weekpromo', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      weekPromo: {
+        text: 'Каждые 2000 ₽ в чеке — подарок',
+        threshold: 2000,
+        gift: 'Пиво 0.5',
+        until: null
+      },
+      pizzaMonth: { name: 'Грибная', on: true }
+    })
+  }));
   await page.route('**/api/admin/bonuses', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
