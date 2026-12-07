@@ -1444,14 +1444,14 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей заполнено (CHAT_RATE_LIMIT_STORAGE_FULL) или очередь бренда заполнена (CHAT_QUEUE_FULL); сообщение не принято }
+        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL), анонимных тредов (CHAT_ANONYMOUS_CAPACITY_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:
     get:
       tags: [Chat]
       summary: Получить новые сообщения своего треда
-      description: До 100 сообщений после курсора. Доступ только владельцу Bearer-сессии или держателю анонимной capability. Тред создаётся первым сообщением гостя; до этого авторизованный владелец получает пустой массив msgs, а не 404.
+      description: До 100 сообщений после курсора. Доступ только владельцу Bearer-сессии или держателю анонимной capability. Тред создаётся первой допустимой записью; до этого корректный анонимный ключ и токен получают пустой массив msgs без выделения хранилища. После записи другой токен отклоняется. Роли bot из старых записей выдаются как guest_bot.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1476,7 +1476,7 @@ paths:
     post:
       tags: [Chat]
       summary: Сохранить ответ бота в своём треде
-      description: Требует BearerAuth владельца или ChatAccessToken анонимного треда. При первом допустимом ответе бота автоматически создаёт метаданные треда.
+      description: Требует BearerAuth владельца или ChatAccessToken анонимного треда. При первом допустимом ответе бота автоматически создаёт метаданные треда. Текст предоставляется клиентом и сохраняется как guest_bot, не как доверенное сообщение ассистента. Анонимные claims создаются только при допустимой записи, 10/IP/мин, до 1000 одновременно; история до 100 сообщений и 30 дней без активности, кроме диалогов с персоналом.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1493,8 +1493,8 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Сообщение бота сохранено; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
-        '409': { description: Чат ожидает сотрудника или ведётся сотрудником }
+        '200': { description: 'Непроверенный клиентский текст сохранён как guest_bot; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
+        '409': { description: Чат ожидает сотрудника или ведётся сотрудником либо закрыт }
         '400':
           description: Некорректный ключ или текст
           content:
@@ -1503,7 +1503,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
+        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или анонимных тредов (CHAT_ANONYMOUS_CAPACITY_FULL) заполнено }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/list:

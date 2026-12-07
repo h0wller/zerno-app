@@ -198,7 +198,8 @@ function showBadge() {
       window.staffIn = m.text.includes('подключился');
       $('#chatFab').classList.toggle('live', window.staffIn);
     }
-    return recordChatMessage(m.id, m.who === 'guest' ? 'me' : m.who === 'system' ? 'sys' : m.who, m.text);
+    const role = m.who === 'guest' ? 'me' : m.who === 'system' ? 'sys' : m.who === 'guest_bot' ? 'bot' : m.who;
+    return recordChatMessage(m.id, role, m.text);
   }
 
   function markGuestRead(scope) {
@@ -378,9 +379,12 @@ function openStaffChatThread(key) {
     const host = $("#scDialog");
     const nearBottom = host.scrollHeight - host.clientHeight - host.scrollTop <= 48;
     const previousTop = host.scrollTop;
-    const html = messages.map(m =>
-      `<div class="msg ${m.who === "guest" ? "me" : m.who === "staff" ? "staff" : "bot"}" style="max-width:92%">${esc(m.text)}</div>`
-    ).join("");
+    const html = messages.map(m => {
+      const local = m.who === "guest_bot" || m.who === "bot";
+      const role = m.who === "staff" ? "staff" : m.who === "system" ? "sys" : "me";
+      const text = local ? "Клиентская подсказка (не проверено): " + m.text : m.text;
+      return `<div class="msg ${role}" style="max-width:92%">${esc(text)}</div>`;
+    }).join("");
     if (host.innerHTML !== html) {
       host.innerHTML = html;
       host.scrollTop = forceBottom || nearBottom ? 1e6 : previousTop;

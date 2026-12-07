@@ -19,6 +19,9 @@ const RATE_LIMIT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_CHAT_RATE_LIMIT_RECORDS = 20_000;
 const MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND = 200;
 const STAFF_PUSH_COOLDOWN_MS = 30_000;
+const MAX_ANONYMOUS_THREADS = 1_000;
+const MAX_ANONYMOUS_MESSAGES = 100;
+const ANONYMOUS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 function digest(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -105,10 +108,45 @@ function applyGuestThreadRateLimit(req, res, scope, key, threadMax) {
   return consumeChatLimit(req, 'thread', scope + ':thread', key, threadMax, res);
 }
 
+function hasStaffInvolvement(key) {
+  return Boolean(db.prepare(
+    'SELECT 1 FROM chat_meta WHERE key=? AND (staff_ever=1 OR staff_in=1 OR closed=1)'
+  ).get(key) || db.prepare(
+    "SELECT 1 FROM chat WHERE key=? AND (human=1 OR who IN ('staff','system')) LIMIT 1"
+  ).get(key));
+}
+
+// Called only inside an immediate transaction. Never expire a thread with staff
+// involvement, including an archived human dialogue that resumed bot mode.
+function pruneExpiredAnonymous(key = null) {
+  const cutoff = new Date(Date.now() - ANONYMOUS_RETENTION_MS).toISOString();
+  const keySql = key === null ? '' : ' AND a.key=?';
+  const args = key === null ? [cutoff] : [cutoff, key];
+  const expired = db.prepare(`
+    SELECT a.key FROM chat_access a
+    WHERE a.key LIKE 'anon-%' AND a.last_activity_at < ?${keySql}
+      AND NOT EXISTS (SELECT 1 FROM chat_meta m WHERE m.key=a.key
+        AND (m.staff_ever=1 OR m.staff_in=1 OR m.closed=1))
+      AND NOT EXISTS (SELECT 1 FROM chat c WHERE c.key=a.key
+        AND (c.human=1 OR c.who IN ('staff','system')))
+    ORDER BY a.last_activity_at LIMIT 50
+  `).all(...args);
+  for (const row of expired) {
+    db.prepare('DELETE FROM chat WHERE key=?').run(row.key);
+    db.prepare('DELETE FROM chat_meta WHERE key=?').run(row.key);
+    db.prepare('DELETE FROM chat_access WHERE key=?').run(row.key);
+  }
+  return expired.length;
+}
+
+function hasChatRows(key) {
+  return Boolean(db.prepare('SELECT 1 FROM chat_meta WHERE key=?').get(key) ||
+    db.prepare('SELECT 1 FROM chat WHERE key=? LIMIT 1').get(key));
+}
+
 /**
- * Authorizes a customer-owned thread with the current user session.
- * Anonymous threads use a separate 256-bit capability in a header; only its
- * SHA-256 digest is stored. First use claims a fresh random thread key atomically.
+ * Authorize an existing capability without allocating storage. For a fresh
+ * anonymous key, only a valid, rate-limited write may claim it atomically.
  */
 function authorizeGuestThread(req, res, key) {
   const parsed = parseGuestKey(key);
@@ -116,7 +154,6 @@ function authorizeGuestThread(req, res, key) {
     res.status(400).json({ error: 'Некорректный ключ чата. Откройте чат заново.' });
     return null;
   }
-
   if (parsed.kind === 'customer') {
     const user = authUser(req);
     if (!user) {
@@ -130,23 +167,64 @@ function authorizeGuestThread(req, res, key) {
     req.user = user;
     return parsed;
   }
-
   const accessToken = String(req.get('x-chat-access-token') || '');
   if (!/^[a-f0-9]{64}$/.test(accessToken)) {
     res.status(401).json({ error: 'Не найден ключ доступа к анонимному чату. Откройте чат заново.' });
     return null;
   }
-
   const tokenHash = digest(accessToken);
-  db.prepare(
-    'INSERT OR IGNORE INTO chat_access(key, token_hash, created_at) VALUES(?, ?, ?)'
-  ).run(key, tokenHash, nowISO());
-  const stored = db.prepare('SELECT token_hash FROM chat_access WHERE key=?').get(key);
-  if (!stored || !safeHashEqual(stored.token_hash, tokenHash)) {
+  let stored = db.prepare('SELECT token_hash,last_activity_at FROM chat_access WHERE key=?').get(key);
+  if (stored && !safeHashEqual(stored.token_hash, tokenHash)) {
     res.status(403).json({ error: 'Нет доступа к этому чату' });
     return null;
   }
-  return parsed;
+  if (stored && stored.last_activity_at < new Date(Date.now() - ANONYMOUS_RETENTION_MS).toISOString()) {
+    if (db.transaction(() => pruneExpiredAnonymous(key)).immediate()) stored = null;
+  }
+  // Old rows without a capability must never be claimed by an arbitrary caller.
+  if (!stored && hasChatRows(key)) {
+    res.status(403).json({ error: 'Нет доступа к этому чату' });
+    return null;
+  }
+  return { ...parsed, tokenHash, needsClaim: !stored };
+}
+
+function applyGuestWriteLimits(req, res, scope, authorized, max) {
+  if (authorized.needsClaim && !applyGuestIpRateLimit(req, res, 'claim', 10)) return false;
+  return applyGuestThreadRateLimit(req, res, scope, authorized.key, max);
+}
+
+// The claim and the first stored message are committed together.
+function admitAnonymousWrite(authorized) {
+  if (authorized.kind !== 'anonymous') return null;
+  const { key, tokenHash } = authorized;
+  const stored = db.prepare('SELECT token_hash FROM chat_access WHERE key=?').get(key);
+  if (stored) {
+    return safeHashEqual(stored.token_hash, tokenHash)
+      ? null : { status: 403, error: 'Нет доступа к этому чату' };
+  }
+  if (hasChatRows(key)) return { status: 403, error: 'Нет доступа к этому чату' };
+  pruneExpiredAnonymous();
+  if (db.prepare("SELECT 1 FROM chat_access WHERE key LIKE 'anon-%' LIMIT 1 OFFSET ?")
+    .get(MAX_ANONYMOUS_THREADS - 1)) {
+    return { status: 503, code: 'CHAT_ANONYMOUS_CAPACITY_FULL',
+      error: 'Анонимный чат временно недоступен. Войдите в профиль или попробуйте позже.' };
+  }
+  const now = nowISO();
+  db.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at) VALUES(?,?,?,?)')
+    .run(key, tokenHash, now, now);
+  return null;
+}
+
+function touchAnonymousWrite(authorized) {
+  if (authorized.kind === 'anonymous') {
+    db.prepare('UPDATE chat_access SET last_activity_at=? WHERE key=?').run(nowISO(), authorized.key);
+  }
+}
+
+function respondWriteFailure(res, result) {
+  const { status, ...body } = result;
+  return res.status(status).json(body);
 }
 
 function parseMessage(body) {
@@ -186,18 +264,19 @@ function supportState(key) {
 }
 
 function connectStaff(key) {
-  db.prepare('UPDATE chat_meta SET closed=0,staff_in=1 WHERE key=?').run(key);
+  db.prepare('UPDATE chat_meta SET closed=0,staff_in=1,staff_ever=1 WHERE key=?').run(key);
   db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
     .run(key, 'system', '👋 Сотрудник подключился к чату — бот Ника отдыхает', nowISO());
   pruneThread(key);
 }
 
 function pruneThread(key) {
+  const limit = key.startsWith('anon-') && !hasStaffInvolvement(key) ? MAX_ANONYMOUS_MESSAGES : 500;
   db.prepare(`
     DELETE FROM chat
     WHERE key=?
-      AND id NOT IN (SELECT id FROM chat WHERE key=? ORDER BY id DESC LIMIT 500)
-  `).run(key, key);
+      AND id NOT IN (SELECT id FROM chat WHERE key=? ORDER BY id DESC LIMIT ?)
+  `).run(key, key, limit);
 }
 
 chatRouter.post('/api/chat/send', (req, res) => {
@@ -208,7 +287,6 @@ chatRouter.post('/api/chat/send', (req, res) => {
 
   const authorized = authorizeGuestThread(req, res, key);
   if (!authorized) return;
-  if (!applyGuestThreadRateLimit(req, res, 'send', key, 10)) return;
   const text = parseMessage(req.body);
   if (!text) return res.status(400).json({ error: 'Сообщение должно содержать от 1 до 2000 символов' });
 
@@ -229,6 +307,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
     });
   }
 
+  if (!applyGuestWriteLimits(req, res, 'send', authorized, 10)) return;
   const accepted = db.transaction(() => {
     const before = supportState(key);
     if (human && before !== 'waiting' && before !== 'human') {
@@ -243,6 +322,8 @@ chatRouter.post('/api/chat/send', (req, res) => {
       `).get(authorized.ctx, MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND - 1);
       if (full) return null;
     }
+    const admission = admitAnonymousWrite(authorized);
+    if (admission) return admission;
     let messageText = text;
     if (human && before !== 'waiting' && before !== 'human') {
       const last = db.prepare(
@@ -266,7 +347,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       }
     }
     pruneThread(key);
-
+    touchAnonymousWrite(authorized);
 
     const state = supportState(key);
     const wantsNotify = shouldNotifyStaffForGuestMessage({
@@ -290,6 +371,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       code: 'CHAT_QUEUE_FULL'
     });
   }
+  if (accepted.status) return respondWriteFailure(res, accepted);
   if (accepted.notify) {
     const roles = staffRolesForChatContext(authorized.ctx);
     const staff = roles.length
@@ -319,25 +401,31 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
 
   const authorized = authorizeGuestThread(req, res, key);
   if (!authorized) return;
-  if (!applyGuestThreadRateLimit(req, res, 'botlog', key, 20)) return;
   const text = parseMessage(req.body);
   if (!text) return res.status(400).json({ error: 'Сообщение должно содержать от 1 до 2000 символов' });
+  if (!applyGuestWriteLimits(req, res, 'botlog', authorized, 20)) return;
 
-  const state = supportState(key);
-  if (state === 'waiting' || state === 'human') {
-    return res.status(409).json({ error: 'Чат ведёт сотрудник', state });
-  }
-
-  // The bot response can beat the guest send response on a slow connection.
-  // The capability check above makes it safe to seed the same owned thread here.
-  db.prepare(`
-    INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
-    ON CONFLICT(key) DO UPDATE SET ctx=excluded.ctx
-  `).run(key, authorized.ctx);
-  const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,read_s) VALUES(?,?,?,?,0)')
-    .run(key, 'bot', text, nowISO());
-  pruneThread(key);
-  res.json({ ok: true, messageId: Number(inserted.lastInsertRowid) });
+  const accepted = db.transaction(() => {
+    const state = supportState(key);
+    if (state === 'waiting' || state === 'human' || state === 'closed') {
+      return { status: 409, error: state === 'closed' ? 'Чат закрыт' : 'Чат ведёт сотрудник', state };
+    }
+    const admission = admitAnonymousWrite(authorized);
+    if (admission) return admission;
+    // The local knowledge base runs in the browser. Its submitted text is
+    // customer-authored evidence, never a trusted server/assistant identity.
+    db.prepare(`
+      INSERT INTO chat_meta(key,closed,ctx) VALUES(?,0,?)
+      ON CONFLICT(key) DO UPDATE SET ctx=excluded.ctx
+    `).run(key, authorized.ctx);
+    const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,read_s) VALUES(?,?,?,?,0)')
+      .run(key, 'guest_bot', text, nowISO());
+    pruneThread(key);
+    touchAnonymousWrite(authorized);
+    return { ok: true, messageId: Number(inserted.lastInsertRowid) };
+  }).immediate();
+  if (accepted.status) return respondWriteFailure(res, accepted);
+  res.json(accepted);
 });
 
 chatRouter.get('/api/chat/thread', (req, res) => {
@@ -347,7 +435,6 @@ chatRouter.get('/api/chat/thread', (req, res) => {
 
   const authorized = authorizeGuestThread(req, res, key);
   if (!authorized) return;
-  if (!applyGuestThreadRateLimit(req, res, 'thread', key, 60)) return;
   // A thread exists only after the guest's first message. For an authorized owner an empty
   // history is a normal 200: a 404 here makes the browser log an error on every poll.
 
@@ -355,8 +442,10 @@ chatRouter.get('/api/chat/thread', (req, res) => {
   if (!Number.isSafeInteger(after) || after < 0) {
     return res.status(400).json({ error: 'Некорректный курсор чата' });
   }
+  if (authorized.needsClaim) return res.json({ msgs: [] });
+  if (!applyGuestThreadRateLimit(req, res, 'thread', key, 60)) return;
   const msgs = db.prepare(`
-    SELECT id,who,text,ts FROM chat
+    SELECT id,CASE WHEN who='bot' THEN 'guest_bot' ELSE who END who,text,ts FROM chat
     WHERE key=? AND id>?
     ORDER BY id ASC
     LIMIT 100
@@ -439,7 +528,7 @@ chatRouter.get('/api/chat/dialog', chatGuard, (req, res) => {
     if (state !== 'human') connectStaff(thread.key);
   }
   const msgs = db.prepare(`
-    SELECT id,who,text,ts FROM (
+    SELECT id,CASE WHEN who='bot' THEN 'guest_bot' ELSE who END who,text,ts FROM (
       SELECT id,who,text,ts FROM chat WHERE key=? ORDER BY id DESC LIMIT 200
     ) ORDER BY id ASC
   `).all(thread.key);
@@ -475,7 +564,7 @@ chatRouter.post('/api/chat/close', chatGuard, (req, res) => {
   if (!thread) return;
 
   if (supportState(thread.key) === 'closed') return res.json({ ok: true });
-  db.prepare('UPDATE chat_meta SET closed=1, staff_in=0 WHERE key=?').run(thread.key);
+  db.prepare('UPDATE chat_meta SET closed=1, staff_in=0, staff_ever=1 WHERE key=?').run(thread.key);
   db.prepare("UPDATE chat SET human=0, read_s=1 WHERE key=? AND who='guest'").run(thread.key);
   db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
     .run(thread.key, 'system', '✅ Чат закрыт. Бот Ника снова на связи.', nowISO());
