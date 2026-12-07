@@ -318,12 +318,17 @@ function openStaffChatThread(key) {
 
   async function loadScList() {
     try {
-      const r = await api("/chat/list" + (scClosedView ? "?closed=1" : ""));
+      const closed = scClosedView;
+      const session = currentScSession();
+      const list = typeof window.loadStaffChatPages === "function"
+        ? await window.loadStaffChatPages(closed)
+        : (await api("/chat/list" + (closed ? "?closed=1" : ""))).threads;
+      if (!list || session !== currentScSession() || closed !== scClosedView || !$("#staffChatModal").classList.contains("show")) return;
       $("#scShowClosed").textContent = scClosedView
         ? "← Активные чаты"
         : "Показать закрытые";
       $("#scList").innerHTML =
-        r.threads
+        list
           .map(
             (
               t,
@@ -471,8 +476,10 @@ function openStaffChatThread(key) {
 async function updateStaffBadge() {
   if (!me || window.__ztAuthDead || (me.role !== "admin" && me.role !== "cashier" && me.role !== "dispatch")) return;
     try {
-      const r = await api("/chat/list");
-      const un = r.threads.reduce((a, t) => a + (+t.unread || 0), 0);
+      const session = currentScSession();
+      const list = typeof window.loadStaffChatPages === "function" ? await window.loadStaffChatPages(false) : (await api("/chat/list")).threads;
+      if (!list || session !== currentScSession()) return;
+      const un = list.reduce((a, t) => a + (+t.unread || 0), 0);
       $("#chatsToggle").textContent = un
         ? `💬 Чаты гостей · ${un}`
         : "💬 Чаты гостей";

@@ -499,6 +499,49 @@
     return Math.round(m / 60) + " ч";
   }
 
+  // One active snapshot is shared by the inbox and badge poll. Each HTTP response
+  // is bounded; never replace the displayed queue with a partial snapshot.
+  var staffPageRequests = new Map();
+  function staffPageSession() {
+    return JSON.stringify([Number(window.__authSessionRevision) || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+  }
+  async function loadStaffChatPages(closed) {
+    var session = staffPageSession();
+    var key = session + "|" + Boolean(closed);
+    if (staffPageRequests.has(key)) return staffPageRequests.get(key);
+    var request = (async function () {
+      var list = [], seen = new Set(), cursor = null;
+      do {
+        if (session !== staffPageSession()) return null;
+        var params = [];
+        if (closed) params.push("closed=1");
+        if (cursor !== null) params.push("beforeMid=" + encodeURIComponent(cursor));
+        var page = await api("/chat/list" + (params.length ? "?" + params.join("&") : ""));
+        if (session !== staffPageSession()) return null;
+        if (!Array.isArray(page?.threads)) throw new Error("Некорректный ответ списка обращений");
+        page.threads.forEach(function (thread) {
+          if (!seen.has(thread.key)) { seen.add(thread.key); list.push(thread); }
+        });
+        // The archive UI intentionally keeps its existing latest-50 view.
+        if (closed || page.nextBeforeMid == null) break;
+        var next = page.nextBeforeMid;
+        if (!Number.isSafeInteger(next) || next <= 0 || (cursor !== null && next >= cursor) || !page.threads.length) {
+          throw new Error("Некорректный курсор списка обращений");
+        }
+        cursor = next;
+      } while (true);
+      return list.sort(function (a,b) {
+        if (a.human !== b.human) return b.human - a.human;
+        if (a.human) return String(a.callTs || "").localeCompare(String(b.callTs || ""));
+        return String(b.lastTs || "").localeCompare(String(a.lastTs || ""));
+      });
+    })();
+    staffPageRequests.set(key, request);
+    try { return await request; }
+    finally { if (staffPageRequests.get(key) === request) staffPageRequests.delete(key); }
+  }
+  window.loadStaffChatPages = loadStaffChatPages;
+
   var staffListRevision = 0;
   window.loadScList = async function () {
     var revision = ++staffListRevision;
@@ -506,15 +549,15 @@
       var closedMode = !!window.scClosedView;
       var filterCtx = window.__staffChatFilter || null;
       var session = Number(window.__authSessionRevision) || 0;
-      var r = await api("/chat/list" + (closedMode ? "?closed=1" : ""));
-      if (revision !== staffListRevision || session !== (Number(window.__authSessionRevision) || 0) ||
+      var list = await loadStaffChatPages(closedMode);
+      if (!list || revision !== staffListRevision || session !== (Number(window.__authSessionRevision) || 0) ||
           closedMode !== !!window.scClosedView || filterCtx !== (window.__staffChatFilter || null) ||
           !document.getElementById("staffChatModal")?.classList.contains("show")) return;
       var btnClosed = document.getElementById("scShowClosed");
       if (btnClosed) {
         btnClosed.textContent = closedMode ? "← Активные чаты" : "Показать закрытые";
       }
-      var threads = (r.threads || []).filter(function (t) {
+      var threads = list.filter(function (t) {
         var tCtx = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
         if (filterCtx === "coffee") return tCtx === "coffee";
         if (filterCtx === "delivery") return tCtx === "delivery";
@@ -648,9 +691,8 @@
       staffChatUnreadBaselineReady = false;
     }
     try {
-      var r = await api("/chat/list");
-      if (request !== badgeRequest || session !== (Number(window.__authSessionRevision) || 0) || !me || me.role !== role) return;
-      var list = r.threads || [];
+      var list = await loadStaffChatPages(false);
+      if (!list || request !== badgeRequest || session !== (Number(window.__authSessionRevision) || 0) || !me || me.role !== role) return;
       var cntCoffee = 0;
       var cntDelivery = 0;
       var newCoffee = 0;
