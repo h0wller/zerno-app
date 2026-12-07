@@ -360,3 +360,41 @@ test('old promo creation cannot clear or unlock a new administrator form', async
   assert.equal(f.node('pmCode').value, '');
   assert.equal(f.node('pmCreate').disabled, false);
 });
+
+for (const kind of ['week', 'bonus']) {
+  for (const reopen of [true, false]) {
+    test(kind + ' settings reconcile after a save settles only if the modal has reopened: ' + reopen, async () => {
+      const f = fixture('core/promo.js');
+      const modal = f.node('promoModal');
+      const button = f.node(kind === 'week' ? 'wpSave' : 'bzSave');
+      const load = kind === 'week' ? f.context.loadWeekPromo : f.context.loadBonuses;
+      const endpoint = kind === 'week' ? '/admin/weekpromo' : '/admin/bonuses';
+      const data = kind === 'week' ? { weekPromo: null, pizzaMonth: null } : { kinds: {}, days: 30 };
+      modal.classList.add('show');
+      const initial = load();
+      f.pending[0].resolve(data);
+      await initial;
+      const saving = button.onclick();
+      assert.equal(button.disabled, true);
+      f.context.closePromo();
+      if (reopen) {
+        modal.classList.add('show');
+        await load();
+      }
+      assert.equal(f.pending.length, 2);
+      f.pending[1].resolve({ ok: true });
+      await saving;
+      if (reopen) {
+        assert.equal(f.pending.length, 3);
+        assert.equal(f.pending[2].path, endpoint);
+        assert.equal(button.disabled, true);
+        f.pending[2].resolve(data);
+        await Promise.resolve();
+        assert.equal(button.disabled, false);
+      } else {
+        assert.equal(f.pending.length, 2);
+        assert.equal(button.disabled, true);
+      }
+    });
+  }
+}
