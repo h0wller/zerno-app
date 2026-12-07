@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
+import { webcrypto } from 'node:crypto';
 
-function fixture(file) {
+function fixture(file, storage = new Map()) {
   const elements = new Map(), pending = [], toasts = [];
   function node(selector) {
     const id = selector.replace(/^#/, '');
@@ -22,7 +23,8 @@ function fixture(file) {
   }
   const context = createContext({
     $: node, document: { getElementById: node, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body'), addEventListener() {} },
-    URLSearchParams, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)),
+    URLSearchParams, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)), crypto: webcrypto,
+    sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key,value) => storage.set(key,value), removeItem: key => storage.delete(key) },
     me: { id: 'admin', role: 'admin', name: 'Admin' }, USER_TOKEN: 'token', __authSessionRevision: 1,
     brand: 'coffee', mode: 'admin', MENU: [], DMENU: [], canToggleStopList: () => true, CATS: [{ id: 'coffee', e: '', l: 'Coffee' }],
     edit: null, editMode: false, cat: '', query: '', dcat: '', syncOverlay() {}, renderZone() {}, renderRail() {},
@@ -32,6 +34,7 @@ function fixture(file) {
     api(path, options) { return new Promise((resolve, reject) => pending.push({ path, options, resolve, reject })); },
   });
   context.window = context;
+  runInContext(readFileSync(new URL('../../public/app/core/admin-intent.js', import.meta.url), 'utf8'), context);
   runInContext(readFileSync(new URL('../../public/app/' + file, import.meta.url), 'utf8'), context);
   return { context, node, pending, toasts };
 }
@@ -143,7 +146,7 @@ test('weekly promo save locks both actions and failed write requires reloading c
   const f = fixture('core/promo.js');
   f.node('promoModal').classList.add('show');
   const load = f.context.loadWeekPromo();
-  assert.equal(f.pending[0]?.path, '/delivery/info');
+  assert.equal(f.pending[0]?.path, '/admin/weekpromo');
   f.pending[0].resolve({ weekPromo: null, pizzaMonth: null }); await load;
   f.node('wpText').value = 'New gift';
   const first = f.node('wpSave').onclick(), second = f.node('pmSave').onclick();
@@ -201,3 +204,49 @@ for (const brand of ['coffee', 'delivery']) {
     assert.equal(product.on, 0);
   });
 }
+
+test('menu creation retry survives reopening and uses the exact original payload and UUID', async () => {
+  const storage = new Map();
+  const first = fixture('menu-editor.js', storage);
+  first.context.openEditor();
+  first.node('emName').value = 'New dish';
+  const save = first.node('emSave').onclick();
+  const original = JSON.parse(JSON.stringify(first.pending[0].options.body));
+  assert.match(original.operation_id, /^[a-f0-9-]{36}$/);
+  first.pending[0].reject(new Error('offline')); await save;
+  assert.equal(first.node('emSave').textContent, 'Повторить создание');
+  const second = fixture('menu-editor.js', storage);
+  second.context.openEditor();
+  assert.equal(second.node('emName').value, 'New dish');
+  second.node('emName').value = 'Changed name';
+  await second.node('emSave').onclick();
+  assert.equal(second.pending.length, 0);
+  second.context.openEditor();
+  const retry = second.node('emSave').onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(second.pending[0].options.body)), original);
+  second.pending[0].resolve({ ok: true, id: 'existing-dish', replayed: true }); await retry;
+  assert.equal(second.context.adminIntent.read('menu-create:coffee'), null);
+});
+
+test('promotion retry restores original settings and does not create a fresh notification intent', async () => {
+  const storage = new Map();
+  const a = fixture('core/promo.js', storage);
+  const loaded = a.context.loadWeekPromo();
+  a.pending[0].resolve({ weekPromo: null, pizzaMonth: { name: 'Disabled', on: false } }); await loaded;
+  assert.equal(a.node('pmName').value, 'Disabled');
+  assert.equal(a.node('pmOn').checked, false);
+  a.node('wpText').value = 'Gift'; a.node('wpPush').checked = true;
+  const save = a.node('wpSave').onclick();
+  const original = JSON.parse(JSON.stringify(a.pending[1].options.body));
+  a.pending[1].reject(new Error('response lost')); await save;
+  const b = fixture('core/promo.js', storage);
+  const load = b.context.loadWeekPromo();
+  b.pending[0].resolve({ weekPromo: null, pizzaMonth: null }); await load;
+  assert.equal(b.node('wpText').value, 'Gift');
+  assert.equal(b.node('wpPush').checked, true);
+  assert.equal(b.node('pmSave').disabled, true);
+  const retry = b.node('wpSave').onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(b.pending[1].options.body)), original);
+  b.pending[1].resolve({ ok: true, replayed: true }); await retry;
+  assert.equal(b.context.adminIntent.read('week-promo'), null);
+});

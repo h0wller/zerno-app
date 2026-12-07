@@ -166,10 +166,18 @@
       };
 
       let weekRevision = 0, weekReady = false, weekSaving = false;
+      function weekIntent() {
+        try { return window.adminIntent.read('week-promo'); }
+        catch (error) { toast(error.message, '⚠️'); return null; }
+      }
       function syncWeekControls() {
         const disabled = !weekReady || weekSaving || window.me?.role !== 'admin';
-        $("#wpSave").disabled = disabled;
-        $("#pmSave").disabled = disabled;
+        const pending = weekIntent();
+        const monthly = pending && Object.hasOwn(pending.payload, 'pmName');
+        $("#wpSave").disabled = disabled || !!monthly;
+        $("#pmSave").disabled = disabled || (!!pending && !monthly);
+        $("#wpSave").textContent = pending && !monthly ? 'Повторить сохранение акции' : 'Сохранить акцию';
+        $("#pmSave").textContent = monthly ? 'Повторить сохранение пиццы' : 'Сохранить пиццу месяца';
       }
       syncWeekControls();
       async function loadWeekPromo() {
@@ -179,19 +187,23 @@
         weekReady = false;
         syncWeekControls();
         try {
-          const d = await api('/delivery/info');
+          const d = await api('/admin/weekpromo', { headers: {} });
           if (!isCurrent()) return;
           if (!d || !Object.hasOwn(d, 'weekPromo') || !Object.hasOwn(d, 'pizzaMonth') ||
               (d.weekPromo !== null && typeof d.weekPromo !== 'object') ||
               (d.pizzaMonth !== null && typeof d.pizzaMonth !== 'object')) throw new Error('Некорректная конфигурация акций');
-          const w = d.weekPromo || {};
+          const pending = weekIntent()?.payload;
+          const w = pending && Object.hasOwn(pending, 'text') ? pending : d.weekPromo || {};
+          const month = pending && Object.hasOwn(pending, 'pmName') ? { name: pending.pmName, on: pending.pmOn } : d.pizzaMonth || {};
           $("#wpText").value = w.text || "";
           $("#wpThreshold").value = w.threshold || 0;
           $("#wpGift").value = w.gift || "";
-          $("#wpUntil").value = w.until ? w.until.slice(0, 10) : "";
-          $("#pmName").value = (d.pizzaMonth && d.pizzaMonth.name) || "";
-          $("#pmOn").checked = !!d.pizzaMonth;
-          $("#wpPush").checked = false;
+          const until = w.until ? new Date(w.until) : null;
+          $("#wpUntil").value = until && !Number.isNaN(until.getTime())
+            ? [until.getFullYear(), String(until.getMonth()+1).padStart(2,'0'), String(until.getDate()).padStart(2,'0')].join('-') : "";
+          $("#pmName").value = month.name || "";
+          $("#pmOn").checked = !!month.on;
+          $("#wpPush").checked = !!(pending && Object.hasOwn(pending, 'text') && pending.push);
           weekReady = true;
         } catch (e) {
           if (isCurrent()) toast('Не удалось загрузить акции: ' + e.message, '⚠️');
@@ -200,7 +212,7 @@
         }
       }
       async function saveWeekConfig(pizzaMonth) {
-        if (!weekReady || weekSaving || window.me?.role !== 'admin') return;
+        if (!weekReady || weekSaving || window.me?.role !== 'admin' || $(pizzaMonth ? '#pmSave' : '#wpSave').disabled) return;
         const revision = weekRevision, session = promoSession();
         const isCurrent = () => revision === weekRevision && session === promoSession();
         weekSaving = true;
@@ -215,7 +227,7 @@
             until: $("#wpUntil").value ? new Date($("#wpUntil").value + "T23:59:59").toISOString() : null,
             push: $("#wpPush").checked,
           };
-          await api('/admin/weekpromo', { method: 'PUT', body });
+          await window.adminIntent.send('week-promo', '/admin/weekpromo', 'PUT', body);
           if (!isCurrent()) return;
           if (!pizzaMonth) $("#wpPush").checked = false;
           toast(pizzaMonth ? 'Пицца месяца сохранена' : 'Пятничный подарок сохранён', '🍕');
@@ -224,7 +236,7 @@
           if (isCurrent()) {
             weekReady = false;
             $("#wpPush").checked = false;
-            toast('Результат сохранения не подтверждён: ' + e.message + ' · откройте акции заново', '⚠️');
+            toast(e.message + ' · откройте акции заново для сверки и повтора', '⚠️');
           }
         } finally {
           weekSaving = false;

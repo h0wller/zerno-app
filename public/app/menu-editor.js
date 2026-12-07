@@ -2,6 +2,19 @@
 (function(){
 'use strict';
 let editorSaving = false;
+const createScope = section => 'menu-create:' + section;
+function menuIntent(section) {
+  try { return window.adminIntent.read(createScope(section)); }
+  catch (error) { toast(error.message, '⚠️'); return null; }
+}
+function syncEditorSaveLabel() {
+  const button = document.getElementById('emSave');
+  button.textContent = !edit?.id && menuIntent(brand) ? 'Повторить создание' : 'Сохранить';
+}
+async function saveMenuPayload(payload, section) {
+  if (payload.id) return api('/menu/' + encodeURIComponent(payload.id), { method: 'PUT', body: payload });
+  return window.adminIntent.send(createScope(section), '/menu', 'POST', payload, result => typeof result.id === 'string' && !!result.id);
+}
 
 var DCATSL = (typeof window !== 'undefined' && window.DCATS)
   ? window.DCATS
@@ -47,7 +60,8 @@ function openEditor(id){
   if(!canEditMenu() || editorSaving)return;
   var pool=(brand==='delivery')?DMENU:MENU;
   var src=id?pool.find(function(x){return x.id===id;}):null;
-  edit=src?clone(src):{
+  const pending = !src && menuIntent(brand);
+  edit=src?clone(src):pending?clone(pending.payload):{
     cat:brand==='delivery'?'pizza':'coffee',
     e:brand==='delivery'?'🍕':'☕',
     name:'',desc:'',comp:[],vol:'',price:0,tag:'',coffee:0,
@@ -55,7 +69,8 @@ function openEditor(id){
     section:brand==='delivery'?'delivery':'coffee',
     opts:[]
   };
-  document.getElementById('emTitle').textContent=src?'Редактировать позицию':'Новая позиция';
+  document.getElementById('emTitle').textContent=src?'Редактировать позицию':pending?'Незавершённое создание':'Новая позиция';
+  syncEditorSaveLabel();
   document.getElementById('emCat').innerHTML=(brand==='delivery'?DCATSL:CATS).map(function(c){
     return '<option value="'+c.id+'">'+c.e+' '+c.l+'</option>';
   }).join('');
@@ -144,7 +159,7 @@ document.getElementById('emSave').onclick=async function(){
       edit.price=String(+document.getElementById('emPrice').value||0);
     }
     const payload=clone(target);
-    const result=await api(payload.id?'/menu/'+payload.id:'/menu',{method:payload.id?'PUT':'POST',body:payload});
+    const result=await saveMenuPayload(payload, section);
     if(!payload.id && result?.id)target.id=result.id;
     if(!isCurrent())return;
     dcat=payload.cat;
@@ -160,7 +175,7 @@ document.getElementById('emSave').onclick=async function(){
   edit.price=priceRaw.includes('/')?priceRaw:String(Math.max(0,Math.round(Number(priceRaw)||0)));
   edit.section='coffee';
   const payload=clone(target);
-  const result=await api(payload.id?'/menu/'+payload.id:'/menu',{method:payload.id?'PUT':'POST',body:payload});
+  const result=await saveMenuPayload(payload, section);
   if(!payload.id && result?.id)target.id=result.id;
   if(!isCurrent())return;
   cat=payload.cat;
@@ -173,7 +188,7 @@ document.getElementById('emSave').onclick=async function(){
     toast('«'+esc(payload.name)+'» сохранено · меню обновлено для гостей','✅');
   }
   }catch(err){if(isCurrent())toast(err.message,'⚠️');}
-  finally{editorSaving=false;saveButton.disabled=false;}
+  finally{editorSaving=false;saveButton.disabled=false;if(isCurrent())syncEditorSaveLabel();}
 };
 
 document.getElementById('editToggle').onclick=function(){
