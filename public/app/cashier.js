@@ -12,8 +12,80 @@ function cashierSession() {
 function cashierSelectionCurrent(revision, session) {
   return revision === cashierSelection && session === cashierSession();
 }
+// A pending intent is shared by cashier search and QR in this tab, including reloads.
+const pendingLoyalty = new Map(), activeLoyalty = new Set();
+function loyaltyStorageKey(id) {
+  return 'zt_staff_loyalty:' + JSON.stringify([window.me?.id ?? null, id]);
+}
+function staffLoyaltyPending(id) {
+  if (!id || !window.me?.id) return null;
+  const key = loyaltyStorageKey(id);
+  if (pendingLoyalty.has(key)) return pendingLoyalty.get(key);
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (value && ['stamp','redeem'].includes(value.kind) && typeof value.item === 'string' &&
+        /^[a-f0-9-]{36}$/.test(value.operation_id)) {
+      pendingLoyalty.set(key, value);
+      return value;
+    }
+  } catch (_) {}
+  return null;
+}
+function saveLoyaltyPending(key, value) {
+  pendingLoyalty.set(key, value);
+  try {
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+    else sessionStorage.removeItem(key);
+  } catch (_) {}
+}
+async function performStaffLoyaltyAction(kind, id, item = '') {
+  if (!window.me?.id || !window.USER_TOKEN) throw new Error('Войдите как сотрудник');
+  const storageKey = loyaltyStorageKey(id);
+  if (activeLoyalty.has(storageKey)) throw new Error('Дождитесь результата операции');
+  let intent = staffLoyaltyPending(id);
+  if (intent && (intent.kind !== kind || intent.item !== item)) {
+    throw new Error('Сначала подтвердите предыдущую операцию с этим гостем');
+  }
+  if (!intent) {
+    intent = { kind, item, operation_id: window.crypto.randomUUID() };
+    saveLoyaltyPending(storageKey, intent);
+  }
+  activeLoyalty.add(storageKey);
+  try {
+    const result = await api('/staff/' + kind, {
+      method: 'POST', body: { id, ...(kind === 'redeem' ? { item } : {}), operation_id: intent.operation_id }
+    });
+    if (result?.customer?.id !== id) throw new Error('Некорректный ответ сервера');
+    saveLoyaltyPending(storageKey, null);
+    return result;
+  } catch (error) {
+    if ([400,404,409].includes(error.status)) {
+      saveLoyaltyPending(storageKey, null);
+      throw error;
+    }
+    throw new Error('Результат не подтверждён. Повторите ту же операцию, не создавая новую.', { cause: error });
+  } finally {
+    activeLoyalty.delete(storageKey);
+  }
+}
+window.staffLoyaltyPending = staffLoyaltyPending;
+window.performStaffLoyaltyAction = performStaffLoyaltyAction;
+
 function syncStampButton() {
-  $('#giveStampBtn').disabled = stampBusy || !found || Number(found.stamps) >= 9;
+  const pending = staffLoyaltyPending(found?.id);
+  const retryStamp = pending?.kind === 'stamp';
+  const retryRedeem = pending?.kind === 'redeem';
+  const stamp = $('#giveStampBtn'), gift = $('#redeemBtn');
+  stamp.disabled = stampBusy || !found || retryRedeem || (!retryStamp && Number(found.stamps) >= 9);
+  if (found) {
+    stamp.textContent = retryStamp ? 'Повторить начисление' : found.stamps >= 9
+      ? '🎁 Бесплатный кофе уже доступен'
+      : found.stamps === 8 ? '☕ Пробить 9-й штамп → 10-й кофе в подарок'
+      : `🫘 Пробить штамп · будет ${found.stamps + 1} из 9`;
+  }
+  gift.hidden = !found || (!retryRedeem && !(Number(found.free) > 0));
+  gift.disabled = stampBusy || retryStamp;
+  gift.textContent = retryRedeem ? 'Повторить списание' : '🎁 Списать бесплатный кофе';
 }
 
 function dotsHTML(u, last) {
@@ -43,12 +115,6 @@ function showCust(u, last = null) {
   if (fb) { fb.hidden = u.free < 1; const fn = $('#custFreeN'); if (fn) fn.textContent = u.free; }
   $('#custHist').innerHTML = (u.history || []).map(hrow).join('') || '<div class="hmini">История пуста</div>';
   syncStampButton();
-  $('#giveStampBtn').textContent = u.stamps >= 9
-    ? '🎁 Бесплатный кофе уже доступен'
-    : u.stamps === 8
-      ? '☕ Пробить 9-й штамп → 10-й кофе в подарок'
-      : `🫘 Пробить штамп · будет ${u.stamps + 1} из 9`;
-  $('#redeemBtn').hidden = !(Number(u.free) > 0);
   renderBonus();
 }
 
@@ -88,19 +154,19 @@ $('#findBtn').onclick = async () => {
 $('#findInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#findBtn').click(); });
 
 $('#giveStampBtn').onclick = async () => {
-  if (!found || stampBusy || Number(found.stamps) >= 9) return;
+  if (!found || stampBusy || $('#giveStampBtn').disabled) return;
   const customer = found, revision = cashierSelection, session = cashierSession();
   stampBusy = true;
   foundRevision++;
   syncStampButton();
   try {
-    const r = await api('/staff/stamp', { method: 'POST', body: { id: customer.id } });
+    const r = await performStaffLoyaltyAction('stamp', customer.id);
     if (session !== cashierSession()) return;
     if (cashierSelectionCurrent(revision, session) && found?.id === customer.id) {
       showCust(r.customer, r.ten ? -1 : r.customer.stamps - 1);
     }
     renderLog();
-    if (r.ten) confetti();
+    if (r.ten && !r.replayed) confetti();
     toast(customer.name + ': ' + r.msg, r.ten ? '🎉' : '🫘');
   } catch (e) {
     if (session === cashierSession()) toast(e.message, '⚠️');
@@ -314,7 +380,9 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
         console.error('[cashier] gift picker refresh callback failed', callbackError);
       }
     }
-    if (!(Number(latest.free) > 0)) {
+    const pending = staffLoyaltyPending(latest.id);
+    if (pending?.kind === 'stamp') { toast('Сначала подтвердите начисление', '⚠️'); redeemOnSuccess = null; return false; }
+    if (!(Number(latest.free) > 0) && pending?.kind !== 'redeem') {
       toast('У гостя уже нет доступных бесплатных кофе', '⚠️');
       redeemOnSuccess = null;
       return false;
@@ -325,7 +393,8 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     redeemReturnFocus = returnFocus || redeemButton;
     modal.classList.add('show');
     if (typeof window.syncOverlay === 'function') window.syncOverlay();
-    var firstDrink = modal.querySelector('[data-rp]');
+    modal.querySelectorAll('[data-rp]').forEach(button => { button.disabled = pending?.kind === 'redeem' && button.dataset.rp !== pending.item; });
+    var firstDrink = modal.querySelector('[data-rp]:not(:disabled)');
     if (firstDrink) firstDrink.focus();
     return true;
   }
@@ -349,11 +418,11 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     }
 
     var drinkButton = event.target.closest('[data-rp]');
-    if (!drinkButton || redeemBusy) return;
+    if (!drinkButton || drinkButton.disabled || redeemBusy) return;
 
     if (!redeemIsCurrent || !redeemIsCurrent()) { closePicker(); return; }
     var customer = redeemTarget;
-    if (!customer || !(Number(customer.free) > 0)) {
+    if (!customer || (!(Number(customer.free) > 0) && staffLoyaltyPending(customer.id)?.kind !== 'redeem')) {
       closePicker();
       return toast('У гостя нет доступных подарков', '⚠️');
     }
@@ -366,10 +435,7 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     buttons.forEach(function(button) { button.disabled = true; });
 
     try {
-      var result = await api('/staff/redeem', {
-        method: 'POST',
-        body: { id: customer.id, item: selectedDrink }
-      });
+      var result = await performStaffLoyaltyAction('redeem', customer.id, selectedDrink);
       if (session !== cashierSession()) return;
       if (generation === redeemGeneration) closePicker();
       if (onSuccess && isCurrent()) {
@@ -385,12 +451,14 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
       try {
         var fresh = await api('/staff/customers/' + encodeURIComponent(customer.id));
         if (fresh.customer && onSuccess && isCurrent()) onSuccess(fresh.customer);
-        if (generation === redeemGeneration && (!fresh.customer || !(Number(fresh.customer.free) > 0))) closePicker();
+        if (generation === redeemGeneration && (!fresh.customer || (!(Number(fresh.customer.free) > 0) && staffLoyaltyPending(customer.id)?.kind !== 'redeem'))) closePicker();
       } catch (_) {}
       if (session === cashierSession()) toast(error.message || 'Не удалось списать подарок', '⚠️');
     } finally {
       redeemBusy = false;
-      buttons.forEach(function(button) { button.disabled = false; });
+      const pending = staffLoyaltyPending(customer.id);
+      buttons.forEach(function(button) { button.disabled = pending?.kind === 'redeem' && button.dataset.rp !== pending.item; });
+      syncStampButton();
     }
   });
 

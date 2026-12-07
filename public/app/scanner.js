@@ -144,19 +144,23 @@
 
   function renderGuest() {
     $('#gcStamps').textContent = '☕ Штамп(а): ' + curGuest.stamps + ' из 9 · 🎁 Бесплатных: ' + curGuest.free;
-    $('#gcStamp').disabled = stampBusy || Number(curGuest.stamps) >= 9;
-    const canRedeem = !stampBusy && Number(curGuest.free) > 0;
+    const pending = window.staffLoyaltyPending(curGuest.id);
+    const retryStamp = pending?.kind === 'stamp', retryRedeem = pending?.kind === 'redeem';
+    $('#gcStamp').disabled = stampBusy || retryRedeem || (!retryStamp && Number(curGuest.stamps) >= 9);
+    $('#gcStamp').textContent = retryStamp ? 'Повторить начисление' : '☕ Пробить штамп';
+    $('#gcRedeem').textContent = retryRedeem ? 'Повторить списание' : '🎁 Списать бесплатный кофе';
+    const canRedeem = !stampBusy && !retryStamp && (retryRedeem || Number(curGuest.free) > 0);
     $('#gcRedeem').disabled = !canRedeem;
     $('#gcRedeem').style.opacity = canRedeem ? '1' : '.4';
   }
 
   $('#gcStamp').onclick = async () => {
-    if (!curGuest || stampBusy || Number(curGuest.stamps) >= 9) return;
+    if (!curGuest || stampBusy || $('#gcStamp').disabled) return;
     const customer = curGuest, revision = guestRevision, session = sessionKey();
     stampBusy = true;
     renderGuest();
     try {
-      const r = await api('/staff/stamp', { method: 'POST', body: { id: customer.id } });
+      const r = await window.performStaffLoyaltyAction('stamp', customer.id);
       if (session !== sessionKey()) return;
       if (currentGuest(revision, session) && curGuest?.id === customer.id) showGuest(r.customer);
       toast(customer.name + ': ' + r.msg, r.ten ? '🎁' : '');
@@ -169,7 +173,7 @@
   };
 
   $('#gcRedeem').onclick = async () => {
-    if (!curGuest || stampBusy) return;
+    if (!curGuest || stampBusy || $('#gcRedeem').disabled) return;
     if (typeof window.openRedeemPicker !== 'function') {
       return toast('Не удалось открыть выбор напитка', '⚠️');
     }
