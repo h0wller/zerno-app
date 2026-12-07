@@ -36,7 +36,7 @@ function saveLoyaltyPending(key, value) {
   if (value) {
     // Refuse to mutate when the retry identity cannot survive a reload.
     try { sessionStorage.setItem(key, JSON.stringify(value)); }
-    catch (_) { throw new Error('Не удалось сохранить ключ операции. Проверьте настройки браузера.'); }
+    catch (error) { throw new Error('Не удалось сохранить ключ операции. Проверьте настройки браузера.', { cause: error }); }
   } else {
     try { sessionStorage.removeItem(key); } catch (_) {}
   }
