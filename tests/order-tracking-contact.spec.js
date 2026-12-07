@@ -388,6 +388,26 @@ test('delivery tracker distinguishes every actual status at mobile and landscape
       await expect(modal.locator('.ot-step[aria-current="step"]')).toHaveCount(1);
       const fits = await modal.locator('.ot-progress').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
       expect(fits).toBe(true);
+      const geometry = await modal.evaluate(root => {
+        const badge = root.querySelector('.ot-head-badge').getBoundingClientRect();
+        const close = root.querySelector('[data-ot-close]').getBoundingClientRect();
+        const overlap = Math.min(badge.right, close.right) > Math.max(badge.left, close.left)
+          && Math.min(badge.bottom, close.bottom) > Math.max(badge.top, close.top);
+        const splitWords = [...root.querySelectorAll('.ot-lbl')].some(el => {
+          const node = el.firstChild;
+          return [...node.textContent.matchAll(/\S+/g)].some(word => {
+            const range = document.createRange();
+            range.setStart(node, word.index);
+            range.setEnd(node, word.index + word[0].length);
+            return range.getClientRects().length > 1;
+          });
+        });
+        return { overlap, splitWords, closeWidth: close.width, closeHeight: close.height };
+      });
+      expect(geometry.overlap, 'badge must not overlap the close control').toBe(false);
+      expect(geometry.splitWords, 'stage labels must not break inside words').toBe(false);
+      expect(geometry.closeWidth).toBeGreaterThanOrEqual(44);
+      expect(geometry.closeHeight).toBeGreaterThanOrEqual(44);
       if (status === 'new') {
         await expect(modal).toContainText('ожидает подтверждения');
         await expect(modal).not.toContainText('около 45 минут');

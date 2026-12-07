@@ -494,6 +494,8 @@ for (const brand of ['coffee', 'delivery']) {
     await page.locator('.chatHint.armed').click();
     await expect(page.locator('#chatMsgs')).toContainText('Запрос на подключение принят');
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('waiting');
+    await expect(page.locator('#chatPanel .chatHead')).toContainText('Ожидаем сотрудника');
+    await expect(page.locator('#chatPanel .chatHead')).not.toContainText('отвечает ~1 мин');
     await expect(call).toHaveCount(0);
     await testInfo.attach(brand + '-handoff-waiting', { body: await page.screenshot(), contentType: 'image/png' });
 
@@ -506,6 +508,9 @@ for (const brand of ['coffee', 'delivery']) {
     messages.push({ id: ++messageId, who: 'system', text: 'Сотрудник подключился к чату' });
     await page.clock.fastForward(8000);
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('human');
+    await expect(page.locator('#chatPanel .chatHead b')).toContainText(brand === 'delivery' ? 'Диспетчер' : 'Сотрудник');
+    await expect(page.locator('#chatPanel .chatHead b')).not.toContainText('Ника');
+    await expect(page.locator('#chatPanel .chatHead small')).toContainText('Сотрудник подключился');
     await expect(page.locator('#chatFab')).toHaveClass(/live/);
     await input.fill('Вопрос после подключения');
     await input.press('Enter');
@@ -517,6 +522,8 @@ for (const brand of ['coffee', 'delivery']) {
     messages.push({ id: ++messageId, who: 'system', text: 'Чат закрыт. Бот Ника снова на связи.' });
     await page.clock.fastForward(8000);
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('closed');
+    await expect(page.locator('#chatPanel .chatHead b')).toContainText('Ника');
+    await expect(page.locator('#chatPanel .chatHead small')).toContainText('Обращение закрыто');
     await expect(page.locator('#chatFab')).not.toHaveClass(/live/);
     await input.fill(brand === 'delivery' ? 'самовывоз' : 'как копить штампы');
     await input.press('Enter');
