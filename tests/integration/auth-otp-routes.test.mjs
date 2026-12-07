@@ -591,9 +591,9 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   });
   assert.equal(missingConsent.status, 400);
   const missingPin = await api('/api/auth/request-reg-otp', {
-    name: 'Telegram Poll Guest', phone, consent: true, returnTo, via: 'tg'
+    phone: '+7 900 000-01-95', consent: true, returnTo, via: 'tg'
   });
-  assert.equal(missingPin.status, 400);
+  assert.equal(missingPin.status, 200);
   const unsafeReturn = await api('/api/auth/request-reg-otp', {
     name: 'Telegram Poll Guest', phone, pin: '1357', consent: true,
     returnTo: 'https://evil.example/collect', via: 'tg'
@@ -679,13 +679,25 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   const validPoll = await api('/api/auth/check-reg', { pollToken: requested.json.pollToken });
   assert.equal(validPoll.status, 200, JSON.stringify(validPoll.json));
   assert.equal(validPoll.json.confirmed, true);
-  assert.ok(validPoll.json.token);
-  assert.equal(validPoll.json.customer?.phone, phone);
-  assert.equal(validPoll.json.customer?.verified, 1);
-  const completedRow = inspectDb.prepare('SELECT pin, src FROM customers WHERE phone=?').get(phone);
-  assert.ok(completedRow?.pin);
+  assert.deepEqual(validPoll.json, {confirmed:true});
+  const completedRow = inspectDb.prepare('SELECT id,pin,src,verified FROM customers WHERE phone=?').get(phone);
+  assert.equal(completedRow?.pin, '');
+  assert.equal(completedRow?.verified, 1);
   assert.equal(completedRow?.src, 'qr');
-  const customerId = validPoll.json.customer.id;
+  const customerId = completedRow.id;
+  assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(customerId).n,0);
+  assert.equal((await api('/api/auth/login', {phone,pin:'1357'})).status,409);
+  const loginRequest = await api('/api/auth/request-otp',{phone});
+  assert.equal(loginRequest.status,200,JSON.stringify(loginRequest.json));
+  const delivered = await waitForTelegramMessage(message =>
+    String(message.chat_id)===String(chatId) && /Код для входа в приложение: [0-9]{4}/.test(message.text || ''));
+  const code = delivered.text.match(/Код для входа в приложение: ([0-9]{4})/)[1];
+  const login = await api('/api/auth/login',{phone,otp:code});
+  assert.equal(login.status,200,JSON.stringify(login.json));
+  assert.equal(login.json.customer.id,customerId);
+  assert.equal(login.json.needPin,true);
+  assert.ok(login.json.token);
+  assert.equal((await api('/api/auth/login',{phone,otp:code})).status,403);
   assert.deepEqual(
     inspectDb.prepare('SELECT kind FROM bonus_grants WHERE cid=?').all(customerId).map(row => row.kind),
     ['qr']
@@ -1195,7 +1207,7 @@ test('Telegram phone linking requires explicit consent and accepts true or numer
   assert.equal(numericOne.json.needBotConfirm, true);
 });
 
-test('Telegram registration without return URL emits credential-free Mini App links and signs in by Telegram identity', async () => {
+test('Telegram registration and signed launch never mint a session without fresh owner proof', async () => {
   const phone = '+7 900 000-01-94';
   const chatId = 900000194;
   const requested = await api('/api/auth/request-reg-otp', {
@@ -1221,10 +1233,14 @@ test('Telegram registration without return URL emits credential-free Mini App li
   }
   const signed = await api('/api/auth/tg-link',{initData:signTelegramInitData(chatId)});
   assert.equal(signed.status,200,JSON.stringify(signed.json));
-  assert.equal(signed.json.customer.phone,phone);
-  assert.ok(signed.json.token);
+  assert.deepEqual(signed.json,{needLogin:true});
+  const replay = await api('/api/auth/tg-link',{initData:signTelegramInitData(chatId),phone,consent:true,pin:'2468'});
+  assert.deepEqual(replay.json,{needLogin:true});
   const poll = await api('/api/auth/check-reg',{pollToken:requested.json.pollToken});
   assert.equal(poll.status,200);
-  assert.equal(poll.json.customer.id,signed.json.customer.id);
-  assert.ok(poll.json.token);
+  assert.deepEqual(poll.json,{confirmed:true});
+  const account=inspectDb.prepare('SELECT id,pin FROM customers WHERE phone=?').get(phone);
+  assert.equal(account.pin,'');
+  assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(account.id).n,0);
+  assert.equal((await api('/api/auth/login',{phone,pin:'2468'})).status,409);
 });

@@ -294,7 +294,7 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
     await expect(page.locator('.auth-registration-help')).toHaveCount(0);
   });
 
-  test('F3.63: TMA chain needPhone → needBotConfirm → token', async ({ page }) => {
+  test('F3.63: TMA chain needPhone → needBotConfirm → explicit login', async ({ page }) => {
     // В CI есть интернет: настоящий telegram-web-app.js подменяет window.Telegram, и его openTelegramLink
     // уводит страницу на t.me. Блокируем скрипт, остаётся только наша заглушка.
     await page.route('https://telegram.org/**', (r) => r.abort());
@@ -313,10 +313,8 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
         return route.fulfill({ status: 200, contentType: 'application/json',
           body: JSON.stringify({ needBotConfirm: true, tgUrl: 'https://t.me/test_bot?start=reg_abc' }) });
       }
-      const reg = await page.request.post('/api/auth/register', {
-        data: { name: body.name, phone: body.phone, pin: body.pin || '1234', consent: 1 } });
       return route.fulfill({ status: 200, contentType: 'application/json',
-        body: JSON.stringify(await reg.json()) });
+        body: JSON.stringify({needLogin:true}) });
     });
     await page.goto('/?src=tg&brand=delivery');
     await page.click('#profileTopBtn');
@@ -327,7 +325,9 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
     await page.click('#regBtn');
     await expect(page.locator('.toast', { hasText: 'Подтвердите номер в боте' })).toBeVisible();
     await page.click('#regBtn');
-    await page.waitForFunction(() => !!window.me && window.me.name === 'Tg User', null, { timeout: 10000 });
+    await expect(page.locator('#loginForm')).toBeVisible();
+    await expect(page.locator('#otpBtn')).toBeVisible();
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   });
 
   test.describe('cross-tab storage synchronization without service worker interception', () => {
@@ -1138,7 +1138,7 @@ test('pending profile opens Telegram and preserves the delivery profile return r
 });
 
 
-test('registration Telegram CTA completes the signup and returns to the originating screen', async ({ page }) => {
+test('registration Telegram CTA reports completion but requires explicit login on the originating screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let registrationRequest = null;
   let polls = 0;
@@ -1200,14 +1200,15 @@ test('registration Telegram CTA completes the signup and returns to the originat
   await page.locator('#regTgBtn').click();
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/https:\/\/t\.me\/test_bot\?start=reg_[a-f0-9]{32}$/);
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user')), { timeout: 10000 })
-    .toBe('telegram-registration-session');
+  await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
+  await expect(page.locator('#logPhone')).toHaveValue('+7 900 000-00-03');
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect(page.locator('#panel')).not.toHaveClass(/open/);
 
+  expect(registrationRequest).not.toHaveProperty('pin');
+  expect(registrationRequest).not.toHaveProperty('name');
   expect(registrationRequest).toMatchObject({
-    name: 'Telegram Guest',
     phone: '+7 900 000-00-03',
-    pin: '2468',
     consent: 1,
     via: 'tg',
     returnTo: '/?brand=delivery&campaign=registration-test#menu'
@@ -1659,8 +1660,8 @@ test('P0 Telegram poll retries network failure without losing the attempt', asyn
   await page.locator('#regTgBtn').click();
   await popupPromise;
   await expect.poll(() => polls, { timeout: 10000 }).toBeGreaterThanOrEqual(3);
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user')), { timeout: 10000 })
-    .toBe('network-retry-registration-token');
+  await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_tg_registration'))).toBeNull();
 });
 
@@ -1734,8 +1735,8 @@ test('P0 Telegram registration resumes after login and logout in the same page, 
 
   confirmed = true;
   await page.reload();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user')), { timeout: 10000 })
-    .toBe('resumed-registration-token');
+  await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_tg_registration'))).toBeNull();
 });
 
@@ -1793,4 +1794,17 @@ test('legacy bearer URL is scrubbed and never replaces an existing browser login
   await expect.poll(()=>page.evaluate(()=>new URL(location.href).searchParams.has('auth_token'))).toBe(false);
   expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBe(own.token);
   expect(foreignRequests).toBe(0);
+});
+
+test('untrusted Telegram launch payload cannot install a browser session', async ({page}) => {
+  await page.route('https://telegram.org/**', route=>route.abort());
+  await page.addInitScript(TG_STUB);
+  let launchRead=0;
+  await page.route('**/api/auth/tg-link',route=>{
+    launchRead++;
+    return route.fulfill({json:{token:'untrusted-launch-token',customer:{id:'foreign',role:'guest',name:'Foreign'}}});
+  });
+  await page.goto('/?src=tg&brand=delivery');
+  await expect.poll(()=>launchRead).toBeGreaterThan(0);
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
 });
