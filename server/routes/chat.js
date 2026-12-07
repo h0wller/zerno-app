@@ -143,18 +143,18 @@ function hasStaffInvolvement(key) {
 
 // Called only inside an immediate transaction. Never expire a thread with staff
 // involvement, including an archived human dialogue that resumed bot mode.
-function pruneExpiredAnonymous(key = null, reclaim = false) {
+function pruneExpiredAnonymous(key = null) {
   const cutoff = new Date(Date.now() - ANONYMOUS_RETENTION_MS).toISOString();
   const keySql = key === null ? '' : ' AND a.key=?';
-  const args = reclaim ? [] : key === null ? [cutoff] : [cutoff, key];
+  const args = key === null ? [cutoff] : [cutoff, key];
   const expired = db.prepare(`
     SELECT a.key FROM chat_access a
-    WHERE a.key LIKE 'anon-%' ${reclaim ? '' : 'AND a.last_activity_at < ?' + keySql}
+    WHERE a.key LIKE 'anon-%' AND a.last_activity_at < ?${keySql}
       AND NOT EXISTS (SELECT 1 FROM chat_meta m WHERE m.key=a.key
         AND (m.staff_ever=1 OR m.staff_in=1 OR m.closed=1))
       AND NOT EXISTS (SELECT 1 FROM chat c WHERE c.key=a.key
         AND (c.human=1 OR c.who IN ('staff','system')))
-    ORDER BY a.last_activity_at, a.key LIMIT ${reclaim ? 1 : 50}
+    ORDER BY a.last_activity_at, a.key LIMIT 50
   `).all(...args);
   for (const row of expired) {
     db.prepare('DELETE FROM chat WHERE key=?').run(row.key);
@@ -239,12 +239,11 @@ function admitAnonymousWrite(authorized, req, res, scope, max) {
   }
   const full = () => db.prepare("SELECT 1 FROM chat_access WHERE key LIKE 'anon-%' LIMIT 1 OFFSET ?")
     .get(MAX_ANONYMOUS_THREADS - 1);
-  // No staff-related thread may be reclaimed even under capacity pressure.
-  if (full() && !pruneExpiredAnonymous(null,true)) {
+  // Capacity pressure never shortens the retention period or deletes staff history.
+  if (full()) {
     return { status: 503, code: 'CHAT_ANONYMOUS_CAPACITY_FULL',
       error: 'Анонимный чат временно недоступен. Войдите в профиль или попробуйте позже.' };
   }
-  if (full()) return { status:503, code:'CHAT_ANONYMOUS_CAPACITY_FULL', error:'Анонимный чат временно недоступен.' };
   // Only an admitted fresh key receives a thread limiter row. If rejected,
   // there is no new capability or message to retain.
   if (authorized.needsClaim && !applyGuestThreadRateLimit(req,res,scope,key,max)) return { responseSent:true };

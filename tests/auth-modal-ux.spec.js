@@ -854,7 +854,7 @@ test('registration never exposes SMS controls even when the server opts in', asy
   await expect(page.locator('#regOtpRow')).toHaveCount(0);
   await expect(page.locator('#regOtp')).toHaveCount(0);
   await page.locator('#toLogin').click();
-  await expect(page.locator('#otpBtn')).toContainText('получить код');
+  await expect(page.locator('#otpBtn')).toContainText('Получить код для входа');
   await expect(page.locator('#otpBtn')).not.toContainText('SMS');
   await expect(page.locator('#logOtp')).toHaveAttribute('aria-describedby', 'logOtpHint');
 

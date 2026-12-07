@@ -1131,7 +1131,7 @@ test('pending profile opens Telegram and preserves the delivery profile return r
   await page.locator('#actTgBtn').click();
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/https:\/\/t\.me\/test_bot\?start=activate_[a-f0-9]{48}$/);
-  await expect(page.locator('#actTgStatus')).toContainText('Откройте бота и поделитесь своим номером.');
+  await expect(page.locator('#actTgStatus')).toContainText('Поделитесь своим номером в боте. После подтверждения войдите заново по коду из Telegram; прежний PIN будет сброшен.');
   expect(activationRequest).toEqual({
     returnTo: '/?brand=delivery&campaign=activation-test&tab=profile#profile-panel'
   });
@@ -1333,7 +1333,7 @@ test('P0 profile Telegram activation exposes all states, both brands and portrai
       await expect(status).toHaveAttribute('data-state', 'requesting');
       await expect(status).toContainText('Подготавливаем ссылку Telegram');
       await expect(status).toHaveAttribute('data-state', 'waiting');
-      await expect(status).toContainText('Откройте бота и поделитесь своим номером.');
+      await expect(status).toContainText('Поделитесь своим номером в боте. После подтверждения войдите заново по коду из Telegram; прежний PIN будет сброшен.');
       await expect(status.getByRole('link', { name: 'Открыть Telegram' })).toBeVisible();
       await expect(telegram).toBeEnabled();
 

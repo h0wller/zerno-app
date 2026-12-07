@@ -763,8 +763,17 @@ test('anonymous admissions are paced, globally bounded, and expire only bot-only
       for(let i=0;i<1000-count;i++) claim.run(keyFor(100+i),'0'.repeat(64),now,now);
     })();
     const full=await send(keyFor(1500));
-    assert.equal(full.status,200,JSON.stringify(full.json));
-    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(1500)).n,1);
+    assert.equal(full.status,503,JSON.stringify(full.json));
+    assert.equal(full.json.code,'CHAT_ANONYMOUS_CAPACITY_FULL');
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(1500)).n,0);
+    assert.equal(inspect.prepare("SELECT COUNT(*) n FROM chat_access WHERE key LIKE 'anon-%'").get().n,1000);
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(10)).n,1);
+    assert.ok(inspect.prepare('SELECT COUNT(*) n FROM chat WHERE key=?').get(keyFor(10)).n > 0);
+    // Only an expired, unstaffed claim may free a slot.
+    inspect.prepare('UPDATE chat_access SET last_activity_at=? WHERE key=?').run(old,keyFor(100));
+    const admitted=await send(keyFor(1500));
+    assert.equal(admitted.status,200,JSON.stringify(admitted.json));
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(100)).n,0);
     assert.equal(inspect.prepare("SELECT COUNT(*) n FROM chat_access WHERE key LIKE 'anon-%'").get().n,1000);
     for (const i of [2,3,4]) assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(i)).n,1);
     // Existing owners retain access and per-thread history remains bounded.
