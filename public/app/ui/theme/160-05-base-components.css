@@ -66,6 +66,17 @@
 #redeemPick.show {
   display: flex;
 }
+/* Keep the dialog title clear of its absolute close control at 320px. */
+#redeemPickTitle {
+  padding-inline-end: 48px;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+#redeemPick .omClose {
+  min-width: 32px;
+  min-height: 32px;
+}
+
 #notifyDetails {
   margin: 10px 0;
   border: 1.5px solid var(--line);

@@ -303,6 +303,19 @@ test.describe('Cashier guest PIN and reward picker', () => {
         expect(card.x + card.width).toBeLessThanOrEqual(viewport.width + 1);
         expect(card.y + card.height).toBeLessThanOrEqual(viewport.height + 1);
 
+        const titleLayout = await modal.evaluate(element => {
+          const title = element.querySelector('#redeemPickTitle');
+          const close = element.querySelector('.omClose').getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          const overlaps = [...range.getClientRects()].some(rect =>
+            rect.left < close.right && rect.right > close.left && rect.top < close.bottom && rect.bottom > close.top);
+          return { overlaps, closeWidth: close.width, closeHeight: close.height };
+        });
+        expect(titleLayout.overlaps).toBe(false);
+        expect(titleLayout.closeWidth).toBeGreaterThanOrEqual(32);
+        expect(titleLayout.closeHeight).toBeGreaterThanOrEqual(32);
+
         await testInfo.attach('cashier-gift-picker-' + brand + '-' + viewport.name + '.png', {
           body: await page.screenshot({ animations: 'disabled' }),
           contentType: 'image/png'
