@@ -7,12 +7,13 @@ const A = 'u0000000001:d';
 const B = 'u0000000002:d';
 
 function fixture() {
-  const elements = new Map(), dialogs = [], replies = [];
+  const elements = new Map(), dialogs = [], replies = [], intervals = [];
   function node(selector) {
     if (!elements.has(selector)) {
       const classes = new Set(), listeners = {};
       elements.set(selector, {
         value: '', innerHTML: '', hidden: false, disabled: false, listeners,
+        scrollTop: 0, scrollHeight: 1000, clientHeight: 200,
         classList: {
           add: name => classes.add(name), remove: name => classes.delete(name),
           contains: name => classes.has(name),
@@ -27,7 +28,7 @@ function fixture() {
     $: node, esc: text => String(text), me: { id: 'dispatch', role: 'dispatch' },
     document: { activeElement: null, body: {}, visibilityState: 'visible' },
     navigator: {}, location: { search: '' }, URLSearchParams, encodeURIComponent,
-    syncOverlay() {}, toast() {}, setInterval() {}, setTimeout() {}, clearTimeout() {},
+    syncOverlay() {}, toast() {}, setInterval(fn, delay) { intervals.push({ fn, delay }); }, setTimeout() {}, clearTimeout() {},
     api(path, opts) {
       if (path.startsWith('/chat/dialog?')) {
         return new Promise((resolve, reject) => dialogs.push({ path, resolve, reject }));
@@ -50,7 +51,7 @@ function fixture() {
     await Promise.resolve();
     await Promise.resolve();
   }
-  return { context, node, dialogs, replies, select, deliver };
+  return { context, node, dialogs, replies, select, deliver, intervals };
 }
 
 test('late response for A cannot replace selected conversation B or misdirect a reply', async () => {
@@ -129,4 +130,39 @@ test('an old session cannot reply through its previously loaded staff dialog', a
   for (const reply of f.replies) reply.resolve({ ok: true });
   await send;
   assert.equal(count, 0);
+});
+
+test('open staff dialogue refreshes without clearing the draft or jumping while reading', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Initial question');
+  const dialog = f.node('#scDialog');
+  dialog.scrollTop = 100;
+  f.node('#scInput').value = 'Unsent reply';
+  const tick = f.intervals.find(entry => entry.delay === 10000).fn;
+  const refresh = tick();
+  assert.equal(f.dialogs.length, 2);
+  assert.equal(f.node('#scSend').disabled, false);
+  assert.match(dialog.innerHTML, /Initial question/);
+  f.dialogs[1].resolve({ msgs: [{ who: 'guest', text: 'Initial question' }, { who: 'guest', text: 'Follow-up question' }], state: 'human' });
+  await refresh;
+  assert.match(dialog.innerHTML, /Follow-up question/);
+  assert.equal(dialog.scrollTop, 100);
+  assert.equal(f.node('#scInput').value, 'Unsent reply');
+});
+
+test('staff refresh does not overlap or overwrite another selected conversation', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Initial A');
+  const tick = f.intervals.find(entry => entry.delay === 10000).fn;
+  const refresh = tick();
+  const second = tick();
+  assert.equal(f.dialogs.length, 2);
+  f.select(B);
+  await f.deliver(2, 'Initial B');
+  f.dialogs[1].resolve({ msgs: [{ who: 'guest', text: 'Late A' }], state: 'human' });
+  await Promise.all([refresh, second]);
+  assert.match(f.node('#scDialog').innerHTML, /Initial B/);
+  assert.doesNotMatch(f.node('#scDialog').innerHTML, /Late A/);
 });

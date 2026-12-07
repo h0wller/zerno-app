@@ -472,3 +472,46 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
     ]
   );
 });
+
+test('human support lifecycle is authoritative, archive reads are inert and close is idempotent', async () => {
+  const owner = await register('Lifecycle Guest', 81);
+  const staff = await register('Lifecycle Dispatcher', 82);
+  const activation = await api('POST', '/api/auth/activate', {
+    token: staff.token, body: { code: 'integration-chat-dispatch-secret-2026' }
+  });
+  assert.equal(activation.status, 200);
+  const key = owner.customer.id + ':d';
+  const send = (text, human = 0) => api('POST', '/api/chat/send', {
+    token: owner.token, body: { key, text, human, ctx: 'delivery' }
+  });
+  const thread = () => api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
+  const dialog = () => api('GET', '/api/chat/dialog?key=' + encodeURIComponent(key), { token: staff.token });
+  const action = (name, body = {}) => api('POST', '/api/chat/' + name, { token: staff.token, body: { key, ...body } });
+  const botlog = () => api('POST', '/api/chat/botlog', { token: owner.token, body: { key, text: 'Bot response' } });
+
+  assert.equal((await send('First question')).json.state, 'bot');
+  assert.equal((await send('Call staff', 1)).json.state, 'waiting');
+  assert.equal((await thread()).json.state, 'waiting');
+  assert.equal((await botlog()).status, 409);
+  assert.equal((await dialog()).json.state, 'human');
+  assert.equal((await dialog()).json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
+  assert.equal((await send('Follow-up question')).json.state, 'human');
+  assert.equal((await botlog()).status, 409);
+  assert.equal((await action('reply', { text: 'Human response' })).status, 200);
+  assert.equal((await action('close')).status, 200);
+  assert.equal((await action('close')).status, 200);
+  const closed = await dialog();
+  assert.equal(closed.json.state, 'closed');
+  assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('Чат закрыт')).length, 1);
+  assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
+  assert.equal((await action('reply', { text: 'Invalid closed reply' })).status, 409);
+  assert.equal((await thread()).json.state, 'closed');
+  assert.equal((await action('open')).status, 200);
+  assert.equal((await action('open')).status, 200);
+  const reopened = await thread();
+  assert.equal(reopened.json.state, 'human');
+  assert.equal(reopened.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 2);
+  assert.equal((await action('close')).status, 200);
+  assert.equal((await send('Another bot question')).json.state, 'bot');
+  assert.equal((await botlog()).status, 200);
+});
