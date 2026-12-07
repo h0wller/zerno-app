@@ -121,6 +121,7 @@
         syncWeekControls();
         $("#promoModal").classList.remove("show");
         syncOverlay();
+        window.ztBus?.emit('promo:closed');
       }
       $("#promoClose").onclick = closePromo;
 
