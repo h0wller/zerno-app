@@ -181,3 +181,21 @@ test('staff poll cannot enable reply to a conversation that returned to bot mode
   await f.context.scSend();
   assert.equal(f.replies.length, 0);
 });
+
+test('staff transcript labels current and legacy local answers as untrusted customer text',async()=>{
+  const f=fixture();
+  f.select(A);
+  f.dialogs[0].resolve({state:'human',msgs:[
+    {who:'guest_bot',text:'Local answer'},
+    {who:'bot',text:'Legacy answer'},
+    {who:'system',text:'Connected'},
+    {who:'staff',text:'Human answer'}
+  ]});
+  await Promise.resolve();
+  await Promise.resolve();
+  const html=f.node('#scDialog').innerHTML;
+  assert.match(html,/class="msg me"[^>]*>[^<]*Клиентская подсказка \(не проверено\): Local answer/);
+  assert.match(html,/class="msg me"[^>]*>[^<]*Клиентская подсказка \(не проверено\): Legacy answer/);
+  assert.match(html,/class="msg sys"[^>]*>Connected/);
+  assert.match(html,/class="msg staff"[^>]*>Human answer/);
+});

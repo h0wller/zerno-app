@@ -197,11 +197,22 @@ test('authorized owner polling a not-yet-created thread gets an empty history, n
   assert.equal(empty.status, 200, JSON.stringify(empty.json));
   assert.deepEqual(empty.json, { msgs: [] });
 
-  // The capability check still runs first: no token, another token and a bad cursor are all rejected.
-  assert.equal((await api('GET', route)).status, 401);
-  assert.equal((await api('GET', route, { chatToken: randomBytes(32).toString('hex') })).status, 403);
-  const badCursor = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(anonKey) + '&after=-1', { chatToken });
-  assert.equal(badCursor.status, 400);
+  // Empty reads never bind a key or create permanent storage. The first valid write
+  // claims the key exclusively; after that a different token is rejected.
+  const inspect = new Database(dbPath);
+  try {
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(anonKey).n,0);
+    assert.equal((await api('GET', route)).status, 401);
+    const otherToken = randomBytes(32).toString('hex');
+    assert.deepEqual((await api('GET', route, { chatToken: otherToken })).json,{msgs:[]});
+    const badCursor = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(anonKey) + '&after=-1', { chatToken });
+    assert.equal(badCursor.status, 400);
+    const badWrite = await api('POST','/api/chat/send',{chatToken,body:{key:anonKey,text:'',ctx:'delivery'}});
+    assert.equal(badWrite.status,400);
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(anonKey).n,0);
+    assert.equal((await api('POST','/api/chat/send',{chatToken,body:{key:anonKey,text:'Claim',ctx:'delivery'}})).status,200);
+    assert.equal((await api('GET', route, { chatToken: otherToken })).status,403);
+  } finally { inspect.close(); }
 
   const owner = await register('Chat Empty Thread', 35);
   const customerKey = owner.customer.id + ':c';
@@ -449,7 +460,7 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
   assert.equal(beforeGuestMessage.status, 200, JSON.stringify(beforeGuestMessage.json));
   assert.deepEqual(
     beforeGuestMessage.json.msgs.map(({ who, text }) => ({ who, text })),
-    [{ who: 'bot', text: 'Initial bot greeting' }]
+    [{ who: 'guest_bot', text: 'Initial bot greeting' }]
   );
 
   const guestMessage = await api('POST', '/api/chat/send', {
@@ -467,7 +478,7 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
   assert.deepEqual(
     history.json.msgs.map(({ who, text }) => ({ who, text })),
     [
-      { who: 'bot', text: 'Initial bot greeting' },
+      { who: 'guest_bot', text: 'Initial bot greeting' },
       { who: 'guest', text: 'First guest question' }
     ]
   );
@@ -511,6 +522,7 @@ test('human support lifecycle is authoritative, archive reads are inert and clos
   assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
   assert.equal((await action('reply', { text: 'Invalid closed reply' })).status, 409);
   assert.equal((await thread()).json.state, 'closed');
+  assert.equal((await botlog()).status,409);
   assert.equal((await action('open')).status, 200);
   assert.equal((await action('open')).status, 200);
   const reopened = await thread();
@@ -538,7 +550,7 @@ test('guest and bot acknowledgements identify the exact persisted messages', asy
   const history = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
   assert.equal(history.status, 200);
   assert.deepEqual(history.json.msgs.map(m => [m.id, m.who, m.text]), [
-    [sent.json.messageId, 'guest', 'History question'], [bot.json.messageId, 'bot', 'Persisted answer']
+    [sent.json.messageId, 'guest', 'History question'], [bot.json.messageId, 'guest_bot', 'Persisted answer']
   ]);
 });
 
@@ -681,5 +693,86 @@ test('brand support admission is bounded, existing threads continue and closure 
     db.prepare("DELETE FROM chat WHERE key LIKE ?").run(seedPrefix + '%');
     db.prepare("DELETE FROM chat_meta WHERE key LIKE ?").run(seedPrefix + '%');
     db.close();
+  }
+});
+
+test('staff sees local botlog and legacy bot rows as customer-authored untrusted text', async () => {
+  const guest=await register('Provenance Guest',88);
+  const staff=await register('Provenance Staff',89);
+  assert.equal((await api('POST','/api/auth/activate',{token:staff.token,body:{code:'integration-chat-cashier-secret-2026'}})).status,200);
+  const key=guest.customer.id+':c';
+  const inspect=new Database(dbPath);
+  try {
+    inspect.prepare('UPDATE customers SET verified=1 WHERE id=?').run(guest.customer.id);
+    assert.equal((await api('POST','/api/chat/send',{token:guest.token,body:{key,text:'A question',ctx:'coffee'}})).status,200);
+    const local=await api('POST','/api/chat/botlog',{token:guest.token,body:{key,text:'Untrusted customer text'}});
+    assert.equal(local.status,200);
+    assert.equal(inspect.prepare('SELECT who FROM chat WHERE id=?').get(local.json.messageId).who,'guest_bot');
+    inspect.prepare("INSERT INTO chat(key,who,text,ts) VALUES(?,'bot','Legacy local text',?)").run(key,new Date().toISOString());
+    assert.equal((await api('POST','/api/chat/send',{token:guest.token,body:{key,text:'Call employee',ctx:'coffee',human:1}})).status,200);
+    const dialog=await api('GET','/api/chat/dialog?key='+encodeURIComponent(key),{token:staff.token});
+    assert.equal(dialog.status,200);
+    for(const text of ['Untrusted customer text','Legacy local text']) {
+      assert.equal(dialog.json.msgs.find(m=>m.text===text)?.who,'guest_bot');
+    }
+    assert.ok(dialog.json.msgs.some(m=>m.who==='system'));
+    assert.equal((await api('POST','/api/chat/botlog',{token:guest.token,body:{key,text:'Too late'}})).status,409);
+  } finally { inspect.close(); }
+});
+
+test('anonymous admissions are paced, globally bounded, and expire only bot-only idle histories', async () => {
+  const inspect=new Database(dbPath);
+  const token=randomBytes(32).toString('hex');
+  const prefix='anon-'+'e'.repeat(60);
+  const keyFor=i=>prefix+i.toString(16).padStart(4,'0')+':c';
+  const now=new Date().toISOString();
+  const old=new Date(Date.now()-31*86400000).toISOString();
+  const send=key=>api('POST','/api/chat/send',{chatToken:token,body:{key,text:'Question',ctx:'coffee'}});
+  try {
+    inspect.prepare('DELETE FROM chat_rate_limits').run();
+    const claim=inspect.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at) VALUES(?,?,?,?)');
+    const meta=inspect.prepare('INSERT INTO chat_meta(key,closed,staff_in,ctx,staff_ever) VALUES(?,0,?,?,?)');
+    const msg=inspect.prepare('INSERT INTO chat(key,who,text,ts,human) VALUES(?,?,?,?,?)');
+    for (const [i,connected,ever,human,who] of [[1,0,0,0,'guest_bot'],[2,1,1,0,'guest'],[3,0,0,1,'guest'],[4,0,1,0,'guest']]) {
+      claim.run(keyFor(i),'0'.repeat(64),old,old);
+      meta.run(keyFor(i),connected,'coffee',ever);
+      msg.run(keyFor(i),who,'Old message',old,human);
+    }
+    claim.run(keyFor(5),'0'.repeat(64),old,old); // abandoned empty claim
+    const first=await send(keyFor(10));
+    assert.equal(first.status,200,JSON.stringify(first.json));
+    for (const i of [1,5]) {
+      for (const table of ['chat_access','chat_meta','chat']) {
+        assert.equal(inspect.prepare('SELECT COUNT(*) n FROM '+table+' WHERE key=?').get(keyFor(i)).n,0);
+      }
+    }
+    for (const i of [2,3,4]) assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(i)).n,1);
+    // New claims across both write endpoints share one IP bucket.
+    for(let i=11;i<20;i++) {
+      const result=i%2===0 ? await send(keyFor(i)) : await api('POST','/api/chat/botlog',{chatToken:token,body:{key:keyFor(i),text:'Local answer'}});
+      assert.equal(result.status,200,JSON.stringify(result.json));
+    }
+    const limited=await send(keyFor(20));
+    assert.equal(limited.status,429);
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(20)).n,0);
+    inspect.prepare('DELETE FROM chat_rate_limits').run();
+    const count=inspect.prepare("SELECT COUNT(*) n FROM chat_access WHERE key LIKE 'anon-%'").get().n;
+    inspect.transaction(()=>{
+      for(let i=0;i<1000-count;i++) claim.run(keyFor(100+i),'0'.repeat(64),now,now);
+    })();
+    const full=await send(keyFor(1500));
+    assert.equal(full.status,503,JSON.stringify(full.json));
+    assert.equal(full.json.code,'CHAT_ANONYMOUS_CAPACITY_FULL');
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(1500)).n,0);
+    // Existing owners retain access and per-thread history remains bounded.
+    inspect.transaction(()=>{
+      for(let i=0;i<105;i++) msg.run(keyFor(10),'guest','Fixture',now,0);
+    })();
+    assert.equal((await send(keyFor(10))).status,200);
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat WHERE key=?').get(keyFor(10)).n,100);
+  } finally {
+    for(const table of ['chat','chat_meta','chat_access']) inspect.prepare('DELETE FROM '+table+' WHERE key LIKE ?').run(prefix+'%');
+    inspect.prepare('DELETE FROM chat_rate_limits').run();
+    inspect.close();
   }
 });
