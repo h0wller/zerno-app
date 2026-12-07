@@ -173,12 +173,19 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
       body: '{}'
     }));
     await page.goto('/?brand=delivery');
-    await page.waitForFunction(() => typeof window.setUser === 'function' && window.setUser.__deepWrap === 1);
+    await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.ztBus?.on === 'function' && typeof window.getAppReturnPath === 'function');
+    const beforeRevision = await page.evaluate(() => {
+      window.__observedAuthChanges = [];
+      window.ztBus.on('auth:user-changed', customer => window.__observedAuthChanges.push(customer?.id || null));
+      return Number(window.__authSessionRevision) || 0;
+    });
 
-    await page.evaluate(() => window.setUser('session-test-token', { name: 'Session Test' }));
+    await page.evaluate(() => window.setUser('session-test-token', { id: 'session-test-customer', name: 'Session Test' }));
     await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user'))).toBe('session-test-token');
     await expect.poll(() => page.evaluate(() => window.me && window.me.name)).toBe('Session Test');
-    expect(await page.evaluate(() => window.setUser.__deepWrap)).toBe(1);
+    expect(await page.evaluate(() => window.__authSessionRevision)).toBe(beforeRevision + 1);
+    expect(await page.evaluate(() => window.__observedAuthChanges)).toEqual(['session-test-customer']);
+    expect(await page.evaluate(() => window.setUser.__deepWrap)).toBeUndefined();
 
     const afterSet = await page.evaluate(() => ({
       token: window.USER_TOKEN,
@@ -201,6 +208,8 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
       customer: window.me
     }));
     expect(afterReset).toEqual({ token: null, storedToken: null, customer: null });
+    expect(await page.evaluate(() => window.__authSessionRevision)).toBe(beforeRevision + 2);
+    expect(await page.evaluate(() => window.__observedAuthChanges)).toEqual(['session-test-customer', null]);
   });
 
   test('role hint storage failure does not invalidate staff sessions', async ({ page }) => {
