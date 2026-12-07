@@ -301,6 +301,10 @@ chatRouter.get('/api/chat/thread', (req, res) => {
 chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
   const showClosed = req.query.closed === '1';
   const role = req.user.role;
+  const scope = role === 'dispatch' ? 'delivery' : role === 'cashier' ? 'coffee' : null;
+  // Scope and eligibility precede any archive limit. The live queue is complete:
+  // neither bot-only traffic nor newer conversations may hide waiting customers.
+  const archiveLimit = showClosed ? ' LIMIT 50' : '';
   const rows = db.prepare(`
     SELECT c.key, MAX(c.id) mid,
       SUM(CASE WHEN c.who='guest' AND c.read_s=0 THEN 1 ELSE 0 END) unread,
@@ -309,13 +313,16 @@ chatRouter.get('/api/chat/list', chatGuard, (req, res) => {
       MAX(CASE WHEN c.who='guest' AND c.human=1 THEN c.id END) callId,
       MAX(c.ts) lastTs
     FROM chat c LEFT JOIN chat_meta m ON m.key=c.key
-    GROUP BY c.key ORDER BY mid DESC LIMIT 50
-  `).all();
+    WHERE (? IS NULL OR IFNULL(m.ctx,'coffee') = ?)
+      AND IFNULL(m.closed,0)=?
+    GROUP BY c.key
+    HAVING (? = 1 OR MAX(CASE WHEN c.who='guest' AND c.human=1 THEN 1 ELSE 0 END)=1
+      OR IFNULL(m.staff_in,0)=1)
+    ORDER BY mid DESC${archiveLimit}
+  `).all(scope, scope, Number(showClosed), Number(showClosed));
   const prevStmt = db.prepare("SELECT text FROM chat WHERE key=? AND who='guest' AND human=0 AND id<? ORDER BY id DESC LIMIT 1");
   const callStmt = db.prepare('SELECT ts FROM chat WHERE id=?');
   const threads = rows
-    .filter(row => role === 'dispatch' ? row.ctx === 'delivery' : role === 'cashier' ? row.ctx === 'coffee' : true)
-    .filter(row => showClosed ? row.closed : (!row.closed && (row.human || row.staff_in)))
     .map(row => {
       const customerId = row.key.replace(/:[cd]$/, '');
       const customer = db.prepare('SELECT name FROM customers WHERE id=?').get(customerId);

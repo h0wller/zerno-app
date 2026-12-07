@@ -550,15 +550,16 @@ ordersRouter.get('/api/orders', dispatchGuard, (req, res) => {
   const st = req.query.status;
   // ?staff=1 — только «свои» (заказы сотрудников), ?staff=0 — только гостевые, без параметра — все.
   const staffSql = req.query.staff === '1' ? ' AND by_staff=1' : req.query.staff === '0' ? ' AND by_staff=0' : '';
-  // The default dispatcher queue contains active work only; terminal orders live in history.
-  // done=0 preserves the legacy opt-out and includes terminal orders for explicit callers.
+  // Active work must never disappear because of its age or a newer order.
+  // Keep the legacy bounded recent view and explicit terminal-status views.
   const hideTerminal = !st && (!req.query.done || req.query.done === '1');
-  const terminalSql = hideTerminal ? "AND status NOT IN ('done', 'cancel')" : '';
+  const terminalLimit = st === 'done' || st === 'cancel' ? ' LIMIT 50' : '';
   const rows = st
-    ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql} ORDER BY no DESC LIMIT 50`).all(st)
-    : db.prepare(
-        `SELECT * FROM orders WHERE created>?${staffSql} ${terminalSql} ORDER BY no DESC LIMIT 50`
-      ).all(new Date(Date.now() - 3 * 86400000).toISOString());
+    ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql} ORDER BY no DESC${terminalLimit}`).all(st)
+    : hideTerminal
+      ? db.prepare(`SELECT * FROM orders WHERE status NOT IN ('done', 'cancel')${staffSql} ORDER BY no DESC`).all()
+      : db.prepare(`SELECT * FROM orders WHERE created>?${staffSql} ORDER BY no DESC LIMIT 50`)
+        .all(new Date(Date.now() - 3 * 86400000).toISOString());
   res.json({ orders: rows.map(o => ({ ...o, items: JSON.parse(o.items || '[]'), gifts: JSON.parse(o.gifts || '[]') })) });
 });
 

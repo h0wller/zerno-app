@@ -1117,7 +1117,7 @@ paths:
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
-      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает активные заказы за последние три дня; done/cancel исключены для обычных заказов и предзаказов. При status возвращает до 50 совпадений без ограничения по дате.'
+      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает все активные заказы независимо от возраста и количества; done/cancel исключены для обычных заказов и предзаказов. При активном status возвращает все совпадения; при done/cancel — до 50 без ограничения по дате. done=0 без status сохраняет старую выдачу до 50 заказов за последние три дня.'
       security: [{ BearerAuth: [] }]
       parameters:
         - in: query
@@ -1130,7 +1130,7 @@ paths:
           schema: { type: string, enum: ['0', '1'] }
         - in: query
           name: done
-          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 — не скрывает.'
+          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 без status — старая выдача до 50 последних заказов за три дня, включая терминальные.'
           schema: { type: string, enum: ['0', '1'] }
       responses:
         '200':
@@ -1483,6 +1483,7 @@ paths:
     get:
       tags: [Chat]
       summary: Список обращений сотрудника (chatGuard)
+      description: Все активные обращения в доступных брендах без лимита количества; closed=1 возвращает до 50 последних закрытых обращений после фильтрации по роли и бренду.
       security: [{ BearerAuth: [] }]
       x-authorization:
         guard: chatGuard
