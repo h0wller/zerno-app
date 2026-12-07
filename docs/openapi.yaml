@@ -1019,6 +1019,8 @@ paths:
         Ключ должен соответствовать шаблону [A-Za-z0-9_-] длиной 8–128 символов. Повтор с тем же ключом и тем же телом
         возвращает исходный заказ (200); повтор с изменённым телом возвращает 409 IDEMPOTENCY_KEY_REUSED
         и существующий заказ. Клиенты без ключа сохраняют обратную совместимость.
+        Новый заказ ограничен квотой активных заказов аккаунта (20 для гостя, 100 для персонала);
+        повтор существующего заказа не расходует квоту. Не более 20 добавок на позицию.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -1056,6 +1058,7 @@ paths:
                       qty: { type: integer, description: Сервер округляет вниз и ограничивает количество диапазоном 1–99; при отсутствии использует 1 }
                       modifiers:
                         type: array
+                        maxItems: 20
                         items:
                           type: object
                           required: [id]
@@ -1075,7 +1078,7 @@ paths:
                 properties:
                   order: { type: object, description: Сохранённый заказ с серверными ценами и рассчитанными полями }
         '400':
-          description: Некорректный client_order_id, пустая корзина, недоступная позиция/вариант или некорректные данные доставки
+          description: Некорректный client_order_id, пустая корзина, недоступная позиция/вариант, более 20 добавок на позицию или некорректные данные доставки
           content:
             application/json:
               schema:
@@ -1098,7 +1101,7 @@ paths:
                   error: { type: string }
                   code: { type: string, enum: [CUSTOMER_NOT_VERIFIED] }
         '409':
-          description: Конфликт идемпотентности либо бизнес-конфликт промокода/интервала доставки
+          description: Конфликт идемпотентности, лимит активных заказов аккаунта либо бизнес-конфликт промокода/интервала доставки
           content:
             application/json:
               schema:
@@ -1106,7 +1109,7 @@ paths:
                 required: [error]
                 properties:
                   error: { type: string }
-                  code: { type: string, enum: [IDEMPOTENCY_KEY_REUSED] }
+                  code: { type: string, enum: [IDEMPOTENCY_KEY_REUSED, ACTIVE_ORDER_LIMIT] }
                   order: { type: object, description: Уже созданный заказ; присутствует при IDEMPOTENCY_KEY_REUSED }
         '410': { description: Промокод истёк или исчерпан }
         '500':
@@ -1117,7 +1120,7 @@ paths:
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
-      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает все активные заказы независимо от возраста и количества; done/cancel исключены для обычных заказов и предзаказов. При активном status возвращает все совпадения; при done/cancel — до 50 без ограничения по дате. done=0 без status сохраняет старую выдачу до 50 заказов за последние три дня.'
+      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает активные заказы независимо от возраста, максимум 50 на страницу; done/cancel исключены для обычных заказов и предзаказов. При активном status действует такая же пагинация. Курсор для следующей страницы передаётся в nextBeforeNo и nextBeforeId; оба null при отсутствии продолжения. При done/cancel — до 50 без ограничения по дате и без курсора. done=0 без status сохраняет старую выдачу до 50 заказов за последние три дня.'
       security: [{ BearerAuth: [] }]
       parameters:
         - in: query
@@ -1132,6 +1135,14 @@ paths:
           name: done
           description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 без status — старая выдача до 50 последних заказов за три дня, включая терминальные.'
           schema: { type: string, enum: ['0', '1'] }
+        - in: query
+          name: beforeNo
+          description: Номер последнего заказа предыдущей активной страницы; исключающая граница.
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        - in: query
+          name: beforeId
+          description: ID последнего заказа предыдущей страницы; при совпадающем номере служит дополнительной границей. Требует beforeNo.
+          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '200':
           description: Массив orders; status_changed_at — момент входа в текущий статус, не меняется при корректировке ETA.
@@ -1139,16 +1150,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [orders]
+                required: [orders, nextBeforeNo, nextBeforeId]
                 properties:
+                  nextBeforeNo: { type: integer, nullable: true }
+                  nextBeforeId: { type: string, nullable: true }
                   orders:
                     type: array
+                    maxItems: 50
                     items:
                       type: object
                       additionalProperties: true
                       properties:
                         status_changed_at: { type: string, nullable: true, format: date-time }
                         updated: { type: string, nullable: true, format: date-time, description: Последнее изменение записи заказа }
+        '400': { description: Некорректный курсор или курсор для непагинируемой выдачи }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
