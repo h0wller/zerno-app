@@ -215,7 +215,7 @@
         $("#pmSave").textContent = monthly ? 'Повторить сохранение пиццы' : 'Сохранить пиццу месяца';
       }
       syncWeekControls();
-      async function loadWeekPromo(confirmedTarget) {
+      async function loadWeekPromo(confirmedTarget, replayed = false) {
         if (window.me?.role !== 'admin') return;
         if (weekSaving) {
           setWeekStatus('Сохраняем…', weekSavingTarget);
@@ -248,7 +248,7 @@
           if (pending) {
             setWeekStatus('Повторите исходную операцию без изменений.', Object.hasOwn(pending, 'pmName'));
           } else if (typeof confirmedTarget === 'boolean') {
-            setWeekStatus(weekSuccessText(confirmedTarget), confirmedTarget);
+            setWeekStatus(replayed ? 'Операция подтверждена. Показаны актуальные настройки.' : weekSuccessText(confirmedTarget), confirmedTarget);
           }
         } catch (e) {
           if (isCurrent()) setWeekStatus('Не удалось загрузить акции: ' + e.message);
@@ -262,7 +262,7 @@
         const isCurrent = () => revision === weekRevision && session === promoSession();
         weekSaving = true;
         weekSavingTarget = pizzaMonth;
-        let confirmed = false;
+        let confirmed = false, replayed = false;
         setWeekStatus('Сохраняем…', pizzaMonth);
         syncWeekControls();
         try {
@@ -275,11 +275,18 @@
             until: $("#wpUntil").value ? new Date($("#wpUntil").value + "T23:59:59").toISOString() : null,
             push: $("#wpPush").checked,
           };
-          await window.adminIntent.send('week-promo', '/admin/weekpromo', 'PUT', body);
+          const result = await window.adminIntent.send('week-promo', '/admin/weekpromo', 'PUT', body);
           confirmed = true;
+          replayed = result.replayed === true;
           if (!isCurrent()) return;
           if (!pizzaMonth) $("#wpPush").checked = false;
-          setWeekStatus(weekSuccessText(pizzaMonth), pizzaMonth);
+          if (replayed) {
+            // A receipt confirms the old write, not the current configuration.
+            weekReady = false;
+            setWeekStatus('Обновляем настройки…', pizzaMonth);
+          } else {
+            setWeekStatus(weekSuccessText(pizzaMonth), pizzaMonth);
+          }
           loadDelivery();
         } catch (e) {
           if (isCurrent()) {
@@ -290,9 +297,11 @@
         } finally {
           weekSaving = false;
           syncWeekControls();
-          // Reconcile the reopened form once the outstanding write has settled.
-          if (!isCurrent() && window.me?.role === 'admin' && $('#promoModal').classList.contains('show')) {
-            void loadWeekPromo(confirmed && session === promoSession() ? pizzaMonth : undefined);
+          // Reconcile a replay or a reopened form once the write has settled.
+          if ((replayed || !isCurrent()) && window.me?.role === 'admin' &&
+              $('#promoModal').classList.contains('show')) {
+            const sameSession = session === promoSession();
+            void loadWeekPromo(confirmed && sameSession ? pizzaMonth : undefined, replayed && sameSession);
           }
         }
       }
