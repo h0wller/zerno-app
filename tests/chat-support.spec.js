@@ -457,6 +457,7 @@ for (const brand of ['coffee', 'delivery']) {
 
 for (const brand of ['coffee', 'delivery']) {
   test(`${brand}: acknowledged human handoff silences Nika until staff closes the conversation`, async ({ page }, testInfo) => {
+    await page.clock.install();
     await page.setViewportSize({ width: 390, height: 844 });
     const customer = { id: 'ua1b2c3d4e5f', name: 'Тестовый гость', role: 'guest', verified: 1 };
     let state = 'bot';
@@ -495,7 +496,6 @@ for (const brand of ['coffee', 'delivery']) {
     await input.press('Enter');
     await expect(page.locator('#chatMsgs .msg.me', { hasText: 'Ещё один вопрос сотруднику' })).toBeVisible();
     await expect(page.locator('#chatMsgs .msg.bot')).toHaveCount(botCount);
-    await page.clock.install();
     state = 'human';
     messages.push({ id: ++messageId, who: 'system', text: 'Сотрудник подключился к чату' });
     await page.clock.fastForward(8000);
