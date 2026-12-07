@@ -389,7 +389,9 @@ for (const kind of ['week', 'bonus']) {
         assert.equal(f.pending[2].path, endpoint);
         assert.equal(button.disabled, true);
         f.pending[2].resolve(data);
-        await Promise.resolve();
+        // The API promise crosses the node:vm realm. Drain its continuations
+        // before asserting the background read's final UI state.
+        await new Promise(setImmediate);
         assert.equal(button.disabled, false);
       } else {
         assert.equal(f.pending.length, 2);
