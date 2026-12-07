@@ -28,10 +28,20 @@
       };
 
       /* Бонусы (админ): каждое событие отдельно для кофейни (штампы) и доставки (скидка ₽). 0 = выключено. */
+      let bonusRevision = 0, bonusReady = false, bonusSaving = false;
+      const promoSession = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
+      const bonusButton = $('#bzSave');
+      function syncBonusSave() { if (bonusButton) bonusButton.disabled = !bonusReady || bonusSaving; }
+      syncBonusSave();
       async function loadBonuses() {
-        if (!$("#bzSave")) return;
+        if (!bonusButton || bonusSaving) return;
+        const revision = ++bonusRevision, session = promoSession();
+        bonusReady = false;
+        syncBonusSave();
         try {
           const d = await api("/admin/bonuses");
+          if (revision !== bonusRevision || session !== promoSession()) return;
+          if (!d || typeof d.kinds !== 'object' || !d.kinds || !Number.isFinite(Number(d.days))) throw new Error('Некорректный ответ настроек бонусов');
           document.querySelectorAll("[data-bz]").forEach((el) => {
             const [kind, brand] = el.dataset.bz.split(":");
             el.value = (d.kinds && d.kinds[kind] && d.kinds[kind][brand]) || 0;
@@ -41,12 +51,19 @@
             el.checked = !!(k && k.freeFirstDelivery);
           });
           $("#bzDays").value = d.days || 30;
+          bonusReady = true;
         } catch (e) {
-          /* не админ или сервер недоступен — панель остаётся с нулями */
+          if (revision === bonusRevision && session === promoSession()) toast('Не удалось загрузить бонусы: ' + e.message, '⚠️');
+        } finally {
+          if (revision === bonusRevision) syncBonusSave();
         }
       }
       if ($("#bzSave")) {
         $("#bzSave").onclick = async () => {
+          if (!bonusReady || bonusSaving || window.me?.role !== 'admin') return;
+          const revision = bonusRevision, session = promoSession();
+          bonusSaving = true;
+          syncBonusSave();
           const kinds = {};
           document.querySelectorAll("[data-bz]").forEach((el) => {
             const [kind, brand] = el.dataset.bz.split(":");
@@ -62,29 +79,48 @@
               method: "PUT",
               body: { kinds: kinds, days: +$("#bzDays").value || 30 },
             });
-            toast("Бонусы сохранены", "🎁");
+            if (session === promoSession() && revision === bonusRevision) toast("Бонусы сохранены", "🎁");
           } catch (e) {
-            toast(e.message, "⚠️");
+            if (session === promoSession() && revision === bonusRevision) {
+              bonusReady = false;
+              toast(e.message + ' · откройте настройки заново перед сохранением', "⚠️");
+            }
+          } finally {
+            bonusSaving = false;
+            syncBonusSave();
           }
         };
       }
       function closePromo() {
+        bonusRevision++;
+        bonusReady = false;
+        syncBonusSave();
         $("#promoModal").classList.remove("show");
         syncOverlay();
       }
       $("#promoClose").onclick = closePromo;
 
+      const promoMutations = new Set();
       $("#pmList").addEventListener("click", async (e) => {
-        const t = e.target.closest("[data-pt]"),
-          d = e.target.closest("[data-pd]");
-        if (t) {
-          await api("/promos/" + t.dataset.pt + "/toggle", { method: "POST" });
-          loadPromos();
-        }
-        if ((d) && (confirm("Удалить промокод?"))) {
-            await api("/promos/" + d.dataset.pd, { method: "DELETE" });
-            loadPromos();
+        const t = e.target.closest("[data-pt]"), d = e.target.closest("[data-pd]");
+        const button = t || d, id = t?.dataset.pt || d?.dataset.pd;
+        if (!button || !id || promoMutations.has(id) || window.me?.role !== 'admin') return;
+        if (!t && !confirm("Удалить промокод?")) return;
+        const session = promoSession();
+        promoMutations.add(id);
+        button.disabled = true;
+        try {
+          await api("/promos/" + encodeURIComponent(id) + (t ? "/toggle" : ""), { method: t ? "POST" : "DELETE" });
+          if (session === promoSession()) await loadPromos();
+        } catch (e) {
+          if (session === promoSession()) {
+            toast(e.message, "⚠️");
+            await loadPromos();
           }
+        } finally {
+          promoMutations.delete(id);
+          button.disabled = false;
+        }
       });
 
       $("#pmCreate").onclick = async () => {
@@ -160,5 +196,11 @@
 
       
 /* ── Ф5.6.2c: ESM-шим: явные window-экспорты для классик-потребителей ── */
+let lastPromoSession = promoSession();
+window.ztBus?.on('auth:user-changed', () => {
+  if (lastPromoSession === promoSession()) return;
+  lastPromoSession = promoSession();
+  closePromo();
+});
 window.closePromo = closePromo;
 window.loadWeekPromo = loadWeekPromo;

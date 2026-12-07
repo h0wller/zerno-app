@@ -1,6 +1,7 @@
 /* public/app/menu-editor.js — Ф3.6: редактор меню (openEditor, exitEdit, editorFields) */
 (function(){
 'use strict';
+let editorSaving = false;
 
 var DCATSL = (typeof window !== 'undefined' && window.DCATS)
   ? window.DCATS
@@ -43,7 +44,7 @@ window.canStopMenu=canStopMenu;
 window.canEditMenu=canEditMenu;
 
 function openEditor(id){
-  if(!canEditMenu())return;
+  if(!canEditMenu() || editorSaving)return;
   var pool=(brand==='delivery')?DMENU:MENU;
   var src=id?pool.find(function(x){return x.id===id;}):null;
   edit=src?clone(src):{
@@ -105,6 +106,10 @@ document.getElementById('emCat').addEventListener('change',function(){
 });
 
 document.getElementById('emSave').onclick=async function(){
+  if(editorSaving || !edit || !canEditMenu() || !document.getElementById('emModal').classList.contains('show'))return;
+  const target=edit, section=brand, session=window.__authSessionRevision;
+  const isCurrent=()=>edit===target && brand===section && window.__authSessionRevision===session && canEditMenu() && document.getElementById('emModal').classList.contains('show');
+  const saveButton=document.getElementById('emSave');
   edit.name=document.getElementById('emName').value.trim()||'Без названия';
   edit.vol=document.getElementById('emVol').value.trim();
   edit.desc=document.getElementById('emDesc').value.trim();
@@ -121,6 +126,9 @@ document.getElementById('emSave').onclick=async function(){
     return;
   }
 
+  editorSaving=true;
+  saveButton.disabled=true;
+  try {
   if(brand==='delivery'){
     edit.section='delivery';
     if(edit.cat==='pizza'){
@@ -135,31 +143,37 @@ document.getElementById('emSave').onclick=async function(){
       edit.opts=[];
       edit.price=String(+document.getElementById('emPrice').value||0);
     }
-    try{
-      if(edit.id)await api('/menu/'+edit.id,{method:'PUT',body:edit});
-      else await api('/menu',{method:'POST',body:edit});
-      dcat=edit.cat;
-      await loadDelivery();
+    const payload=clone(target);
+    const result=await api(payload.id?'/menu/'+payload.id:'/menu',{method:payload.id?'PUT':'POST',body:payload});
+    if(!payload.id && result?.id)target.id=result.id;
+    if(!isCurrent())return;
+    dcat=payload.cat;
+    await loadDelivery();
+    if(isCurrent()){
       closeEditor();
-      toast('«'+esc(edit.name)+'» сохранено · меню доставки обновлено','✅');
-    }catch(err){toast(err.message,'⚠️');}
+      toast('«'+esc(payload.name)+'» сохранено · меню доставки обновлено','✅');
+    }
     return;
   }
 
   var priceRaw=document.getElementById('emPrice').value.trim();
   edit.price=priceRaw.includes('/')?priceRaw:String(Math.max(0,Math.round(Number(priceRaw)||0)));
   edit.section='coffee';
-  try{
-    if(edit.id)await api('/menu/'+edit.id,{method:'PUT',body:edit});
-    else await api('/menu',{method:'POST',body:edit});
-    cat=edit.cat;
-    query='';
-    document.getElementById('searchInput').value='';
-    renderRail();
-    await loadMenu();
+  const payload=clone(target);
+  const result=await api(payload.id?'/menu/'+payload.id:'/menu',{method:payload.id?'PUT':'POST',body:payload});
+  if(!payload.id && result?.id)target.id=result.id;
+  if(!isCurrent())return;
+  cat=payload.cat;
+  query='';
+  document.getElementById('searchInput').value='';
+  renderRail();
+  await loadMenu();
+  if(isCurrent()){
     closeEditor();
-    toast('«'+esc(edit.name)+'» сохранено · меню обновлено для гостей','✅');
-  }catch(err){toast(err.message,'⚠️');}
+    toast('«'+esc(payload.name)+'» сохранено · меню обновлено для гостей','✅');
+  }
+  }catch(err){if(isCurrent())toast(err.message,'⚠️');}
+  finally{editorSaving=false;saveButton.disabled=false;}
 };
 
 document.getElementById('editToggle').onclick=function(){
