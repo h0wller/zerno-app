@@ -1518,6 +1518,10 @@ paths:
           name: key
           required: true
           schema: { type: string, minLength: 1, maxLength: 80 }
+        - in: query
+          name: observe
+          description: Фоновое обновление без подключения сотрудника к новому обращению.
+          schema: { type: string, enum: ['1'] }
       responses:
         '200': { description: 'Массив msgs и state; чтение закрытого чата не подключает сотрудника' }
         '400': { description: Некорректный ключ треда }

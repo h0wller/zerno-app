@@ -601,10 +601,21 @@
     playStaffChatTone(context);
   }
 
+  var badgeSession = null;
+  var badgeRequest = 0;
   window.updateStaffBadge = async function () {
     if (!me || !["admin", "cashier", "dispatch"].includes(me.role)) return;
+    var session = Number(window.__authSessionRevision) || 0;
+    var role = me.role;
+    var request = ++badgeRequest;
+    if (badgeSession !== session) {
+      badgeSession = session;
+      staffChatSeenUnread.clear();
+      staffChatUnreadBaselineReady = false;
+    }
     try {
       var r = await api("/chat/list");
+      if (request !== badgeRequest || session !== (Number(window.__authSessionRevision) || 0) || !me || me.role !== role) return;
       var list = r.threads || [];
       var cntCoffee = 0;
       var cntDelivery = 0;

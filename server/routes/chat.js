@@ -376,7 +376,9 @@ chatRouter.get('/api/chat/dialog', chatGuard, (req, res) => {
   const thread = getStaffThread(req, res, req.query.key);
   if (!thread) return;
   const state = supportState(thread.key);
-  if (state !== 'closed') {
+  // A background refresh must never claim a new or reopened conversation.
+  const observe = req.query.observe === '1';
+  if (state === 'human' || (!observe && state !== 'closed')) {
     db.prepare("UPDATE chat SET read_s=1 WHERE key=? AND who='guest'").run(thread.key);
     if (state !== 'human') connectStaff(thread.key);
   }

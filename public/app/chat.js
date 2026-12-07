@@ -27,10 +27,12 @@ var scThreadClosed = false;
   }
   function applyChatSupportState(state) {
     if (!['bot', 'waiting', 'human', 'closed'].includes(state)) return;
-    supportSnapshot = { scope: guestScope(), state };
+    const scope = guestScope();
+    const changed = supportSnapshot?.scope !== scope || supportSnapshot.state !== state;
+    supportSnapshot = { scope, state };
     window.staffIn = state === 'human';
     $('#chatFab').classList.toggle('live', window.staffIn);
-    if (typeof window.refreshChatHints === 'function') window.refreshChatHints();
+    if (changed && typeof window.refreshChatHints === 'function') window.refreshChatHints();
   }
 
   function addMsg(who, text) {
@@ -231,6 +233,7 @@ function openStaffChat(forceCtx) {
   const closeButton = staffChatModal.querySelector('#scClose');
   if (closeButton) closeButton.focus({ preventScroll: true });
   resetScDialog();
+  $('#scList').innerHTML = "";
   if (typeof window.loadScList === 'function') window.loadScList();
 }
 
@@ -333,8 +336,15 @@ function openStaffChatThread(key) {
     const pending = { key, revision, session };
     scRefreshPending = pending;
     try {
-      const r = await api("/chat/dialog?key=" + encodeURIComponent(key));
+      const r = await api("/chat/dialog?key=" + encodeURIComponent(key) + "&observe=1");
       if (!isCurrentScDialog(key, revision, session) || scActionPending) return;
+      if (r.state === 'bot' || r.state === 'waiting') {
+        // The old human conversation ended. Do not reconnect from a poll.
+        scLoadedKey = null;
+        setScActionsEnabled(false);
+        toast("Обращение изменилось. Выберите его заново.", "ℹ️");
+        return;
+      }
       renderScMessages(r.msgs, false);
       applyScState(r);
       setScActionsEnabled(true);
@@ -491,6 +501,7 @@ async function updateStaffBadge() {
     resetScDialog();
     scClosedView = !scClosedView;
     window.scClosedView = scClosedView;
+    $('#scList').innerHTML = "";
     if (typeof window.loadScList === 'function') window.loadScList();
   };
   $('#scCloseThread').onclick = async () => {
@@ -527,6 +538,7 @@ async function updateStaffBadge() {
     const nextSession = currentScSession();
     if (nextSession === observedScSession) return;
     observedScSession = nextSession;
+    $('#scList').innerHTML = "";
     if ($('#staffChatModal').classList.contains('show')) closeStaffChat();
     else resetScDialog();
   });
