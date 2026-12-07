@@ -13,7 +13,7 @@ function fixture(file) {
         value: '', innerHTML: '', textContent: '', hidden: false, disabled: false, style: {}, dataset: {}, listeners,
         classList: { add: x => classes.add(x), remove: x => classes.delete(x), contains: x => classes.has(x), toggle() {} },
         addEventListener(event, fn) { listeners[event] = fn; },
-        querySelector: node, querySelectorAll: () => [], closest: node, focus() {},
+        querySelector: node, querySelectorAll: () => [], closest: node, focus() {}, select() {}, setAttribute() {}, replaceChildren() {},
         insertAdjacentHTML(_, html) { this.innerHTML += html; },
         showModal() { this.open = true; }, close() { this.open = false; this.listeners.close?.(); }, open: false,
       });
@@ -21,14 +21,14 @@ function fixture(file) {
     return elements.get(id);
   }
   const context = createContext({
-    $: node, document: { getElementById: node, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body') },
+    $: node, document: { getElementById: node, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body'), addEventListener() {} },
     URLSearchParams, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)),
-    me: { id: 'admin', role: 'admin' }, USER_TOKEN: 'token', __authSessionRevision: 1,
+    me: { id: 'admin', role: 'admin', name: 'Admin' }, USER_TOKEN: 'token', __authSessionRevision: 1,
     brand: 'coffee', mode: 'admin', MENU: [], DMENU: [], CATS: [{ id: 'coffee', e: '', l: 'Coffee' }],
     edit: null, editMode: false, cat: '', query: '', dcat: '', syncOverlay() {}, renderZone() {}, renderRail() {},
     renderMenu() {}, renderDeliveryMenu() {}, loadMenu: async () => {}, loadDelivery: async () => {},
     closeEditor() { node('emModal').classList.remove('show'); },
-    setTimeout() {}, toast: msg => toasts.push(msg), confirm: () => true, loadPromos: async () => {},
+    setTimeout() {}, refreshPushBtn() {}, renderBonus() {}, renderProfile() {}, confetti() {}, fmtTs: String, toast: msg => toasts.push(msg), confirm: () => true, loadPromos: async () => {},
     api(path, options) { return new Promise((resolve, reject) => pending.push({ path, options, resolve, reject })); },
   });
   context.window = context;
@@ -113,4 +113,56 @@ test('double click on menu save creates one item only', async () => {
   for (const request of f.pending) request.resolve({ ok: true, id: 'new-dish' });
   await Promise.all([a,b]);
   assert.equal(count, 1);
+});
+
+test('profile save is single flight and cannot apply a previous account response', async () => {
+  const f = fixture('profile.js');
+  f.node('nameEditBtn').listeners.click();
+  f.node('nameInput').value = 'New name';
+  const first = f.context.saveProfileName(), second = f.context.saveProfileName();
+  const count = f.pending.length;
+  f.context.USER_TOKEN = 'other-token';
+  f.context.__authSessionRevision++;
+  f.context.me = { id: 'other', name: 'Other', role: 'guest' };
+  for (const request of f.pending) request.resolve({ customer: { id: 'admin', name: 'New name', role: 'admin' } });
+  await Promise.all([first,second]);
+  assert.equal(count, 1);
+  assert.equal(f.context.me.id, 'other');
+});
+
+test('weekly promotion cannot be saved before loading valid configuration', async () => {
+  const f = fixture('core/promo.js');
+  assert.equal(f.node('wpSave').disabled, true);
+  assert.equal(f.node('pmSave').disabled, true);
+  await f.node('wpSave').onclick();
+  await f.node('pmSave').onclick();
+  assert.equal(f.pending.length, 0);
+});
+
+test('weekly promo save locks both actions and failed write requires reloading configuration', async () => {
+  const f = fixture('core/promo.js');
+  f.node('promoModal').classList.add('show');
+  const load = f.context.loadWeekPromo();
+  assert.equal(f.pending[0]?.path, '/delivery/info');
+  f.pending[0].resolve({ weekPromo: null, pizzaMonth: null }); await load;
+  f.node('wpText').value = 'New gift';
+  const first = f.node('wpSave').onclick(), second = f.node('pmSave').onclick();
+  assert.equal(f.pending.length, 2);
+  f.pending[1].reject(new Error('offline')); await Promise.all([first,second]);
+  assert.equal(f.node('wpSave').disabled, true);
+  assert.equal(f.node('pmSave').disabled, true);
+});
+
+test('late guest promo response cannot change another account', async () => {
+  const f = fixture('core/promo.js');
+  f.node('promoInput').value = 'ABC';
+  const first = f.node('promoBtn').onclick(), second = f.node('promoBtn').onclick();
+  const count = f.pending.length;
+  f.context.USER_TOKEN = 'other-token';
+  f.context.__authSessionRevision++;
+  f.context.me = { id: 'other', name: 'Other', role: 'guest' };
+  for (const request of f.pending) request.resolve({ customer: { id: 'admin', name: 'Admin' }, msg: 'Applied' });
+  await Promise.all([first,second]);
+  assert.equal(count, 1);
+  assert.equal(f.context.me.id, 'other');
 });
