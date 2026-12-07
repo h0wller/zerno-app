@@ -473,6 +473,72 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
   );
 });
 
+test('human support lifecycle is authoritative, archive reads are inert and close is idempotent', async () => {
+  const owner = await register('Lifecycle Guest', 81);
+  const staff = await register('Lifecycle Dispatcher', 82);
+  const activation = await api('POST', '/api/auth/activate', {
+    token: staff.token, body: { code: 'integration-chat-dispatch-secret-2026' }
+  });
+  assert.equal(activation.status, 200);
+  const key = owner.customer.id + ':d';
+  const send = (text, human = 0) => api('POST', '/api/chat/send', {
+    token: owner.token, body: { key, text, human, ctx: 'delivery' }
+  });
+  const thread = () => api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
+  const dialog = (observe = false) => api('GET', '/api/chat/dialog?key=' + encodeURIComponent(key) + (observe ? '&observe=1' : ''), { token: staff.token });
+  const action = (name, body = {}) => api('POST', '/api/chat/' + name, { token: staff.token, body: { key, ...body } });
+  const botlog = () => api('POST', '/api/chat/botlog', { token: owner.token, body: { key, text: 'Bot response' } });
+
+  assert.equal((await send('First question')).json.state, 'bot');
+  assert.equal((await send('Call staff', 1)).json.state, 'waiting');
+  assert.equal((await thread()).json.state, 'waiting');
+  assert.equal((await botlog()).status, 409);
+  assert.equal((await dialog(true)).json.state, 'waiting', 'background refresh must not connect a staff member');
+  assert.equal((await dialog()).json.state, 'human');
+  assert.equal((await dialog()).json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
+  assert.equal((await send('Follow-up question')).json.state, 'human');
+  assert.equal((await botlog()).status, 409);
+  assert.equal((await action('reply', { text: 'Human response' })).status, 200);
+  assert.equal((await action('close')).status, 200);
+  assert.equal((await action('close')).status, 200);
+  const closed = await dialog();
+  assert.equal(closed.json.state, 'closed');
+  assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('Чат закрыт')).length, 1);
+  assert.equal(closed.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 1);
+  assert.equal((await action('reply', { text: 'Invalid closed reply' })).status, 409);
+  assert.equal((await thread()).json.state, 'closed');
+  assert.equal((await action('open')).status, 200);
+  assert.equal((await action('open')).status, 200);
+  const reopened = await thread();
+  assert.equal(reopened.json.state, 'human');
+  assert.equal(reopened.json.msgs.filter(m => m.who === 'system' && m.text.includes('подключился')).length, 2);
+  assert.equal((await action('close')).status, 200);
+  assert.equal((await send('Another bot question')).json.state, 'bot');
+  assert.equal((await dialog(true)).json.state, 'bot', 'an old staff poll must not reopen a new bot-only conversation');
+  assert.equal((await botlog()).status, 200);
+});
+
+test('guest and bot acknowledgements identify the exact persisted messages', async () => {
+  const owner = await register('History Guest', 83);
+  const key = owner.customer.id + ':c';
+  const sent = await api('POST', '/api/chat/send', {
+    token: owner.token, body: { key, text: 'History question', ctx: 'coffee', human: 0 }
+  });
+  assert.equal(sent.status, 200);
+  assert.ok(Number.isSafeInteger(sent.json.messageId) && sent.json.messageId > 0);
+  const bot = await api('POST', '/api/chat/botlog', {
+    token: owner.token, body: { key, text: 'Persisted answer' }
+  });
+  assert.equal(bot.status, 200);
+  assert.ok(Number.isSafeInteger(bot.json.messageId) && bot.json.messageId > sent.json.messageId);
+  const history = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: owner.token });
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.msgs.map(m => [m.id, m.who, m.text]), [
+    [sent.json.messageId, 'guest', 'History question'], [bot.json.messageId, 'bot', 'Persisted answer']
+  ]);
+});
+
+
 test('staff queues cannot lose waiting conversations to other brands, bot traffic or newer active threads', async () => {
   const dispatcher = await register('Queue Dispatch', 71);
   const cashier = await register('Queue Cashier', 72);

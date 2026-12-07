@@ -12,7 +12,8 @@
     var previousCustomerId = window.me && window.me.id != null ? String(window.me.id) : null;
     var nextToken = token || null;
     var nextCustomerId = customer && customer.id != null ? String(customer.id) : null;
-    if (previousToken !== nextToken || previousCustomerId !== nextCustomerId) {
+    var identityChanged = previousToken !== nextToken || previousCustomerId !== nextCustomerId;
+    if (identityChanged) {
       window.__authSessionRevision = (Number(window.__authSessionRevision) || 0) + 1;
     }
     window.USER_TOKEN = token;
@@ -37,8 +38,11 @@
     if (staffRole) root.setAttribute(STAFF_ROLE_ATTRIBUTE, staffRole);
     else root.removeAttribute(STAFF_ROLE_ATTRIBUTE);
     root.setAttribute(STAFF_READY_ATTRIBUTE, '1');
-    window.historyLoaded = false;
-    window.lastChatId = 0;
+    if (identityChanged) {
+      // Chat owns its scoped transcript and cursor; legacy callers keep these mirrors.
+      window.historyLoaded = false;
+      window.lastChatId = 0;
+    }
 
     if (typeof initChatPointer === 'function') initChatPointer();
     if (typeof showBadge === 'function') showBadge();

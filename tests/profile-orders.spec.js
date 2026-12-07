@@ -225,6 +225,58 @@ test.describe('Модуль заказов профиля', () => {
 
 
 
+  test('Escape dismisses only the tracking dialog, then the order history', async ({ page }, testInfo) => {
+    await page.locator('#myOrdersBtn').click();
+    const history = page.locator('#ordersModal');
+    const order = history.locator('[data-open-track="profile-order-1"]');
+    await order.click();
+    const tracker = page.locator('#orderTrackModal');
+    await expect(tracker).toHaveClass(/show/);
+    await testInfo.attach('nested-tracking-before-escape', {
+      body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png'
+    });
+
+    await page.keyboard.press('Escape');
+    await testInfo.attach('nested-tracking-after-escape', {
+      body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png'
+    });
+    await expect(tracker).not.toHaveClass(/show/);
+    await expect(history).toHaveClass(/show/);
+    await expect(page.locator('#panel')).toHaveClass(/open/);
+    await expect(order).toBeFocused();
+    await expect(page.locator('#overlay')).toHaveClass(/show/);
+
+    await page.keyboard.press('Escape');
+    await expect(history).not.toHaveClass(/show/);
+    await expect(page.locator('#panel')).toHaveClass(/open/);
+    await expect(page.locator('#myOrdersBtn')).toBeFocused();
+  });
+
+  test('Telegram back restores settings focus and closes only the top order dialog', async ({ page }) => {
+    const gear = page.locator('#profileSettingsBtn');
+    await gear.click();
+    await expect(page.locator('#settingsModal #setClose')).toBeFocused();
+    await page.evaluate(() => window.TgUx.closeTop());
+    await expect(page.locator('#settingsModal')).not.toHaveClass(/show/);
+    await expect(gear).toHaveAttribute('aria-expanded', 'false');
+    await expect(gear).toBeFocused();
+    await expect(page.locator('#panel')).toHaveClass(/open/);
+
+    await page.locator('#myOrdersBtn').click();
+    const history = page.locator('#ordersModal');
+    const order = history.locator('[data-open-track="profile-order-1"]');
+    await order.click();
+    await expect(page.locator('#orderTrackModal')).toHaveClass(/show/);
+    await page.evaluate(() => window.TgUx.closeTop());
+    await expect(page.locator('#orderTrackModal')).not.toHaveClass(/show/);
+    await expect(history).toHaveClass(/show/);
+    await expect(order).toBeFocused();
+    await page.evaluate(() => window.TgUx.closeTop());
+    await expect(history).not.toHaveClass(/show/);
+    await expect(page.locator('#myOrdersBtn')).toBeFocused();
+    await expect(page.locator('#panel')).toHaveClass(/open/);
+  });
+
   test('настройки возвращают фокус на шестерёнку при закрытии', async ({ page }) => {
     const gear = page.locator('#profileSettingsBtn');
     await gear.click();

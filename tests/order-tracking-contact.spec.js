@@ -322,3 +322,110 @@ test('карточка трекинга различает отмену и са�
   await expect(modal).toContainText('Доставка:');
   await expect(modal).toContainText('Советская, 10');
 });
+
+test('a late terminal response for a closed order cannot replace or stop tracking a newer order', async ({ page }) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const originalApi = window.api;
+    const first = { id: 'late-a', no: 901, status: 'new', method: 'delivery', total: 500, items: [] };
+    const second = { ...first, id: 'current-b', no: 902 };
+    window.__trackRace = { first, second, pending: [], current: second };
+    window.api = function (path, ...args) {
+      if (path !== '/orders/mine') return originalApi.call(this, path, ...args);
+      return new Promise(resolve => window.__trackRace.pending.push(resolve));
+    };
+    window.openOrderTrackModal(first);
+  });
+  const modal = page.locator('#orderTrackModal');
+  await expect(modal.locator('.ot-title')).toContainText('#901');
+  await page.clock.runFor(5000);
+  await expect.poll(() => page.evaluate(() => window.__trackRace.pending.length)).toBe(1);
+  await page.evaluate(async () => {
+    const race = window.__trackRace;
+    window.closeOrderTrackModal();
+    window.openOrderTrackModal(race.second);
+    race.pending.shift()({ orders: [{ ...race.first, status: 'done' }] });
+    await Promise.resolve();
+  });
+  await expect(modal.locator('.ot-title')).toContainText('#902');
+  await page.clock.runFor(5000);
+  await expect.poll(() => page.evaluate(() => window.__trackRace.pending.length)).toBe(1);
+  await page.evaluate(async () => {
+    const race = window.__trackRace;
+    race.pending.shift()({ orders: [{ ...race.second, status: 'way' }] });
+    await Promise.resolve();
+  });
+  await expect(modal.locator('.ot-title')).toContainText('#902');
+  await expect(modal).toContainText('Курьер выехал');
+});
+
+test('opening another order with identical details updates the order number', async ({ page }) => {
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const order = { id: 'same-a', no: 903, status: 'new', method: 'delivery', total: 500, items: [] };
+    window.openOrderTrackModal(order);
+    window.openOrderTrackModal({ ...order, id: 'same-b', no: 904 });
+  });
+  await expect(page.locator('#orderTrackModal .ot-title')).toContainText('#904');
+});
+
+test('delivery tracker distinguishes every actual status at mobile and landscape sizes', async ({ page }, testInfo) => {
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    for (const [status, index, label] of [['new', 0, 'Оформлен'], ['accept', 1, 'Принят'], ['cook', 2, 'Готовится'], ['way', 3, 'Курьер в пути'], ['done', 4, 'Доставлен']]) {
+      await page.evaluate(stage => window.openOrderTrackModal({
+        id: 'five-stage-order', no: 905, status: stage, method: 'delivery', total: 500, items: []
+      }), status);
+      const modal = page.locator('#orderTrackModal');
+      await expect(modal.locator('.ot-progress')).toHaveAttribute('data-step-idx', String(index));
+      await expect(modal.locator('.ot-step')).toHaveCount(5);
+      await expect(modal.locator('.ot-step.active .ot-lbl')).toHaveText(label);
+      await expect(modal.locator('.ot-step[aria-current="step"]')).toHaveCount(1);
+      const fits = await modal.locator('.ot-progress').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      expect(fits).toBe(true);
+      if (status === 'new') {
+        await expect(modal).toContainText('ожидает подтверждения');
+        await expect(modal).not.toContainText('около 45 минут');
+      }
+      if (status === 'accept' || status === 'cook') await testInfo.attach(
+        'tracking-' + viewport.width + '-' + status, { body: await page.screenshot(), contentType: 'image/png' });
+    }
+  }
+});
+
+test('terminal order tracker clears private content on account change', async ({ page }) => {
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function' && typeof window.setUser === 'function');
+  await page.evaluate(() => {
+    window.setUser('track-account-a', { id: 'track-a', role: 'guest', name: 'A' });
+    window.openOrderTrackModal({ id: 'private-a', no: 906, status: 'done', method: 'delivery', addr: 'Private address A', items: [] });
+  });
+  await expect(page.locator('#orderTrackModal.show')).toContainText('Private address A');
+  await page.evaluate(() => window.setUser('track-account-b', { id: 'track-b', role: 'guest', name: 'B' }));
+  await expect(page.locator('#orderTrackModal.show')).toHaveCount(0);
+  await expect(page.locator('#orderTrackModal')).not.toContainText('Private address A');
+});
+
+test('live status update preserves the focused action within the tracker', async ({ page }) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const order = { id: 'focus-order', no: 907, status: 'new', method: 'delivery', total: 500, items: [] };
+    const previous = window.api;
+    window.api = (path, ...args) => path === '/orders/mine'
+      ? Promise.resolve({ orders: [{ ...order, status: 'accept' }] })
+      : previous(path, ...args);
+    window.openOrderTrackModal(order);
+    document.querySelector('#orderTrackModal [data-ot-chat]').focus();
+  });
+  await page.clock.runFor(5000);
+  await expect(page.locator('#orderTrackModal .ot-head-badge')).toContainText('подтверждён');
+  await expect(page.locator('#orderTrackModal [data-ot-chat]')).toBeFocused();
+  await expect(page.locator('#orderTrackModal')).toHaveAttribute('role', 'dialog');
+});

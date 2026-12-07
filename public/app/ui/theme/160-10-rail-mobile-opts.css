@@ -67,7 +67,7 @@
 }
 .ot-progress {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin: 16px 0;
   padding: 12px 8px;
@@ -75,7 +75,11 @@
   background: var(--panel, #F3F8FC);
   border: 1.5px solid var(--line, #D8DFE4);
 }
+.ot-progress[data-method="delivery"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .ot-step {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -111,6 +115,9 @@
   color: var(--btn-fire-color, #FFFFFF);
 }
 .ot-lbl {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1.15;

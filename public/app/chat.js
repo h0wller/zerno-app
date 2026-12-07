@@ -7,6 +7,9 @@ window.lastChatId = 0; window.historyLoaded = false; window.staffIn = false; /* 
 var CALL_LABEL = '🙋 Позвать сотрудника';
 var scKey = null, scClosedView = false;
 var staffChatOpener = null;
+var scDialogRevision = 0, scLoadedKey = null, scLoadedSession = null;
+var scActionPending = false, scRefreshPending = null;
+var scThreadClosed = false;
 
 (function () {
   'use strict';
@@ -14,6 +17,45 @@ var staffChatOpener = null;
   /* ── гость ↔ бот ── */
   const now = () => new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   const unreadKey = () => 'zt_unread_' + activeChatKey();
+
+  let supportSnapshot = null;
+  let guestContext = null;
+  let guestHistoryRequest = null;
+  let guestPollRequest = null;
+  function guestScope() {
+    const key = activeChatKey(), revision = Number(window.__authSessionRevision) || 0;
+    if (!guestContext || guestContext.key !== key || guestContext.revision !== revision) {
+      const first = !guestContext;
+      // A new object also fences A -> B -> A, even with the same bearer token.
+      guestContext = { key, revision, displayedIds: new Set(), stateVersion: 0 };
+      supportSnapshot = null;
+      window.lastChatId = 0;
+      window.historyLoaded = false;
+      window.staffIn = false;
+      chatOpened = false;
+      $('#chatMsgs').innerHTML = "";
+      if (!first) $('#chatInput').value = "";
+      $('#chatFab').classList.toggle('live', false);
+      const hints = $('#chatHintsBar');
+      if (hints) hints.innerHTML = "";
+      const badge = $('#chatBadge');
+      if (badge) { badge.hidden = true; badge.textContent = ""; }
+    }
+    return guestContext;
+  }
+  function getChatSupportState() {
+    return supportSnapshot?.scope === guestScope() ? supportSnapshot.state : 'bot';
+  }
+  function applyChatSupportState(state, fromMutation = false) {
+    if (!['bot', 'waiting', 'human', 'closed'].includes(state)) return;
+    const scope = guestScope();
+    if (fromMutation) scope.stateVersion++;
+    const changed = supportSnapshot?.scope !== scope || supportSnapshot.state !== state;
+    supportSnapshot = { scope, state };
+    window.staffIn = state === 'human';
+    $('#chatFab').classList.toggle('live', window.staffIn);
+    if (changed && typeof window.refreshChatHints === 'function') window.refreshChatHints();
+  }
 
   function addMsg(who, text) {
     const m = document.createElement('div');
@@ -129,57 +171,94 @@ function showBadge() {
     const u = +localStorage.getItem(unreadKey()) || 0;
     const b = $('#chatBadge'); b.hidden = !u; b.textContent = u || '';
   }
-  async function initChatPointer() {
-    try {
-      const r = await (
-        await fetch(
-          API_BASE +
-            "/api/chat/thread?key=" +
-            encodeURIComponent(activeChatKey()) +
-            "&after=0",
-        )
-      ).json();
-      for (const m of r.msgs) lastChatId = Math.max(lastChatId, m.id);
-      const rk = "zt_read_" + activeChatKey();
-      let readId = +localStorage.getItem(rk) || 0;
-      if (!localStorage.getItem(rk)) {
-        readId = lastChatId;
-        localStorage.setItem(rk, String(readId));
-      }
-      localStorage.setItem(
-        unreadKey(),
-        r.msgs.filter((m) => m.who === "staff" && m.id > readId).length,
-      );
-      showBadge();
-    } catch (e) {}
+  async function readGuestPage(scope, after) {
+    const response = await fetch(API_BASE + '/api/chat/thread?key=' + encodeURIComponent(scope.key) + '&after=' + after);
+    if (!response.ok) throw new Error('Chat history request failed');
+    const result = await response.json();
+    if (!Array.isArray(result.msgs)) throw new Error('Invalid chat history');
+    return result;
   }
 
-  async function loadHistory() {
-    try {
-      const r = await (
-        await fetch(
-          API_BASE +
-            "/api/chat/thread?key=" +
-            encodeURIComponent(activeChatKey()) +
-            "&after=0",
-        )
-      ).json();
-      $("#chatMsgs").innerHTML = "";
-      staffIn = false;
-      for (const m of r.msgs) {
-        lastChatId = Math.max(lastChatId, m.id);
-        if (m.who === "guest") addMsg("me", m.text);
-        else if (m.who === "staff") addMsg("staff", m.text);
-        else if (m.who === "system") {
-          staffIn = m.text.includes("подключился");
-          addMsg("sys", m.text);
-        } else addMsg("bot", m.text);
-      }
-      $("#chatFab").classList.toggle("live", staffIn);
-      historyLoaded = true;
-    } catch (e) {
-      historyLoaded = true;
+  function recordChatMessage(id, who, text) {
+    const scope = guestScope();
+    if (Number.isSafeInteger(id) && id > 0) {
+      if (scope.displayedIds.has(id)) return false;
+      scope.displayedIds.add(id);
     }
+    addMsg(who, text);
+    return true;
+  }
+
+  function renderGuestMessage(m) {
+    if (m.who === 'system') {
+      window.staffIn = m.text.includes('подключился');
+      $('#chatFab').classList.toggle('live', window.staffIn);
+    }
+    return recordChatMessage(m.id, m.who === 'guest' ? 'me' : m.who === 'system' ? 'sys' : m.who, m.text);
+  }
+
+  function markGuestRead(scope) {
+    localStorage.setItem('zt_read_' + scope.key, String(lastChatId));
+    localStorage.setItem('zt_unread_' + scope.key, '0');
+    showBadge();
+  }
+
+  async function initChatPointer() {
+    return loadHistory();
+  }
+
+  function loadHistory() {
+    const scope = guestScope();
+    if (guestHistoryRequest?.scope === scope) return guestHistoryRequest.promise;
+    if (historyLoaded) return Promise.resolve(true);
+    const request = { scope, promise: null };
+    guestHistoryRequest = request;
+    request.promise = (async () => {
+      try {
+        const version = scope.stateVersion;
+        const messages = [];
+        let state, cursor = 0;
+        // The server retains at most 500 messages and serves 100 per page.
+        for (let page = 0; page < 5; page++) {
+          const result = await readGuestPage(scope, cursor);
+          if (scope !== guestScope()) return false;
+          state = result.state;
+          messages.push(...result.msgs);
+          const next = result.msgs.reduce((max, m) => Math.max(max, Number(m.id) || 0), cursor);
+          if (result.msgs.length < 100 || next === cursor) break;
+          cursor = next;
+        }
+        if (scope !== guestScope()) return false;
+        $('#chatMsgs').innerHTML = "";
+        scope.displayedIds.clear();
+        window.lastChatId = 0;
+        window.staffIn = false;
+        for (const m of messages) {
+          window.lastChatId = Math.max(lastChatId, m.id);
+          renderGuestMessage(m);
+        }
+        if (scope.stateVersion === version) {
+          applyChatSupportState(state || (staffIn ? 'human' : 'bot'));
+        }
+        window.historyLoaded = true;
+        const rk = 'zt_read_' + scope.key;
+        if ($('#chatPanel').classList.contains('open') || localStorage.getItem(rk) === null) {
+          markGuestRead(scope);
+        } else {
+          const readId = +localStorage.getItem(rk) || 0;
+          localStorage.setItem('zt_unread_' + scope.key,
+            messages.filter(m => m.who === 'staff' && m.id > readId).length);
+          showBadge();
+        }
+        return true;
+      } catch (e) {
+        if (scope === guestScope()) window.historyLoaded = false;
+        return false;
+      } finally {
+        if (guestHistoryRequest === request) guestHistoryRequest = null;
+      }
+    })();
+    return request.promise;
   }
   /* ── стафф: чаты гостей ── */
 function openStaffChat(forceCtx) {
@@ -206,23 +285,22 @@ function openStaffChat(forceCtx) {
   syncOverlay();
   const closeButton = staffChatModal.querySelector('#scClose');
   if (closeButton) closeButton.focus({ preventScroll: true });
-  $('#scDialogWrap').hidden = true;
-  scKey = null;
+  resetScDialog();
+  $('#scList').innerHTML = "";
   if (typeof window.loadScList === 'function') window.loadScList();
 }
 
 function openStaffChatThread(key) {
   if (!key) return;
   openStaffChat(key.endsWith(':d') ? 'delivery' : 'coffee');
-  setTimeout(() => {
-    scKey = key;
-    openScDialog();
-  }, 600);
+  scKey = key;
+  openScDialog();
 }
   function closeStaffChat() {
     const modal = $("#staffChatModal");
     const wasOpen = modal.classList.contains("show");
     modal.classList.remove("show");
+    resetScDialog();
     syncOverlay();
 
     const opener = staffChatOpener;
@@ -253,35 +331,136 @@ function openStaffChatThread(key) {
         `<div class="hmini">${scClosedView ? "Закрытых чатов нет" : "Пока тихо"}</div>`;
     } catch (e) {}
   }
+  function setScActionsEnabled(enabled) {
+    $("#scInput").disabled = !enabled || scThreadClosed;
+    $("#scSend").disabled = !enabled || scThreadClosed;
+    $("#scCloseThread").disabled = !enabled;
+  }
+
+  function resetScDialog() {
+    scDialogRevision++;
+    scKey = null;
+    scLoadedKey = null;
+    scLoadedSession = null;
+    scActionPending = false;
+    scRefreshPending = null;
+    scThreadClosed = false;
+    $("#scDialogWrap").hidden = true;
+    $("#scDialog").innerHTML = "";
+    $("#scInput").value = "";
+    setScActionsEnabled(false);
+  }
+
+  function currentScSession() {
+    return Number(window.__authSessionRevision) || 0;
+  }
+
+  function isCurrentScDialog(key, revision, session) {
+    return key === scKey && revision === scDialogRevision &&
+      session === currentScSession() && $("#staffChatModal").classList.contains("show");
+  }
+
+  function canActOnScDialog() {
+    return !!scKey && !scActionPending && scLoadedKey === scKey &&
+      scLoadedSession === currentScSession() && $("#staffChatModal").classList.contains("show");
+  }
+
+  function renderScMessages(messages, forceBottom) {
+    const host = $("#scDialog");
+    const nearBottom = host.scrollHeight - host.clientHeight - host.scrollTop <= 48;
+    const previousTop = host.scrollTop;
+    const html = messages.map(m =>
+      `<div class="msg ${m.who === "guest" ? "me" : m.who === "staff" ? "staff" : "bot"}" style="max-width:92%">${esc(m.text)}</div>`
+    ).join("");
+    if (host.innerHTML !== html) {
+      host.innerHTML = html;
+      host.scrollTop = forceBottom || nearBottom ? 1e6 : previousTop;
+    }
+  }
+
+  function applyScState(result) {
+    scThreadClosed = result.state ? result.state === 'closed' : scClosedView;
+    $("#scCloseThread").textContent = scThreadClosed ? "↺ Открыть чат" : "✓ Закрыть чат";
+  }
+
+  async function refreshScDialog() {
+    if (!canActOnScDialog() || scThreadClosed || scRefreshPending) return;
+    const key = scKey, revision = scDialogRevision, session = currentScSession();
+    const pending = { key, revision, session };
+    scRefreshPending = pending;
+    try {
+      const r = await api("/chat/dialog?key=" + encodeURIComponent(key) + "&observe=1");
+      if (!isCurrentScDialog(key, revision, session) || scActionPending) return;
+      if (r.state === 'bot' || r.state === 'waiting') {
+        // The old human conversation ended. Do not reconnect from a poll.
+        scLoadedKey = null;
+        setScActionsEnabled(false);
+        toast("Обращение изменилось. Выберите его заново.", "ℹ️");
+        return;
+      }
+      renderScMessages(r.msgs, false);
+      applyScState(r);
+      setScActionsEnabled(true);
+    } catch (e) {
+      // A transient poll failure must not discard the current transcript or draft.
+    } finally {
+      if (scRefreshPending === pending) scRefreshPending = null;
+    }
+  }
+
   async function openScDialog() {
+    if (!scKey) return;
+    const key = scKey, revision = ++scDialogRevision, session = currentScSession();
+    if (scLoadedKey !== key || scLoadedSession !== session) $("#scInput").value = "";
+    scLoadedKey = null;
+    scLoadedSession = null;
+    scActionPending = false;
+    scRefreshPending = null;
+    scThreadClosed = scClosedView;
+    setScActionsEnabled(false);
     $("#scDialogWrap").hidden = false;
+    $("#scDialog").innerHTML = '<div class="hmini">Загрузка обращения…</div>';
     $("#scCloseThread").textContent = scClosedView
       ? "↺ Открыть чат"
       : "✓ Закрыть чат";
     try {
-      const r = await api("/chat/dialog?key=" + encodeURIComponent(scKey));
-      $("#scDialog").innerHTML = r.msgs
-        .map(
-          (m) =>
-            `<div class="msg ${m.who === "guest" ? "me" : m.who === "staff" ? "staff" : "bot"}" style="max-width:92%">${esc(m.text)}</div>`,
-        )
-        .join("");
-      $("#scDialog").scrollTop = 1e6;
-    } catch (e) {}
+      const r = await api("/chat/dialog?key=" + encodeURIComponent(key));
+      if (!isCurrentScDialog(key, revision, session)) return;
+      renderScMessages(r.msgs, true);
+      applyScState(r);
+      scLoadedKey = key;
+      scLoadedSession = session;
+      setScActionsEnabled(true);
+    } catch (e) {
+      if (!isCurrentScDialog(key, revision, session)) return;
+      $("#scDialog").innerHTML = '<div class="hmini">Не удалось загрузить обращение. Выберите его ещё раз.</div>';
+    }
     updateStaffBadge();
   }
+
   async function scSend() {
-    const t = $("#scInput").value.trim();
-    if (!t || !scKey) return;
+    const input = $("#scInput");
+    const draft = input.value;
+    const t = draft.trim();
+    if (!t || scThreadClosed || !canActOnScDialog()) return;
+    const key = scKey, revision = scDialogRevision, session = currentScSession();
+    scActionPending = true;
+    setScActionsEnabled(false);
     try {
       await api("/chat/reply", {
         method: "POST",
-        body: { key: scKey, text: t },
+        body: { key, text: t },
       });
-      $("#scInput").value = "";
+      if (!isCurrentScDialog(key, revision, session)) return;
+      if (input.value === draft) input.value = "";
       openScDialog();
     } catch (e) {
-      toast(e.message, "⚠️");
+      if (isCurrentScDialog(key, revision, session)) toast(e.message, "⚠️");
+    } finally {
+      if (isCurrentScDialog(key, revision, session)) {
+        scActionPending = false;
+        setScActionsEnabled(true);
+      }
     }
   }
 
@@ -316,41 +495,49 @@ async function updateStaffBadge() {
   $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat($('#chatInput').value); });
   setInterval(async () => {
     if (document.visibilityState !== 'visible') return;
+    const scope = guestScope();
+    if (!historyLoaded) { await loadHistory(); return; }
+    if (guestPollRequest?.scope === scope) return;
+    const request = { scope };
+    guestPollRequest = request;
     try {
-      const r = await (await fetch(API_BASE + '/api/chat/thread?key=' + encodeURIComponent(activeChatKey()) + '&after=' + lastChatId)).json();
+      const version = scope.stateVersion;
+      const r = await readGuestPage(scope, lastChatId);
+      if (scope !== guestScope()) return;
+      let newlyUnread = 0;
       for (const m of r.msgs) {
+        if (m.id <= lastChatId) continue;
         lastChatId = Math.max(lastChatId, m.id);
-        if (m.who === 'staff') {
-          addMsg('staff', m.text);
-          if (!$('#chatPanel').classList.contains('open')) {
-            localStorage.setItem(unreadKey(), (+localStorage.getItem(unreadKey()) || 0) + 1); showBadge();
-          }
-        }
-        if (m.who === 'system') {
-          staffIn = m.text.includes('подключился'); addMsg('sys', m.text);
-          $('#chatFab').classList.toggle('live', staffIn);
-        }
+        const rendered = renderGuestMessage(m);
+        if (rendered && m.who === 'staff') newlyUnread++;
       }
-    } catch (e) {}
+      if (scope.stateVersion === version && r.state) applyChatSupportState(r.state);
+      if ($('#chatPanel').classList.contains('open')) markGuestRead(scope);
+      else if (newlyUnread) {
+        const k = 'zt_unread_' + scope.key;
+        localStorage.setItem(k, (+localStorage.getItem(k) || 0) + newlyUnread);
+        showBadge();
+      }
+    } catch (e) {} finally {
+      if (guestPollRequest === request) guestPollRequest = null;
+    }
   }, 7000);
   $('#chatFab').onclick = async () => {
     const p = $('#chatPanel'); p.classList.toggle('open');
     $('#chatFab').classList.toggle('open', p.classList.contains('open'));
     if (typeof window.sv === 'function') window.sv(); /* <── ДОБАВЛЕНО */
     if (p.classList.contains('open')) {
-      if (!lastChatId) { try { const r = await (await fetch(API_BASE + '/api/chat/thread?key=' + encodeURIComponent(activeChatKey()) + '&after=0')).json(); for (const m of r.msgs) lastChatId = Math.max(lastChatId, m.id); } catch (e) {} }
-      localStorage.setItem(unreadKey(), '0'); showBadge(); localStorage.setItem('zt_read_' + activeChatKey(), lastChatId);
-      if (!historyLoaded) await loadHistory();
-      if (!chatOpened) {
+      const scope = guestScope();
+      const loaded = await loadHistory();
+      if (scope !== guestScope() || !p.classList.contains('open')) return;
+      if (loaded) markGuestRead(scope);
+      if (!chatOpened && loaded) {
         chatOpened = true;
         if (!$('#chatMsgs').children.length) {
-          setTimeout(() => {
-            const isDel = (typeof brand !== 'undefined' && brand === 'delivery') || document.documentElement.getAttribute('data-brand') === 'delivery';
-            const greet = isDel
-              ? (window.chatState && window.chatState.GREET_D ? window.chatState.GREET_D : 'Привет! Я Ника, поддержка доставки «Пятница» 🍕 Подскажу по меню, зонам доставки и акциям.')
-              : (window.chatState && window.chatState.GREET_C ? window.chatState.GREET_C : 'Привет! Я Ника, поддержка «…и кофе» 🌊 Если я не смогу ответить — к чату подключится сотрудник.');
-            addMsg('bot', greet);
-          }, 350);
+          const greet = scope.key.endsWith(':d')
+            ? window.chatState?.GREET_D || 'Привет! Я Ника, поддержка доставки «Пятница».'
+            : window.chatState?.GREET_C || 'Привет! Я Ника, поддержка «…и кофе».';
+          if (!window.chatState?.getSupportPending()) addMsg('bot', greet);
         }
       }
     }
@@ -368,35 +555,70 @@ async function updateStaffBadge() {
   if ($('#chatsToggleD')) $('#chatsToggleD').onclick = () => openStaffChat('delivery');
   $('#scClose').onclick = closeStaffChat;
   $('#scShowClosed').onclick = () => {
+    resetScDialog();
     scClosedView = !scClosedView;
     window.scClosedView = scClosedView;
+    $('#scList').innerHTML = "";
     if (typeof window.loadScList === 'function') window.loadScList();
   };
   $('#scCloseThread').onclick = async () => {
-    if (!scKey) return;
+    if (!canActOnScDialog()) return;
+    const key = scKey, revision = scDialogRevision, session = currentScSession();
+    const reopening = scThreadClosed;
+    scActionPending = true;
+    setScActionsEnabled(false);
     try {
-      if (window.scClosedView) { await api('/chat/open', { method: 'POST', body: { key: scKey } }); toast('Чат снова активен', '↺'); }
-      else { await api('/chat/close', { method: 'POST', body: { key: scKey } }); toast('Чат закрыт','✅'); }
-      $('#scDialogWrap').hidden = true; scKey = null;
+      await api(reopening ? '/chat/open' : '/chat/close', { method: 'POST', body: { key } });
+      if (!isCurrentScDialog(key, revision, session)) return;
+      toast(reopening ? 'Чат снова активен' : 'Чат закрыт', reopening ? '↺' : '✅');
+      resetScDialog();
       if (typeof window.loadScList === 'function') window.loadScList();
       if (typeof window.updateStaffBadge === 'function') window.updateStaffBadge();
-    } catch (e) { toast(e.message, '⚠️'); }
+    } catch (e) {
+      if (isCurrentScDialog(key, revision, session)) toast(e.message, '⚠️');
+    } finally {
+      if (isCurrentScDialog(key, revision, session)) {
+        scActionPending = false;
+        setScActionsEnabled(true);
+      }
+    }
   };
   $('#scList').addEventListener('click', e => { const el = e.target.closest('[data-sck]'); if (!el) return; scKey = el.dataset.sck; openScDialog(); });
   $('#scBack').onclick = () => {
-    $('#scDialogWrap').hidden = true;
-    scKey = null;
+    resetScDialog();
     if (typeof window.loadScList === 'function') window.loadScList();
     if (typeof window.updateStaffBadge === 'function') window.updateStaffBadge();
   };
+  // Same-user profile refreshes emit the same event; invalidate only on identity change.
+  let observedScSession = currentScSession();
+  if (window.ztBus) window.ztBus.on('brand:selected', () => {
+    guestScope();
+    if ($('#chatPanel').classList.contains('open') && typeof window.reloadChatThread === 'function') window.reloadChatThread();
+  });
+  if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
+    const nextSession = currentScSession();
+    if (nextSession === observedScSession) return;
+    observedScSession = nextSession;
+    guestScope();
+    $('#scList').innerHTML = "";
+    if ($('#staffChatModal').classList.contains('show')) closeStaffChat();
+    else resetScDialog();
+  });
   $('#scSend').onclick = scSend;
   $('#scInput').addEventListener('keydown', e => { if (e.key === 'Enter') scSend(); });
-  setInterval(() => { if (document.visibilityState === 'visible' && typeof window.updateStaffBadge === 'function') window.updateStaffBadge(); }, 10000);
+  setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    if ($("#staffChatModal").classList.contains("show")) {
+      await refreshScDialog();
+      if ($("#staffChatModal").classList.contains("show") && typeof window.loadScList === 'function') window.loadScList();
+    }
+    if (typeof window.updateStaffBadge === 'function') window.updateStaffBadge();
+  }, 10000);
 
   /* ── shim в window — контракт F1.3 ── */
   Object.assign(window, {
     addMsg, showTyping, hideTyping, renderChips, botReply, chatKey, sendChat,
-    showBadge, initChatPointer, loadHistory,
+    showBadge, initChatPointer, loadHistory, getChatScope: guestScope, recordChatMessage, getChatSupportState, applyChatSupportState,
     openStaffChat, openStaffChatThread, closeStaffChat, loadScList, openScDialog, scSend, updateStaffBadge,
   });
     /* ── открыть конкретное обращение из кнопки в Telegram: ?chat=<key> ── */

@@ -21,6 +21,7 @@
 ## Client retry lifecycle
 
 - The client stores one pending key in local storage per customer.
+- Checkout captures the current token, customer ID and session revision before asynchronous validation. A changed identity prevents submission or application of the old result. A response for an already-submitted order in an obsolete session leaves the original customer's pending key for reconciliation; it must not clear the new customer's draft, cart, or key.
 - Network errors and reloads retain the key, so an uncertain retry cannot silently become a second order.
 - A confirmed success clears the key.
 - If the same key is presented with changed checkout data, the server returns the original order as a conflict. The client surfaces that order and leaves the edited cart intact before allowing a new attempt.

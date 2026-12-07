@@ -4,13 +4,17 @@
 'use strict';
 var lastStaffSig='',lastMineSig='',lastProfileSig='';
 function authAlive(){return !window.__ztAuthDead&&!!localStorage.getItem('zt_user');}
+function sessionKey(){return JSON.stringify([Number(window.__authSessionRevision)||0,window.USER_TOKEN||null,window.me?.id??null]);}
+function isCurrentSession(key){return authAlive()&&key===sessionKey();}
 
 async function refreshOrdersLive(){
   if(document.visibilityState!=='visible'||!authAlive()||!window.me)return;
+  var session=sessionKey();
   try{
     if(window.mode==='orders'&&window.me&&['cashier','admin','dispatch'].includes(window.me.role)){
       var r=await api('/orders');
-      var sig=r.orders.map(function(o){return o.no+':'+o.status;}).join(',');
+      if(!isCurrentSession(session)||window.mode!=='orders')return;
+      var sig=session+'|'+r.orders.map(function(o){return o.no+':'+o.status;}).join(',');
       if(sig!==lastStaffSig){lastStaffSig=sig;renderOrders(true);}
     }
     var panel = document.getElementById('panel');
@@ -20,9 +24,9 @@ async function refreshOrdersLive(){
     if(window.me&&profileVisible&&window.mode!=='cashier'&&window.mode!=='orders'){
       var mineUserKey=String(window.me.id||window.me.phone||'');
       var m=await api('/orders/mine');
-      if(!window.me||mineUserKey!==String(window.me.id||window.me.phone||''))return;
+      if(!isCurrentSession(session)||!window.me||mineUserKey!==String(window.me.id||window.me.phone||''))return;
       var orders=Array.isArray(m.orders)?m.orders:[];
-      var msig=mineUserKey+'|'+orders.map(function(o){return o.no+':'+o.status;}).join(',');
+      var msig=session+'|'+mineUserKey+'|'+orders.map(function(o){return o.no+':'+o.status;}).join(',');
       if(msig!==lastMineSig){
         lastMineSig=msig;
         if(typeof window.updateMyOrdersCache==='function')window.updateMyOrdersCache(orders);
@@ -34,10 +38,11 @@ async function refreshOrdersLive(){
 
 async function refreshProfileLive(){
   if(!authAlive()||!window.me||document.visibilityState!=='visible')return;
+  var session=sessionKey();
   try{
-    var r=await api('/me'); /* ← ЗДЕСЬ БЫЛО /window.me, исправлено на /me */
-    if(!r||!r.customer)return;
-    var sig=r.customer.verified+':'+r.customer.stamps+':'+r.customer.free+':'+r.customer.welcome+':'+r.customer.tg+':'+r.customer.notify_tg+':'+r.customer.notify_web;
+    var r=await api('/me');
+    if(!isCurrentSession(session)||!r||!r.customer||String(r.customer.id)!==String(window.me.id))return;
+    var sig=session+'|'+r.customer.verified+':'+r.customer.stamps+':'+r.customer.free+':'+r.customer.welcome+':'+r.customer.tg+':'+r.customer.notify_tg+':'+r.customer.notify_web;
     if(sig!==lastProfileSig){
       lastProfileSig=sig;
       window.me=r.customer;

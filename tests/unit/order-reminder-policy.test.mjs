@@ -143,3 +143,28 @@ test('terminal and unknown statuses never produce reminders', () => {
   assert.equal(getOrderReminderState(order({ status: 'cancel' }), NOW), null);
   assert.equal(getOrderReminderState(order({ status: 'unknown' }), NOW), null);
 });
+
+test('December preorder remains overdue after the Kaliningrad year changes', () => {
+  const sample = order({
+    created: '2026-12-30T12:00:00.000Z',
+    updated: '2026-12-30T12:00:00.000Z',
+    is_preorder: 1, slot: '31.12 | 20:00–20:30',
+  });
+  const result = getOrderReminderState(sample, new Date('2027-01-01T10:00:00.000Z'));
+  assert.equal(result.slotStart, Date.parse('2026-12-31T18:00:00.000Z'));
+  assert.equal(result.level, 'critical');
+});
+
+test('January preorder created in December retains the same deadline across New Year', () => {
+  const sample = order({
+    created: '2026-12-31T12:00:00.000Z',
+    updated: '2026-12-31T12:00:00.000Z',
+    is_preorder: 1, slot: '01.01 | 12:00–12:30',
+  });
+  const before = getOrderReminderState(sample, new Date('2026-12-31T16:00:00.000Z'));
+  const after = getOrderReminderState(sample, new Date('2027-01-01T10:05:00.000Z'));
+  assert.equal(before.slotStart, Date.parse('2027-01-01T10:00:00.000Z'));
+  assert.equal(before.level, 'scheduled');
+  assert.equal(after.slotStart, before.slotStart);
+  assert.equal(after.level, 'overdue');
+});

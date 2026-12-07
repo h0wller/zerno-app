@@ -17,9 +17,9 @@ test('POST /api/chat/botlog documents authorized first-write thread creation', (
     /метаданные треда созданы или обновлены/i,
     'HTTP 200 must describe the first-write metadata upsert',
   );
-  assert.equal(
-    operation.responses?.['409'],
-    undefined,
-    'botlog must not promise a 409 when no guest message has created metadata yet',
+  assert.match(
+    operation.responses?.['409']?.description || '',
+    /ожидает сотрудника или ведётся сотрудником/i,
+    '409 is limited to human support, not missing metadata',
   );
 });

@@ -36,7 +36,11 @@ function openPanel() {
 function closePanel() {
     if (window.innerWidth <= 1180) {
         var panel = document.getElementById('panel');
-        if (panel) panel.classList.remove('open');
+        if (panel && panel.classList.contains('open')) {
+            panel.classList.remove('open');
+            // Cancel gesture-owned temporary styles and timers before syncing the backdrop.
+            if (window.ztBus) window.ztBus.emit('profile-panel:closed');
+        }
         syncPanelOverlay();
         if (panelReturnFocus && panelReturnFocus.isConnected) panelReturnFocus.focus({ preventScroll: true });
         panelReturnFocus = null;

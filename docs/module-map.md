@@ -25,7 +25,7 @@
 | `core/state.js` | window-глобалы: USER_TOKEN, onboarded, MENU, meta, me, mode, editMode, brand; CATS/TINT; сохраняет исходные pathname/search/hash до очистки диплинка; iOS gesture-guard; детект TG Mini App | `window.CATS`, `window.TINT`, `window.__isTgMiniApp`, `window.__initialPathname`, `window.__initialSearch`, `window.__initialHash` |
 | `core/utils.js` | Чистые утилиты форматирования/DOM | `$`, `clone`, `esc`, `fmt`, `fmtTs`, `ph10`, `fmtPhone`, `bindMask`, `fmtMulti` |
 | `core/api.js` | Определяет базовый URL API для app-origin и локальных frontend-серверов | `window.API_BASE` |
-| `core/ui.js` | `api()` с обработкой 401 и 20-секундным timeout; дедуп только безопасных GET без caller AbortSignal; ARIA live toasts с адаптивной длительностью | `window.api`, `window.toast`, `window.renderUpd` |
+| `core/ui.js` | `api()` с обработкой 401 только для актуальной сессии и 20-секундным timeout; дедуп безопасных GET без caller AbortSignal по токену и ревизии сессии; ARIA live toasts с адаптивной длительностью | `window.api`, `window.toast`, `window.renderUpd` |
 | `core/config.js` | Bootstrap /api/config (имя TG-бота и состояние opt-in-функций), триггеры relink/verifyNote | `window.TG_USERNAME`, `window.SMS_AUTH_ENABLED`; событие `app:config-loaded` |
 | `core/web-vitals.js` | Guest-only LCP/INP/CLS via `web-vitals`; snapshots the brand for the initial document view (or captures the first splash selection once), so delayed callbacks and later SPA brand switches cannot rewrite attribution; excludes explicit Lighthouse/audit markers and browser automation; owns no DOM nodes | — |
 
@@ -57,7 +57,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `cart.js` | Единственный владелец состояния, инициализации, мутаций, сохранения и открытия корзины; `#cartItems`, аддоны, итоги, подарки, cartFab; синхронизация цен доставки; состояние раскрытых модификаторов синхронизируется с индексами строк при удалении; сборка и отправка заказа | `window.renderCart`, `window.totalsNow`, `window.updateCartFab`, `window.cartFabShow`, `window.clearPromo`, `window.addDeliveryCartItem`, `window.adjustDeliveryCartItem`, `window.syncDeliveryCartPrices`, `window.replaceCartItems` |
+| `cart.js` | Единственный владелец состояния, инициализации, мутаций, сохранения и открытия корзины; `#cartItems`, аддоны, итоги, подарки, cartFab; синхронизация цен доставки; состояние раскрытых модификаторов синхронизируется с индексами строк при удалении; сборка и отправка заказа, проверка идентичности сессии после асинхронной валидации и ответа сервера | `window.renderCart`, `window.totalsNow`, `window.updateCartFab`, `window.cartFabShow`, `window.clearPromo`, `window.addDeliveryCartItem`, `window.adjustDeliveryCartItem`, `window.syncDeliveryCartPrices`, `window.replaceCartItems`, `window.closeCartPanel` |
 | `checkout-validation.js` | Проверка адреса и времени доставки перед оформлением; подсветка ошибочного поля и переключатель «сейчас / ко времени» | `window.CheckoutValidation` |
 | `address.js` | Единственный владелец `window.AddressModule` и datalist `#streetSuggestions`; сгенерированный справочник улиц, нормализация и валидация | `window.AddressModule` |
 | `core/address-autocomplete.js` | Дропдаун подсказок `#checkoutStreet` | — |
@@ -69,18 +69,18 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `order-tracking.js` | Модалка `#orderTrackModal`, state-specific delivery/pickup/cancel state, items/modifiers/gifts/fees/discounts/eta; перерисовка только при изменении данных | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
+| `order-tracking.js` | Модалка `#orderTrackModal`, пять этапов доставки, четыре этапа самовывоза, отдельная отмена; items/modifiers/gifts/fees/discounts/eta; перерисовка с сохранением фокуса; polling с поколением запроса и точным lookup при отсутствии заказа в recent list; очистка при смене сессии, возврат фокуса | `window.openOrderTrackModal`, `window.closeOrderTrackModal` |
 | `core/order-reorder.js` | Чистое восстановление позиций заказа: выбранные варианты, модификаторы и ключи корзины; общий helper для deep link и tracking | `restoreOrderItems` (ESM export) |
 | `orders.js` | `#ordersList` (полная активная очередь диспетчера без отсечения по возрасту или количеству), `#ordersHistoryModal`, `#dispatchAttentionBar` (срочность, звуковые настройки и возраст этапов только для роли dispatch), пятиминутный deadline принятия, повторная сирена и анимация следующей кнопки статуса; подключение `ui/dispatch-orders.css`; статусы/задержки; «Активация гостей» (`loadPending`); inject redeems в дашборд | `window.renderOrders`, `window.loadPending` |
 | `core/order-reminder-policy.js` | Чистая браузерная политика сроков этапов, workload-based cooking estimate, минутного repeat cadence сирены и исключения будущих предзаказов; runtime-потребитель — только `orders.js` | `getOrderReminderState`, `getOrderCookingThresholdMs`, `shouldRepeatOrderSiren`, `ORDER_REMINDER_THRESHOLDS_MS`, `ORDER_REMINDER_SIREN_REPEAT_MS` |
-| `live.js` | Fallback polling заказов (15 с) и профиля (45 с), быстрый refresh по `zpush`, pageshow/visibilitychange/focus | — |
+| `live.js` | Fallback polling заказов (15 с) и профиля (45 с), проверка идентичности сессии перед применением ответов, быстрый refresh по `zpush`, pageshow/visibilitychange/focus | — |
 
 ## 6. Профиль, бонусы, QR, отзывы
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
 | `profile.js` | Готовность `me`, единый рендер карточки лояльности внутри `#profileCoffeeSection`, `updateMbonusBadge`, `renderProfile`, редактирование имени и раскрытие истории | `window.renderBonus`, `window.renderProfile` |
-| `profile-orders.js` | Последний заказ и полный список заказов; общий кэш/запрос для карточки и модалки; обработка «Отследить» | `window.loadMyOrders`, `window.renderOrdersModal`, `window.updateMyOrdersCache`, `window.invalidateMyOrders` |
+| `profile-orders.js` | Последний заказ и полный список заказов; общий кэш/запрос по ревизии сессии, точное выделение заказа, очистка при смене аккаунта, детали завершённых заказов | `window.loadMyOrders`, `window.focusMyOrder`, `window.renderOrdersModal`, `window.closeOrdersModal`, `window.updateMyOrdersCache`, `window.invalidateMyOrders` |
 | `profile-brand.js` | Включение брендовых секций профиля, блок «Пятница», единый `renderVerifyNote`; module-state Telegram activation (`idle/requesting/waiting/confirmed/error/expired`) persists through rerender; visible Telegram CTA, cashier-code-only disclosure | `window.applyProfileBrand`, `window.renderVerifyNote` |
 | `core/qr.js` | `drawQR`, единственная полноэкранная QR-модалка `#qrModal`, открытие QR из профиля, wake lock | `window.drawQR`, `window.openQRFull`, `window.closeQRFull` |
 | `core/review.js` | `#reviewBtn`, `maybeAskReview` для публичного отзыва на Картах; это не хранилище отзывов по заказам | `window.maybeAskReview` |
@@ -102,7 +102,7 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `cashier.js` | cashierView: поиск гостя, штамп/списание, «Новый гость», журнал кассира (`renderLog`); карточка выбранного гостя обновляется через точечный lookup и контролируемое обновление; единая модалка `#redeemPick` для выбора напитка перед любым кассовым списанием | `window.renderLog`, `window.showCust`, `window.openRedeemPicker(customer, onCustomerUpdate, returnFocus)` — асинхронно перечитывает гостя по ID перед открытием picker; запрос `POST /api/staff/redeem` отправляется только после выбора напитка; callback получает актуального гостя перед выбором и обновлённого после списания |
+| `cashier.js` | cashierView: поиск гостя, штамп/списание, «Новый гость», журнал кассира (`renderLog`); карточка выбранного гостя обновляется через точечный lookup и контролируемое обновление; единая модалка `#redeemPick` для выбора напитка перед любым кассовым списанием | `window.renderLog`, `window.showCust`, `window.closeRedeemPicker`, `window.openRedeemPicker(customer, onCustomerUpdate, returnFocus)` — асинхронно перечитывает гостя по ID перед открытием picker; запрос `POST /api/staff/redeem` отправляется только после выбора напитка; callback получает актуального гостя перед выбором и обновлённого после списания |
 | `scanner.js` | `#scanModal`, камера/ручной ввод QR, `#guestCard` и штамп гостя; списание подарка делегирует в picker кассира | вызывает `window.openRedeemPicker(customer, onSuccess, returnFocus)`; не отправляет `POST /api/staff/redeem` напрямую |
 | `ui/cashier-card.js` | Кнопка «Закрыть карточку» гостя | — |
 | `ui/cashier-log.js` | Фильтр кофейных событий в `#cashLog`, unhide карточки журнала | — |
@@ -111,8 +111,8 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), список обращений и 10-секундный таймер обновления счётчиков | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread` |
-| `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), `#chatHintsBar`, `#supportChooseOverlay`, fetch-контракт чата, брендовые счётчики непрочитанных обращений и визуально-звуковые сигналы для кассы/диспетчера | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay`, `window.updateStaffBadge` |
+| `chat.js` | Гостевой чат с ботом (`#chatPanel`), стафф-чат (`#staffChatModal`), привязка просмотра/ответа/закрытия к ключу обращения и ревизии сессии, список обращений, серверное состояние поддержки, история и курсор по поколению ключа/сессии, начальная загрузка до 500 сообщений с единым in-flight запросом, 10-секундный таймер обновления счётчиков и открытого диалога без сброса черновика | `window.addMsg`, `window.sendChat`, `window.openStaffChat`, `window.openStaffChatThread`, `window.getChatSupportState`, `window.applyChatSupportState`, `window.getChatScope`, `window.recordChatMessage` |
+| `chat-core.js` | Контекстные суффиксы chatKey, база знаний (kbAnswer), `#chatHintsBar`, `#supportChooseOverlay`, fetch-контракт чата, подтверждение отправки и сохранения ответа Ники только после успешного ответа сервера, дедупликация по messageId, защита от параллельной отправки в одном поколении треда, брендовые счётчики непрочитанных обращений и визуально-звуковые сигналы для кассы/диспетчера | `window.setBotName`, `window.reloadChatThread`, `window.showSupportOverlay`, `window.updateStaffBadge`, `window.refreshChatHints` |
 | `core/chat-head.js` | Стабильные классы шапки чата (`.chatHead`/`.chName`) | — |
 | `core/chat-state.js` | Мост контекста чата (`window.chatState`); views.js держит дубль `__fvChatState` для легаси | `window.chatState` |
 
@@ -129,14 +129,14 @@
 
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
-| `core/overlay-core.js` | `syncOverlay` (модалки/шторки/корзина), popstate/Escape/клик по оверлею; TgUx (MainButton, BackButton, haptics) | `window.syncOverlay`, `window.TgUx` |
-| `core/panel.js` | Единая шторка профиля `#panel`, фокус возврата и действия «Назад»; старый вызов `openPanel('bonus')` открывает тот же профиль | `window.openPanel`, `window.closePanel`, `window.setTab` |
-| `core/swipe.js` | iOS-свайп закрытия `#panel` | — |
+| `core/overlay-core.js` | `syncOverlay` (модалки/шторки/корзина), popstate/Escape/клик по оверлею; TgUx (MainButton, BackButton, haptics); Telegram BackButton/popstate/общий backdrop/необработанный Escape закрывают верхний слой через контракт DOM-владельца | `window.syncOverlay`, `window.TgUx` |
+| `core/panel.js` | Единая шторка профиля `#panel`, фокус возврата и действия «Назад»; старый вызов `openPanel('bonus')` открывает тот же профиль | `window.openPanel`, `window.closePanel`, `window.setTab`; событие `profile-panel:closed` перед синхронизацией оверлея |
+| `core/swipe.js` | iOS-свайп закрытия `#panel`; отмена жеста и штатное закрытие профиля очищают временные transform/opacity и таймер | слушает `profile-panel:closed` |
 | `ui/category-rail.js` | Runtime lifecycle category rail: очищает legacy inline sticky geometry на mobile/compact-landscape, сохраняет desktop alignment, синхронно управляет временным fade primary rail и видимого `#cartFab` при обычном scroll, исключает fade на время любого программного скролла (возврат наверх, смена категории) и публикует viewport predicate для horizontal rail. Не владеет DOM категорий, selected state или корзиной | `window.alignRailWithCard`, `window.usesHorizontalCategoryRailViewport`, `window.scrollToTopWithoutRailFade`, `window.scrollToWithoutRailFade` |
 | `ui/settings.js` | `#settingsModal` (PIN, каналы уведомлений, выход, typed-confirmation удаления); шестерёнка и управление фокусом | `window.openProfileSettings`, `window.closeProfileSettings` |
 | `core/fx.js` | Канвас конфетти `#fx` | `window.confetti` |
 | `core/a11y.js` | loading=lazy для небрендовых изображений; общий алгоритм удержания Tab-фокуса в границах модалки без владения самими модалками | `window.trapModalFocus` |
-| `core/deeplink.js` | Диплинки: brand/tab/no/reorder/auth_token; формирует безопасный относительный URL возврата на исходный экран из сохранённых entry pathname/search/hash без auth/poll/Telegram launch secrets и QR-trigger; legacy `staff_chat` делегирует в `chat.js` | `window.getAppReturnPath` |
+| `core/deeplink.js` | Диплинки: brand/tab/no/reorder/auth_token, точный поиск собственных заказов и role-aware staff_orders, ожидание auth:user-changed; формирует безопасный относительный URL возврата на исходный экран из сохранённых entry pathname/search/hash без auth/poll/Telegram launch secrets и QR-trigger; legacy `staff_chat` делегирует в `chat.js` | `window.getAppReturnPath` |
 | `ui/styles.js` | Глобальные инжекции СЛОЯ 3: z-index, body.panel-open, пульсы чата, футер, cartPanel ≥900px, бар подсказок | — |
 
 ## 12. Промокоды и дашборд владельца

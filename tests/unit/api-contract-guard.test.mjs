@@ -211,7 +211,7 @@ test('audit sentinels accept resolved contracts and pin remaining F-003 baseline
   paths['/api/chat/botlog'] = {
     post: {
       description: 'При первом допустимом ответе бота создаёт метаданные треда автоматически',
-      responses: { '200': {}, '400': {}, '401': {}, '403': {}, '429': {}, '503': {} },
+      responses: { '200': {}, '400': {}, '401': {}, '403': {}, '409': { description: 'Чат ожидает сотрудника или ведётся сотрудником' }, '429': {}, '503': {} },
     },
   };
   const pushSub = { type: 'object', required: ['endpoint'], properties: { endpoint: { type: 'string' } } };
