@@ -1350,7 +1350,11 @@ paths:
             schema: { type: object, required: [id], properties: { id: { type: string }, operation_id: { type: string, format: uuid, description: 'Optional lowercase UUID v4; retry the same operation with the same key' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { description: Некорректный JSON или идентификатор операции }
+        '400':
+          description: Некорректный JSON или идентификатор операции
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Результат операции; replayed=true при повторе ключа, customer содержит актуальный баланс' }
         '409': { description: Ключ уже использован для другой операции }

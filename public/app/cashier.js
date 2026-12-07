@@ -5,6 +5,7 @@ var foundRefreshing = false;
 var cashierSelection = 0;
 var stampBusy = false;
 var newGuestBusy = false;
+var displayedLoyaltyKey = null;
 
 function cashierSession() {
   return JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
@@ -32,17 +33,23 @@ function staffLoyaltyPending(id) {
   return null;
 }
 function saveLoyaltyPending(key, value) {
+  if (value) {
+    // Refuse to mutate when the retry identity cannot survive a reload.
+    try { sessionStorage.setItem(key, JSON.stringify(value)); }
+    catch (_) { throw new Error('Не удалось сохранить ключ операции. Проверьте настройки браузера.'); }
+  } else {
+    try { sessionStorage.removeItem(key); } catch (_) {}
+  }
   pendingLoyalty.set(key, value);
-  try {
-    if (value) sessionStorage.setItem(key, JSON.stringify(value));
-    else sessionStorage.removeItem(key);
-  } catch (_) {}
 }
-async function performStaffLoyaltyAction(kind, id, item = '') {
+async function performStaffLoyaltyAction(kind, id, item = '', displayedKey) {
   if (!window.me?.id || !window.USER_TOKEN) throw new Error('Войдите как сотрудник');
   const storageKey = loyaltyStorageKey(id);
   if (activeLoyalty.has(storageKey)) throw new Error('Дождитесь результата операции');
   let intent = staffLoyaltyPending(id);
+  if (displayedKey !== undefined && displayedKey !== (intent?.operation_id ?? null)) {
+    throw new Error('Состояние операции изменилось. Проверьте карточку гостя.');
+  }
   if (intent && (intent.kind !== kind || intent.item !== item)) {
     throw new Error('Сначала подтвердите предыдущую операцию с этим гостем');
   }
@@ -73,6 +80,7 @@ window.performStaffLoyaltyAction = performStaffLoyaltyAction;
 
 function syncStampButton() {
   const pending = staffLoyaltyPending(found?.id);
+  displayedLoyaltyKey = pending?.operation_id ?? null;
   const retryStamp = pending?.kind === 'stamp';
   const retryRedeem = pending?.kind === 'redeem';
   const stamp = $('#giveStampBtn'), gift = $('#redeemBtn');
@@ -155,12 +163,12 @@ $('#findInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#fi
 
 $('#giveStampBtn').onclick = async () => {
   if (!found || stampBusy || $('#giveStampBtn').disabled) return;
-  const customer = found, revision = cashierSelection, session = cashierSession();
+  const customer = found, revision = cashierSelection, session = cashierSession(), operationKey = displayedLoyaltyKey;
   stampBusy = true;
   foundRevision++;
   syncStampButton();
   try {
-    const r = await performStaffLoyaltyAction('stamp', customer.id);
+    const r = await performStaffLoyaltyAction('stamp', customer.id, '', operationKey);
     if (session !== cashierSession()) return;
     if (cashierSelectionCurrent(revision, session) && found?.id === customer.id) {
       showCust(r.customer, r.ten ? -1 : r.customer.stamps - 1);
@@ -342,6 +350,7 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
   var redeemGeneration = 0;
   var redeemBusy = false;
   var redeemIsCurrent = null;
+  var redeemDisplayedKey = null;
 
   function closePicker() {
     redeemGeneration++;
@@ -352,6 +361,7 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     redeemOnSuccess = null;
     redeemReturnFocus = null;
     redeemIsCurrent = null;
+    redeemDisplayedKey = null;
     if (focusTarget && focusTarget.isConnected && !focusTarget.hidden && !focusTarget.disabled) {
       focusTarget.focus();
     }
@@ -389,6 +399,7 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     }
 
     redeemTarget = latest;
+    redeemDisplayedKey = pending?.operation_id ?? null;
     redeemIsCurrent = isCurrent;
     redeemReturnFocus = returnFocus || redeemButton;
     modal.classList.add('show');
@@ -429,13 +440,13 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
 
     var selectedDrink = drinkButton.dataset.rp;
     var onSuccess = redeemOnSuccess;
-    const generation = redeemGeneration, isCurrent = redeemIsCurrent, session = cashierSession();
+    const generation = redeemGeneration, isCurrent = redeemIsCurrent, session = cashierSession(), operationKey = redeemDisplayedKey;
     redeemBusy = true;
     var buttons = Array.from(modal.querySelectorAll('[data-rp]'));
     buttons.forEach(function(button) { button.disabled = true; });
 
     try {
-      var result = await performStaffLoyaltyAction('redeem', customer.id, selectedDrink);
+      var result = await performStaffLoyaltyAction('redeem', customer.id, selectedDrink, operationKey);
       if (session !== cashierSession()) return;
       if (generation === redeemGeneration) closePicker();
       if (onSuccess && isCurrent()) {
@@ -457,6 +468,7 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     } finally {
       redeemBusy = false;
       const pending = staffLoyaltyPending(customer.id);
+      if (generation === redeemGeneration) redeemDisplayedKey = pending?.operation_id ?? null;
       buttons.forEach(function(button) { button.disabled = pending?.kind === 'redeem' && button.dataset.rp !== pending.item; });
       syncStampButton();
     }

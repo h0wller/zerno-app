@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   let scanStream = null, scanTimer = null, curGuest = null, frames = 0, scanSessionId = 0;
-  let guestRevision = 0, stampBusy = false;
+  let guestRevision = 0, stampBusy = false, displayedLoyaltyKey = null;
   const sessionKey = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
   const currentGuest = (revision, session) => revision === guestRevision && session === sessionKey();
   function clearGuest() {
@@ -145,6 +145,7 @@
   function renderGuest() {
     $('#gcStamps').textContent = '☕ Штамп(а): ' + curGuest.stamps + ' из 9 · 🎁 Бесплатных: ' + curGuest.free;
     const pending = window.staffLoyaltyPending(curGuest.id);
+    displayedLoyaltyKey = pending?.operation_id ?? null;
     const retryStamp = pending?.kind === 'stamp', retryRedeem = pending?.kind === 'redeem';
     $('#gcStamp').disabled = stampBusy || retryRedeem || (!retryStamp && Number(curGuest.stamps) >= 9);
     $('#gcStamp').textContent = retryStamp ? 'Повторить начисление' : '☕ Пробить штамп';
@@ -156,11 +157,11 @@
 
   $('#gcStamp').onclick = async () => {
     if (!curGuest || stampBusy || $('#gcStamp').disabled) return;
-    const customer = curGuest, revision = guestRevision, session = sessionKey();
+    const customer = curGuest, revision = guestRevision, session = sessionKey(), operationKey = displayedLoyaltyKey;
     stampBusy = true;
     renderGuest();
     try {
-      const r = await window.performStaffLoyaltyAction('stamp', customer.id);
+      const r = await window.performStaffLoyaltyAction('stamp', customer.id, '', operationKey);
       if (session !== sessionKey()) return;
       if (currentGuest(revision, session) && curGuest?.id === customer.id) showGuest(r.customer);
       toast(customer.name + ': ' + r.msg, r.ten ? '🎁' : '');

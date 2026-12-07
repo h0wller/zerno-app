@@ -141,3 +141,22 @@ test('ambiguous redemption locks its payload and rejects a different drink befor
   f.pending[1].resolve({ customer: guest('A'), replayed: true }); await retry;
   assert.equal(f.context.staffLoyaltyPending('A'), null);
 });
+
+test('a stale retry affordance cannot start a second purchase after the intent was already confirmed', async () => {
+  const f = fixture('cashier.js');
+  const first = f.context.performStaffLoyaltyAction('stamp', 'A', '');
+  const rejection = assert.rejects(first);
+  const key = f.pending[0].options.body.operation_id;
+  f.pending[0].reject(new Error('offline')); await rejection;
+  const retry = f.context.performStaffLoyaltyAction('stamp', 'A', '', key);
+  f.pending[1].resolve({ customer: guest('A', 2), replayed: true }); await retry;
+  await assert.rejects(f.context.performStaffLoyaltyAction('stamp', 'A', '', key));
+  assert.equal(f.pending.length, 2);
+});
+
+test('blocked session storage fails before any loyalty mutation is dispatched', async () => {
+  const f = fixture('cashier.js');
+  f.context.sessionStorage.setItem = () => { throw new Error('storage blocked'); };
+  await assert.rejects(f.context.performStaffLoyaltyAction('stamp', 'A'));
+  assert.equal(f.pending.length, 0);
+});
