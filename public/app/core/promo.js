@@ -55,6 +55,18 @@
       const bonusButton = $('#bzSave');
       function syncBonusSave() { if (bonusButton) bonusButton.disabled = !bonusReady || bonusSaving; }
       syncBonusSave();
+      function renderBonusConfig(d) {
+        if (!d || typeof d.kinds !== 'object' || !d.kinds || !Number.isFinite(Number(d.days))) throw new Error('Некорректный ответ настроек бонусов');
+        document.querySelectorAll("[data-bz]").forEach((el) => {
+          const [kind, brand] = el.dataset.bz.split(":");
+          el.value = (d.kinds && d.kinds[kind] && d.kinds[kind][brand]) || 0;
+        });
+        document.querySelectorAll("[data-bzf]").forEach((el) => {
+          const k = d.kinds && d.kinds[el.dataset.bzf];
+          el.checked = !!(k && k.freeFirstDelivery);
+        });
+        $("#bzDays").value = d.days || 30;
+      }
       async function loadBonuses() {
         if (!bonusButton || bonusSaving || window.me?.role !== 'admin' || !window.USER_TOKEN) return;
         const revision = ++bonusRevision, session = promoSession();
@@ -63,16 +75,7 @@
         try {
           const d = await api("/admin/bonuses");
           if (revision !== bonusRevision || session !== promoSession()) return;
-          if (!d || typeof d.kinds !== 'object' || !d.kinds || !Number.isFinite(Number(d.days))) throw new Error('Некорректный ответ настроек бонусов');
-          document.querySelectorAll("[data-bz]").forEach((el) => {
-            const [kind, brand] = el.dataset.bz.split(":");
-            el.value = (d.kinds && d.kinds[kind] && d.kinds[kind][brand]) || 0;
-          });
-          document.querySelectorAll("[data-bzf]").forEach((el) => {
-            const k = d.kinds && d.kinds[el.dataset.bzf];
-            el.checked = !!(k && k.freeFirstDelivery);
-          });
-          $("#bzDays").value = d.days || 30;
+          renderBonusConfig(d);
           bonusReady = true;
         } catch (e) {
           if (revision === bonusRevision && session === promoSession()) toast('Не удалось загрузить бонусы: ' + e.message, '⚠️');
@@ -97,11 +100,14 @@
             kinds[el.dataset.bzf].freeFirstDelivery = el.checked ? 1 : 0;
           });
           try {
-            await api("/admin/bonuses", {
+            const saved = await api("/admin/bonuses", {
               method: "PUT",
               body: { kinds: kinds, days: +$("#bzDays").value || 30 },
             });
-            if (session === promoSession() && revision === bonusRevision) toast("Бонусы сохранены", "🎁");
+            if (session === promoSession() && revision === bonusRevision) {
+              renderBonusConfig(saved);
+              toast("Бонусы сохранены", "🎁");
+            }
           } catch (e) {
             if (session === promoSession() && revision === bonusRevision) {
               bonusReady = false;

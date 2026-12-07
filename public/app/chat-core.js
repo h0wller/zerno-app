@@ -637,7 +637,7 @@
     }
   };
 
-  var staffChatSeenUnread = new Map();
+  var staffChatSeen = new Map();
   var staffChatUnreadBaselineReady = false;
   var staffChatAudioContext = null;
   var staffChatPendingTone = null;
@@ -716,7 +716,7 @@
     var request = ++badgeRequest;
     if (badgeSession !== session) {
       badgeSession = session;
-      staffChatSeenUnread.clear();
+      staffChatSeen.clear();
       staffChatUnreadBaselineReady = false;
     }
     try {
@@ -724,7 +724,6 @@
       if (!list || request !== badgeRequest || session !== (Number(window.__authSessionRevision) || 0) || !me || me.role !== role) return;
       var cntCoffee = 0;
       var cntDelivery = 0;
-      var newCoffee = 0;
       var newDelivery = 0;
       var currentKeys = new Set();
 
@@ -732,20 +731,25 @@
         var context = t.ctx || (/:d$/.test(t.key || "") ? "delivery" : "coffee");
         var key = String(t.key || "");
         var unread = Math.max(0, Number(t.unread) || 0);
-        var previous = staffChatSeenUnread.get(key) || 0;
+        var guestId = Number.isSafeInteger(t.latestGuestMessageId) && t.latestGuestMessageId > 0
+          ? t.latestGuestMessageId : null;
+        var previous = staffChatSeen.get(key);
         currentKeys.add(key);
-        if (staffChatUnreadBaselineReady && unread > previous) {
-          if (context === "delivery") newDelivery += unread - previous;
-          else newCoffee += unread - previous;
+        if (staffChatUnreadBaselineReady && role === "dispatch" && context === "delivery" && unread > 0) {
+          var increase = Math.max(0, unread - (previous?.unread || 0));
+          // The unread count can stay flat when an old message is read before a new one arrives.
+          newDelivery += guestId !== null && previous?.guestId != null
+            ? (guestId > previous.guestId ? Math.max(1, increase) : 0)
+            : increase; // Old server responses do not include the guest ID.
         }
-        staffChatSeenUnread.set(key, unread);
+        staffChatSeen.set(key, { unread, guestId });
         var weight = unread > 0 ? unread : (t.human ? 1 : 0);
         if (context === "delivery") cntDelivery += weight;
         else cntCoffee += weight;
       });
 
-      staffChatSeenUnread.forEach(function (_value, key) {
-        if (!currentKeys.has(key)) staffChatSeenUnread.delete(key);
+      staffChatSeen.forEach(function (_value, key) {
+        if (!currentKeys.has(key)) staffChatSeen.delete(key);
       });
 
       var cntAll = cntCoffee + cntDelivery;

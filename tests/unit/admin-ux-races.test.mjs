@@ -23,7 +23,7 @@ function fixture(file, storage = new Map()) {
   }
   const context = createContext({
     $: node, document: { getElementById: id => ['tickerTrack','brandMark','brandSeg'].includes(id) ? null : node(id), querySelector: () => null, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body'), addEventListener() {} },
-    URLSearchParams, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)), crypto: webcrypto,
+    URLSearchParams, location: { search: "" }, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)), crypto: webcrypto,
     sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key,value) => storage.set(key,value), removeItem: key => storage.delete(key) },
     me: { id: 'admin', role: 'admin', name: 'Admin' }, USER_TOKEN: 'token', __authSessionRevision: 1,
     brand: 'coffee', mode: 'admin', MENU: [], DMENU: [], canToggleStopList: () => true, CATS: [{ id: 'coffee', e: '', l: 'Coffee' }],
@@ -525,3 +525,40 @@ for (const monthly of [false, true]) {
     });
   }
 }
+
+test('bonus save displays normalized settings before reporting success', async () => {
+  const f = fixture('core/promo.js');
+  const input = { dataset: { bz: 'signup:coffee' }, value: '' };
+  f.context.document.querySelectorAll = selector => selector === '[data-bz]' ? [input] : [];
+  const load = f.context.loadBonuses();
+  f.pending[0].resolve({ kinds: { signup: { coffee: 4 } }, days: 30 });
+  await load;
+  input.value = '10';
+  const save = f.node('bzSave').onclick();
+  assert.equal(f.pending[1].options.body.kinds.signup.coffee, 10);
+  f.pending[1].resolve({ kinds: { signup: { coffee: 9 } }, days: 30 });
+  await save;
+  assert.equal(Number(input.value), 9);
+  assert.equal(f.toasts.at(-1), 'Бонусы сохранены');
+});
+
+test('dispatcher alerts once for a different unread message at the same badge count', async () => {
+  const f = fixture('chat-core.js');
+  const sample = (role, ctx, id, unread = 1) => {
+    f.context.me.role = role;
+    const pending = f.context.updateStaffBadge();
+    f.pending.at(-1).resolve({ threads: [{ key: ctx, ctx, unread, latestGuestMessageId: id }], nextBeforeMid: null });
+    return pending;
+  };
+  await sample('dispatch', 'delivery', 101);
+  assert.equal(f.toasts.length, 0);
+  await sample('dispatch', 'delivery', 104);
+  assert.deepEqual(f.toasts, ['Новое сообщение · Пятница']);
+  assert.ok(f.node('chatsToggleD').classList.contains('chat-new-signal'));
+  assert.match(f.node('chatsToggleD').textContent, / · 1$/);
+  await sample('dispatch', 'delivery', 104);
+  await sample('dispatch', 'delivery', 106, 0);
+  await sample('dispatch', 'coffee', 107);
+  await sample('admin', 'delivery', 108);
+  assert.equal(f.toasts.length, 1);
+});

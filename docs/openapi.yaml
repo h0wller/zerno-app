@@ -1550,7 +1550,17 @@ paths:
                 type: object
                 required: [threads, nextBeforeMid]
                 properties:
-                  threads: { type: array, maxItems: 50, items: { type: object } }
+                  threads:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      properties:
+                        latestGuestMessageId:
+                          type: integer
+                          minimum: 1
+                          nullable: true
+                          description: ID последнего сообщения гостя независимо от прочтения; null, если сообщений гостя нет.
                   nextBeforeMid: { type: integer, nullable: true }
         '400': { description: Некорректный курсор }
         '401': { $ref: '#/components/responses/Unauthorized' }
