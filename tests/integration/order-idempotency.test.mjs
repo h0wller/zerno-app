@@ -604,3 +604,37 @@ test('customer exact order lookup reaches older orders and never returns another
   }
   assert.equal((await request('/orders/mine?no=1')).status, 401);
 });
+
+test('active order quota preserves idempotent replay and releases terminal capacity', async () => {
+  const token = await registerVerified('Quota Guest', '+7 900 200-03-24');
+  const cid = customerIdForToken(token);
+  const now = new Date().toISOString();
+  const insert = db.prepare(`INSERT INTO orders(id,no,cid,name,method,items,gifts,status,created,updated)
+    VALUES(?,?,?,?,?,'[]','[]','new',?,?)`);
+  for (let n = 1; n <= 19; n++) insert.run('quota-' + n, n, cid, 'Quota', 'pickup', now, now);
+  const body = orderBody('quota-last-001');
+  const first = await request('/orders', { method: 'POST', token, body });
+  assert.equal(first.status, 200);
+  const rejected = await request('/orders', { method: 'POST', token, body: orderBody('quota-next-001') });
+  assert.equal(rejected.status, 409);
+  assert.equal(rejected.json.code, 'ACTIVE_ORDER_LIMIT');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders WHERE cid=?').get(cid).n, 20);
+  const replay = await request('/orders', { method: 'POST', token, body });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.json.order.id, first.json.order.id);
+  db.prepare("UPDATE orders SET status='done' WHERE id='quota-1'").run();
+  const after = await request('/orders', { method: 'POST', token, body: orderBody('quota-next-001') });
+  assert.equal(after.status, 200);
+});
+
+test('modifier limit rejects invalid cart before order insertion', async () => {
+  const token = await registerVerified('Modifier Limit', '+7 900 200-03-26');
+  const body = orderBody('modifier-limit-001');
+  body.items[0].modifiers = Array.from({length: 21}, () => ({ id: 'idempotency-pizza' }));
+  const rejected = await request('/orders', { method: 'POST', token, body });
+  assert.equal(rejected.status, 400);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, 0);
+  body.items[0].modifiers = [];
+  const accepted = await request('/orders', { method: 'POST', token, body });
+  assert.equal(accepted.status, 200);
+});
