@@ -104,6 +104,7 @@ test('анонимный чат не предлагает вызвать сот�
 });
 
 test('авторизованный гость может подтвердить вызов сотрудника', async ({ page }) => {
+  await page.route('**/api/chat/send', route => route.fulfill({ json: { ok: true } }));
   await prepare(page);
   await page.evaluate(() => {
     window.setUser('test-customer-token', {
@@ -394,5 +395,62 @@ for (const brand of ['coffee', 'delivery']) {
     await testInfo.attach(brand + '-staff-dialog-after-late-response', { body: await page.screenshot(), contentType: 'image/png' });
     await page.locator('#scSend').click();
     await expect.poll(() => sent).toEqual([{ key: b, text: 'Ответ второму гостю' }]);
+  });
+}
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: rejected guest message keeps the draft and is not shown as sent`, async ({ page }, testInfo) => {
+    let calls = 0;
+    await page.route('**/api/chat/send', route => {
+      calls++;
+      return route.fulfill({ status: 429, json: { error: 'Слишком много запросов' } });
+    });
+    await prepare(page, '/?brand=' + brand);
+    await page.locator('#chatFab').click();
+    const input = page.locator('#chatInput');
+    await input.fill('Неотправленный вопрос');
+    await input.press('Enter');
+    await expect.poll(() => calls).toBe(1);
+    await expect(page.locator('#toasts')).toContainText('Не удалось подтвердить отправку');
+    await expect(input).toHaveValue('Неотправленный вопрос');
+    await expect(page.locator('#chatMsgs .msg.me')).not.toContainText('Неотправленный вопрос');
+    await testInfo.attach(brand + '-chat-rejected-send', { body: await page.screenshot(), contentType: 'image/png' });
+  });
+
+  test(`${brand}: staff escalation is acknowledged only after server acceptance`, async ({ page }, testInfo) => {
+    let calls = 0;
+    let rejectCall = true;
+    const customer = { id: 'ua1b2c3d4e5f', name: 'Тестовый гость', role: 'guest', verified: 1 };
+    await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
+    await page.route('**/api/chat/thread**', route => route.fulfill({ json: { msgs: [] } }));
+    await page.route('**/api/chat/send', route => {
+      if (!route.request().postDataJSON().human) return route.fulfill({ json: { ok: true } });
+      calls++;
+      return rejectCall
+        ? route.fulfill({ status: 429, json: { error: 'Слишком много запросов' } })
+        : route.fulfill({ json: { ok: true } });
+    });
+    await prepare(page, '/?brand=' + brand);
+    await page.evaluate(user => window.setUser('test-customer-token', user), customer);
+    await page.locator('#chatFab').click();
+    await page.locator('#chatInput').fill('позови сотрудника');
+    await page.locator('#chatInput').press('Enter');
+    const call = page.locator('.chatHint', { hasText: 'Позвать сотрудника' });
+    await expect(call).toBeVisible();
+    await call.click();
+    await page.locator('.chatHint.armed').click();
+    await expect.poll(() => calls).toBe(1);
+    await expect(page.locator('#toasts')).toContainText('Не удалось подтвердить отправку');
+    await expect(page.locator('#chatMsgs')).not.toContainText(/Зову диспетчера|Зову сотрудника|Запрос на подключение принят/);
+    await expect(call).toBeVisible();
+    await testInfo.attach(brand + '-staff-call-rejected', { body: await page.screenshot(), contentType: 'image/png' });
+
+    rejectCall = false;
+    await call.click();
+    await page.locator('.chatHint.armed').click();
+    await expect.poll(() => calls).toBe(2);
+    await expect(page.locator('#chatMsgs')).toContainText('Запрос на подключение принят');
+    await expect(call).toHaveCount(0);
+    await testInfo.attach(brand + '-staff-call-accepted', { body: await page.screenshot(), contentType: 'image/png' });
   });
 }
