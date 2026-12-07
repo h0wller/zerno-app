@@ -713,8 +713,8 @@ test('oversized delivery slots are rejected and legacy slot values remain bounde
 });
 
 test('complete delivery and pickup journeys retain ownership, queue, status, history and one review', async () => {
-  const guest = await registerVerified('Journey Guest', '+7 900 200-03-24');
-  const dispatcher = await registerVerified('Journey Dispatcher', '+7 900 200-03-25');
+  const guest = await registerVerified('Journey Guest', '+7 900 200-03-32');
+  const dispatcher = await registerVerified('Journey Dispatcher', '+7 900 200-03-33');
   await activateStaff(dispatcher, 'integration-order-verification-dispatch-2026');
   const cid = customerIdForToken(guest);
   // Test server has Telegram disabled; verify durable requests, not external sends.
