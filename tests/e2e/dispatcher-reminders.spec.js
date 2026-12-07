@@ -442,7 +442,7 @@ test('older orders remain visible and actionable after a paginated queue refresh
   });
   await page.evaluate(() => window.renderOrders());
   await expect(page.locator('#ordersList .orderCard')).toHaveCount(51);
-  const oldest = page.locator('[data-oid="old-paged-order"]');
+  const oldest = page.locator('#ordersList .orderCard[data-oid="old-paged-order"]');
   await expect(oldest).toHaveAttribute('data-reminder-level','overdue');
   await expect(oldest.locator('[data-os="accept"]')).toHaveCount(1);
   fail = true;
