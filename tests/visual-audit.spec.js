@@ -691,6 +691,11 @@ for (const brand of ['coffee', 'delivery']) {
       const prefix = `${brand.toUpperCase()}-ADMIN-PROMO-${viewport.width}x${viewport.height}`;
       const captureState = async state => {
         await page.locator('#wpSave').scrollIntoViewIfNeeded();
+        const statusBox = await page.locator('#wpStatus').boundingBox();
+        const saveBox = await page.locator('#wpSave').boundingBox();
+        expect(statusBox).not.toBeNull();
+        expect(saveBox).not.toBeNull();
+        expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(saveBox.y + 1);
         await page.screenshot({ path: path.join(OUT, prefix + '-' + state + '.png'), animations: 'disabled' });
         const geometry = await page.evaluate(() => ({
           brand: document.documentElement.dataset.brand,
@@ -706,6 +711,7 @@ for (const brand of ['coffee', 'delivery']) {
       };
       const modal = page.locator('#promoModal');
       const save = modal.locator('#wpSave');
+      const status = modal.locator('#wpStatus');
       const open = async () => {
         await page.locator('#promoToggle').click();
         await expect(modal).toHaveClass(/show/);
@@ -721,19 +727,23 @@ for (const brand of ['coffee', 'delivery']) {
         await page.evaluate(() => window.setMode('admin'));
         await open();
         await expect(save).toBeEnabled();
+        await expect(page.locator('#toasts .toast')).toHaveCount(0, { timeout: 10000 });
         await modal.locator('#wpText').fill('Визуальная проверка акции');
         await save.click();
         await expect.poll(() => writes.length).toBe(1);
         await expect(save).toBeDisabled();
+        await expect(status).toHaveText('Сохраняем…');
         await captureState('PENDING');
         releaseFirst();
-        await expect(page.locator('#toasts')).toContainText('Результат не подтверждён');
+        await expect(status).toContainText('Результат не подтверждён');
+        await expect(page.locator('#toasts')).not.toContainText('Результат не подтверждён');
         await expect(save).toBeDisabled();
         await captureState('ERROR');
         await close();
         await open();
         await expect(save).toBeEnabled();
         await expect(save).toHaveText('Повторить сохранение акции');
+        await expect(status).toHaveText('Повторите исходную операцию без изменений.');
         await expect(modal.locator('#wpText')).toHaveValue('Визуальная проверка акции');
         await expect(modal.locator('#pmSave')).toBeDisabled();
         await captureState('RETRY');
@@ -746,6 +756,8 @@ for (const brand of ['coffee', 'delivery']) {
         releaseRetry();
         await expect(save).toBeEnabled();
         await expect(save).toHaveText('Сохранить акцию');
+        await expect(status).toHaveText('Пятничный подарок сохранён');
+        await expect(page.locator('#toasts')).not.toContainText('Результат не подтверждён');
         await expect(modal.locator('#pmSave')).toBeEnabled();
         await expect(modal.locator('#wpText')).toHaveValue('Визуальная проверка акции');
         await captureState('RECOVERED');
