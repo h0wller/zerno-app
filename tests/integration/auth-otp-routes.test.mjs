@@ -489,6 +489,17 @@ test('pending guest activates through a one-time Telegram pairing link using the
   }));
   assert.equal(String(activated?.tg), String(chatId));
   assert.equal(activated?.actcode, null);
+  const oldSession = await fetch(base + '/api/me', {headers:{authorization:'Bearer '+pending.json.token}});
+  assert.equal(oldSession.status,401);
+  assert.equal((await api('/api/auth/login',{phone,pin:'2468'})).status,409);
+  assert.equal((await api('/api/auth/request-otp',{phone})).status,200);
+  const loginMessage = await waitForTelegramMessage(message=>String(message.chat_id)===String(chatId) &&
+    /Код для входа в приложение: [0-9]{4}/.test(message.text || ''));
+  const code = loginMessage.text.match(/Код для входа в приложение: ([0-9]{4})/)[1];
+  const login = await api('/api/auth/login',{phone,otp:code});
+  assert.equal(login.status,200,JSON.stringify(login.json));
+  assert.equal(login.json.customer.id,pending.json.customer.id);
+  assert.equal(login.json.needPin,true);
   const bonusGrants = () => inspectDb.prepare(
     "SELECT COUNT(*) AS count FROM bonus_grants WHERE cid=? AND kind IN ('signup','qr')"
   ).get(pending.json.customer.id).count;
@@ -843,6 +854,10 @@ test('OTP login rejects wrong and expired codes, then consumes a valid code once
   const valid = await api('/api/auth/login', { phone, otp: '5731' });
   assert.equal(valid.status, 200, JSON.stringify(valid.json));
   assert.ok(valid.json.token);
+  assert.equal(valid.json.needPin,true);
+  const oldSession = await fetch(base + '/api/me',{headers:{authorization:'Bearer '+registered.json.token}});
+  assert.equal(oldSession.status,401);
+  assert.equal((await api('/api/auth/login',{phone,pin:'1234'})).status,409);
 
   const replay = await api('/api/auth/login', { phone, otp: '5731' });
   assert.equal(replay.status, 403);
