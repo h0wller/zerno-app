@@ -476,6 +476,10 @@ test('authorized anonymous botlog can seed an empty thread before the guest firs
 test('human support lifecycle is authoritative, archive reads are inert and close is idempotent', async () => {
   const owner = await register('Lifecycle Guest', 81);
   const staff = await register('Lifecycle Dispatcher', 82);
+  // Only an activated customer may enter the human queue.
+  const ownerDb = new Database(dbPath);
+  try { ownerDb.prepare('UPDATE customers SET verified=1 WHERE id=?').run(owner.customer.id); }
+  finally { ownerDb.close(); }
   const activation = await api('POST', '/api/auth/activate', {
     token: staff.token, body: { code: 'integration-chat-dispatch-secret-2026' }
   });
@@ -611,6 +615,66 @@ test('staff queues cannot lose waiting conversations to other brands, bot traffi
     assert.ok((await collect(cashier.token, coffeeArchive, '/api/chat/list?closed=1&')).length >= 60);
     assert.equal((await api('GET', '/api/chat/list?beforeMid=0', { token: cashier.token })).status, 400);
   } finally {
+    db.close();
+  }
+});
+
+test('unverified account cannot enter staff queue, while its bot chat remains available', async () => {
+  const guest = await register('Unverified Chat Guest', 84);
+  assert.equal(guest.customer.verified, 0);
+  const key = guest.customer.id + ':c';
+  const send = human => api('POST', '/api/chat/send', {
+    token: guest.token, body: { key, text: 'Question', human, ctx: 'coffee' }
+  });
+  const denied = await send(1);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.json.code, 'CHAT_VERIFICATION_REQUIRED');
+  assert.equal((await send(0)).json.state, 'bot');
+  const history = await api('GET', '/api/chat/thread?key=' + encodeURIComponent(key), { token: guest.token });
+  assert.equal(history.json.msgs.length, 1);
+});
+
+test('brand support admission is bounded, existing threads continue and closure frees capacity', async () => {
+  const guest = await register('Queue Admission Guest', 85);
+  const staff = await register('Queue Admission Cashier', 86);
+  assert.equal((await api('POST', '/api/auth/activate', {
+    token: staff.token, body: { code: 'integration-chat-cashier-secret-2026' }
+  })).status, 200);
+  const db = new Database(dbPath);
+  const key = guest.customer.id + ':c';
+  const seedPrefix = 'uac00000';
+  const send = (human, ctx = 'coffee') => api('POST', '/api/chat/send', {
+    token: guest.token, body: { key: guest.customer.id + (ctx === 'coffee' ? ':c' : ':d'), text: 'Question', human, ctx }
+  });
+  try {
+    db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(guest.customer.id);
+    assert.equal((await send(1)).json.state, 'waiting');
+    const before = db.prepare('SELECT last_staff_notify_at FROM chat_meta WHERE key=?').get(key).last_staff_notify_at;
+    assert.ok(before > 0);
+    assert.equal((await send(0)).json.state, 'waiting');
+    assert.equal(db.prepare('SELECT last_staff_notify_at FROM chat_meta WHERE key=?').get(key).last_staff_notify_at, before);
+    // Populate beyond the brand admission cap using deterministic DB fixtures.
+    const extra = db.prepare('INSERT INTO chat_meta(key,closed,staff_in,ctx) VALUES(?,0,1,?)');
+    const msg = db.prepare("INSERT INTO chat(key,who,text,ts,human) VALUES(?,'guest','Fixture',?,1)");
+    db.transaction(() => {
+      for (let i=0; i<200; i++) {
+        const fixture = seedPrefix + i.toString(16).padStart(3,'0') + ':c';
+        extra.run(fixture, 'coffee');
+        msg.run(fixture, new Date().toISOString());
+      }
+    })();
+    assert.equal((await send(0)).json.state, 'waiting');
+    assert.equal((await api('POST', '/api/chat/close', { token: staff.token, body: { key } })).status, 200);
+    const rejected = await send(1);
+    assert.equal(rejected.status, 503);
+    assert.equal(rejected.json.code, 'CHAT_QUEUE_FULL');
+    assert.equal((await send(1,'delivery')).json.state, 'waiting');
+    db.prepare("DELETE FROM chat WHERE key LIKE ?").run(seedPrefix + '%');
+    db.prepare("DELETE FROM chat_meta WHERE key LIKE ?").run(seedPrefix + '%');
+    assert.equal((await send(1)).json.state, 'waiting');
+  } finally {
+    db.prepare("DELETE FROM chat WHERE key LIKE ?").run(seedPrefix + '%');
+    db.prepare("DELETE FROM chat_meta WHERE key LIKE ?").run(seedPrefix + '%');
     db.close();
   }
 });
