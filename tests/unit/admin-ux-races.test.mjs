@@ -400,3 +400,28 @@ for (const kind of ['week', 'bonus']) {
     });
   }
 }
+
+test('weekly promotion feedback is inline and clears when the operation is reconciled', async () => {
+  const f = fixture('core/promo.js');
+  const modal = f.node('promoModal');
+  modal.classList.add('show');
+  const load = f.context.loadWeekPromo();
+  f.pending[0].resolve({ weekPromo: null, pizzaMonth: null }); await load;
+  f.node('wpText').value = 'Gift';
+  const saving = f.node('wpSave').onclick();
+  assert.match(f.node('wpStatus').textContent, /Сохраняем/);
+  f.pending[1].reject(new Error('offline')); await saving;
+  assert.match(f.node('wpStatus').textContent, /Результат не подтверждён/);
+  assert.equal(f.toasts.length, 0);
+  f.context.closePromo();
+  assert.equal(f.node('wpStatus').textContent, '');
+  modal.classList.add('show');
+  const reload = f.context.loadWeekPromo();
+  f.pending[2].resolve({ weekPromo: null, pizzaMonth: null }); await reload;
+  assert.match(f.node('wpStatus').textContent, /Повторите/);
+  const retry = f.node('wpSave').onclick();
+  f.pending[3].resolve({ ok: true, replayed: true }); await retry;
+  assert.match(f.node('wpStatus').textContent, /сохранён/);
+  assert.doesNotMatch(f.node('wpStatus').textContent, /не подтверждён/);
+  assert.equal(f.toasts.length, 0);
+});
