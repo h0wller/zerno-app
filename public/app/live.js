@@ -2,7 +2,7 @@
 Было fix-views.js секция 12. */
 (function(){
 'use strict';
-var lastStaffSig='',lastMineSig='',lastProfileSig='';
+var lastMineSig='',lastProfileSig='';
 function authAlive(){return !window.__ztAuthDead&&!!localStorage.getItem('zt_user');}
 function sessionKey(){return JSON.stringify([Number(window.__authSessionRevision)||0,window.USER_TOKEN||null,window.me?.id??null]);}
 function isCurrentSession(key){return authAlive()&&key===sessionKey();}
@@ -12,10 +12,9 @@ async function refreshOrdersLive(){
   var session=sessionKey();
   try{
     if(window.mode==='orders'&&window.me&&['cashier','admin','dispatch'].includes(window.me.role)){
-      var r=await api('/orders');
+      // orders.js owns the paginated snapshot and coalesces overlapping polls.
+      if(typeof window.renderOrders==='function')await window.renderOrders(true);
       if(!isCurrentSession(session)||window.mode!=='orders')return;
-      var sig=session+'|'+r.orders.map(function(o){return o.no+':'+o.status;}).join(',');
-      if(sig!==lastStaffSig){lastStaffSig=sig;renderOrders(true);}
     }
     var panel = document.getElementById('panel');
     var profileTab = document.getElementById('pvProfile');
