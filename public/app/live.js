@@ -58,6 +58,7 @@ setInterval(refreshProfileLive,45000);
 
 document.addEventListener('visibilitychange',function(){refreshOrdersLive();refreshProfileLive();});
 addEventListener('focus',function(){refreshOrdersLive();refreshProfileLive();});
+addEventListener('online',function(){refreshOrdersLive();refreshProfileLive();});
 addEventListener('pageshow',function(e){
   if(e.persisted){
     refreshOrdersLive();

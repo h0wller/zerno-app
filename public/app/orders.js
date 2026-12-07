@@ -21,6 +21,8 @@ let audioContext = null;
 let pendingDispatchTone = null;
 let dispatchBaselineReady = false;
 let lastRenderedOrders = null;
+let queueStale = false;
+const pendingOrderActions = new Map();
 const dispatchKnownOrderIds = new Set(readStoredIds(DISPATCH_KNOWN_KEY));
 const dispatchSirenLastAt = new Map();
 const dispatchFreshOrderIds = new Set();
@@ -198,7 +200,7 @@ function processNewOrderSignals(list) {
 }
 
 function processOverdueSignals(list, now = Date.now()) {
-  if (!dispatchPrefs.sound || !isDispatchScreenActive()) return;
+  if (queueStale || !dispatchPrefs.sound || !isDispatchScreenActive()) return;
   const overdue = [];
   for (const order of list || []) {
     const state = getOrderReminderState(order, now, dispatchPrefs.intensity);
@@ -256,6 +258,7 @@ function rerenderDispatchVisuals() {
     host.innerHTML = lastRenderedOrders.map(order => orderCard(order)).join('') ||
       '<div class="hmini">Активных заказов нет</div>';
   }
+  syncQueueActions();
 }
 
 
@@ -436,6 +439,47 @@ function queueSession() {
   return JSON.stringify([Number(window.__authSessionRevision) || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
 }
 
+function currentPendingActions() {
+  const session = queueSession();
+  return [...pendingOrderActions.values()].filter(action => action.session === session);
+}
+function orderActionBlocked(id) {
+  const actions = currentPendingActions();
+  return queueStale || actions.some(action => action.id === null || id === null || action.id === id);
+}
+function syncQueueActions() {
+  const notice = document.getElementById('ordersQueueStatus');
+  if (notice) {
+    notice.hidden = !queueStale;
+    notice.textContent = queueStale ? 'Очередь не обновлена. Проверьте соединение и нажмите «Обновить». Действия временно недоступны.' : '';
+  }
+  document.querySelectorAll('#ordersList [data-os], #ordersList [data-dly], #delayAllBox [data-dlyall]').forEach(button => {
+    const id = button.closest('.orderCard')?.dataset.oid ?? null;
+    button.disabled = orderActionBlocked(id);
+  });
+}
+function beginOrderAction(id) {
+  if (!window.USER_TOKEN || !['admin','dispatch','cashier'].includes(window.me?.role) || orderActionBlocked(id)) return null;
+  if (id !== null && !lastRenderedOrders?.some(order => String(order.id) === id)) return null;
+  const action = { id, session: queueSession() };
+  pendingOrderActions.set(action, action);
+  syncQueueActions();
+  return action;
+}
+async function reconcileOrderAction(action) {
+  try {
+    if (action.session !== queueSession()) return;
+    queueStale = true;
+    syncQueueActions();
+    // A pre-mutation GET may still be in the shared GET dedup cache.
+    // The forced read must start after the write response, not reuse it.
+    await renderOrders(true, true);
+  } finally {
+    pendingOrderActions.delete(action);
+    if (action.session === queueSession()) syncQueueActions();
+  }
+}
+
 async function renderOrders(silent, force = false) {
   const session = queueSession();
   if (silent && !force && queueRequest?.session === session) return queueRequest.promise;
@@ -445,11 +489,13 @@ async function renderOrders(silent, force = false) {
   queueRequest = request;
   request.promise = (async () => {
     try {
-      const orders = await loadActiveOrderQueue(path => api(path), isCurrent);
+      const orders = await loadActiveOrderQueue(path => api(path, force ? { headers: {} } : undefined), isCurrent);
       if (!orders || !isCurrent()) return false;
       const list = orders.filter(o => o.status !== 'done' && o.status !== 'cancel');
       const signature = session + '|' + JSON.stringify(list);
-      if (silent && !force && signature === lastQueueSignature) return false;
+      const wasStale = queueStale;
+      queueStale = false;
+      if (silent && !force && !wasStale && signature === lastQueueSignature) { syncQueueActions(); return false; }
       lastQueueSignature = signature;
       list.forEach(order => { if (order.status !== 'new') dispatchFreshOrderIds.delete(String(order.id)); });
       lastRenderedOrders = list;
@@ -457,9 +503,14 @@ async function renderOrders(silent, force = false) {
       processOverdueSignals(list);
       renderDispatchAttention(list);
       $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Активных заказов нет</div>';
+      syncQueueActions();
       return true;
     } catch (e) {
-      if (isCurrent() && !silent) toast(e.message, '⚠️');
+      if (isCurrent()) {
+        queueStale = true;
+        syncQueueActions();
+        if (!silent) toast(e.message, '⚠️');
+      }
       return false;
     } finally {
       if (queueRequest === request) queueRequest = null;
@@ -478,24 +529,31 @@ if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
     lastRenderedOrders = null;
     const host = document.getElementById('ordersList');
     if (host) host.innerHTML = '';
+    queueStale = false;
+    syncQueueActions();
   }
 });
 
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-os]'); if (!b) return;
   var card = b.closest('.orderCard'); if (!card) return;
-  var id = card.dataset.oid; if (!id) return;
+  var id = card.dataset.oid; if (!id || b.disabled || orderActionBlocked(id)) return;
+  if (!card.closest('#ordersList')) return;
   e.stopPropagation();
   if (b.dataset.os === 'cancel') {
     var orderNo = card.querySelector('.ocHead > b');
     var label = orderNo ? orderNo.textContent.trim() : 'этот заказ';
     if (!window.confirm('Отменить заказ ' + label + '? Это действие нельзя выполнить случайным нажатием.')) return;
   }
-  b.disabled = true; b.style.opacity = '.6';
+  const action = beginOrderAction(id);
+  if (!action) return;
   try {
-    await api('/orders/' + id + '/status', { method: 'POST', body: { status: b.dataset.os } });
-    renderOrders(true, true);
-  } catch (e2) { toast(e2.message, '⚠️'); b.disabled = false; b.style.opacity = ''; }
+    await api('/orders/' + encodeURIComponent(id) + '/status', { method: 'POST', body: { status: b.dataset.os } });
+  } catch (error) {
+    if (action.session === queueSession()) toast(error.message + ' · сверяем актуальный статус', '⚠️');
+  } finally {
+    await reconcileOrderAction(action);
+  }
 }, true);
 
 $('#ordersRefresh').onclick = () => renderOrders();
@@ -661,15 +719,25 @@ document.addEventListener('click', async function (e) {
 
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-dly],[data-dlyall]'); if (!b) return;
+  const id = b.dataset.dly ? b.dataset.oid : null;
+  if (b.disabled || (b.dataset.dly && !id) || orderActionBlocked(id)) return;
   e.stopPropagation(); e.preventDefault();
   var comment = prompt('Причина задержки (необязательно):', '');
   if (comment === null) return;
   var min = +(b.dataset.dly || b.dataset.dlyall);
+  const action = beginOrderAction(id);
+  if (!action) return;
   try {
-    if (b.dataset.dly) await api('/orders/' + b.dataset.oid + '/delay', { method: 'POST', body: { min: min, comment: comment } });
-    else { var r = await api('/orders/delay-all', { method: 'POST', body: { min: min, comment: comment } }); toast('Уведомлено заказов: ' + r.count, '⏰'); }
-    renderOrders(true, true);
-  } catch (err) { toast(err.message, '⚠️'); }
+    if (id !== null) await api('/orders/' + encodeURIComponent(id) + '/delay', { method: 'POST', body: { min: min, comment: comment } });
+    else {
+      const r = await api('/orders/delay-all', { method: 'POST', body: { min: min, comment: comment } });
+      if (action.session === queueSession()) toast('Уведомлено заказов: ' + r.count, '⏰');
+    }
+  } catch (err) {
+    if (action.session === queueSession()) toast(err.message + ' · проверьте время заказа перед повторной задержкой', '⚠️');
+  } finally {
+    await reconcileOrderAction(action);
+  }
 }, true);
 
 /* ── Ф5.8f: ESM-шим: catalog.js setMode и views.js sv() ── */
