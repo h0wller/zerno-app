@@ -21,6 +21,7 @@ import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 import { parseOrderHistoryQuery, selectOrderHistory } from '../domain/order-history.js';
+import { ORDER_READ_COLUMNS } from '../domain/order-read.js';
 import { createOrderReviewRequest } from '../domain/order-reviews.js';
 
 
@@ -86,6 +87,8 @@ function orderFromRow(row) {
     order.addr = order.addr.slice(0, ADDRESS_LIMITS.addr - 1) + '…';
     order.address_truncated = true;
   }
+  if (order.address_truncated) order.address_truncated = true;
+  else delete order.address_truncated;
   delete order.client_order_id;
   delete order.request_hash;
   return {
@@ -293,7 +296,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   // promo or slot state. The same lookup is repeated inside the write transaction below.
   if (clientOrderId) {
     const existing = db.prepare(
-      'SELECT * FROM orders WHERE cid=? AND client_order_id=?'
+      `SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND client_order_id=?`
     ).get(req.user.id, clientOrderId);
     if (existing) {
       const existingOrder = orderFromRow(existing);
@@ -452,7 +455,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   const creation = db.transaction(() => {
     if (clientOrderId) {
       const existing = db.prepare(
-        'SELECT * FROM orders WHERE cid=? AND client_order_id=?'
+        `SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND client_order_id=?`
       ).get(req.user.id, clientOrderId);
       if (existing) {
         return {
@@ -571,14 +574,14 @@ ordersRouter.get('/api/orders/mine', userGuard, (req, res) => {
     if (typeof no !== 'string' || !/^[1-9][0-9]*$/.test(no) || !Number.isSafeInteger(Number(no))) {
       return res.status(400).json({ error: 'Некорректный номер заказа' });
     }
-    rows = db.prepare('SELECT * FROM orders WHERE cid=? AND no=? LIMIT 1').all(req.user.id, Number(no));
+    rows = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND no=? LIMIT 1`).all(req.user.id, Number(no));
   } else if (id !== undefined) {
     if (typeof id !== 'string' || !id.trim() || id.length > 128) {
       return res.status(400).json({ error: 'Некорректный ID заказа' });
     }
-    rows = db.prepare('SELECT * FROM orders WHERE cid=? AND id=? LIMIT 1').all(req.user.id, id);
+    rows = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND id=? LIMIT 1`).all(req.user.id, id);
   } else {
-    rows = db.prepare('SELECT * FROM orders WHERE cid=? ORDER BY no DESC LIMIT 20').all(req.user.id);
+    rows = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? ORDER BY no DESC LIMIT 20`).all(req.user.id);
   }
   res.json({ orders: rows.map(orderFromRow) });
 });
@@ -601,10 +604,10 @@ ordersRouter.get('/api/orders', dispatchGuard, (req, res) => {
   const cursorArgs = beforeNo === undefined ? [] : beforeId === undefined ? [Number(beforeNo)] : [Number(beforeNo), beforeId];
   const limit = paged ? ACTIVE_QUEUE_PAGE_SIZE + 1 : ACTIVE_QUEUE_PAGE_SIZE;
   const rows = st
-    ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(st, ...cursorArgs, limit)
+    ? db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE status=?${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(st, ...cursorArgs, limit)
     : hideTerminal
-      ? db.prepare(`SELECT * FROM orders WHERE status NOT IN ('done','cancel')${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(...cursorArgs, limit)
-      : db.prepare(`SELECT * FROM orders WHERE created>?${staffSql} ORDER BY no DESC, id DESC LIMIT ?`)
+      ? db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE status NOT IN ('done','cancel')${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(...cursorArgs, limit)
+      : db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE created>?${staffSql} ORDER BY no DESC, id DESC LIMIT ?`)
         .all(new Date(Date.now() - 3 * 86400000).toISOString(), limit);
   const hasMore = paged && rows.length > ACTIVE_QUEUE_PAGE_SIZE;
   const page = rows.slice(0, ACTIVE_QUEUE_PAGE_SIZE);
@@ -624,7 +627,7 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   if (!ORDER_STATUS[s]) return res.status(400).json({ error: 'Неизвестный статус' });
 
   const transition = db.transaction(() => {
-    const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+    const order = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE id=?`).get(req.params.id);
     if (!order) return { status: 404 };
     if (!canTransitionOrderStatus(order.status, s, order.method)) return { status: 409 };
 
@@ -689,7 +692,7 @@ ordersRouter.post('/api/orders/:id/delay', dispatchGuard, (req, res) => {
   const comment = String(req.body.comment || '').trim().slice(0, 140);
   // The route contract accepts the opaque database ID only. Public order numbers
   // are display identifiers and must never be used as a fallback lookup key.
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  const o = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE id=?`).get(req.params.id);
   if (!o) return res.status(404).json({ error: 'Заказ не найден' });
   const today = getDeliveryDays(new Date(), 1)[0]?.date;
   const dayStart = getKaliningradDayStartIso(today);
