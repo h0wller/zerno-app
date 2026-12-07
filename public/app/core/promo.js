@@ -109,6 +109,11 @@
           } finally {
             bonusSaving = false;
             syncBonusSave();
+            // A reopened modal skipped its read while this write was in flight.
+            if ((revision !== bonusRevision || session !== promoSession()) &&
+                window.me?.role === 'admin' && $('#promoModal').classList.contains('show')) {
+              void loadBonuses();
+            }
           }
         };
       }
@@ -256,6 +261,10 @@
         } finally {
           weekSaving = false;
           syncWeekControls();
+          // Reconcile the reopened form once the outstanding write has settled.
+          if (!isCurrent() && window.me?.role === 'admin' && $('#promoModal').classList.contains('show')) {
+            void loadWeekPromo();
+          }
         }
       }
       $("#wpSave").onclick = () => saveWeekConfig(false);
