@@ -796,6 +796,21 @@ test('visual audit: delivery search states for admin at 390x844', async ({ page 
     path: path.join(OUT, 'DELIVERY-ADMIN-PROMO-MODAL-BOTTOM-390x844.png'),
     animations: 'disabled'
   });
+  // Check inner table and header text, not just outer viewport (overflow-x:hidden
+  // used to conceal the clipped final column).
+  const bonusLayout = await promoModal.locator('.promo-bonus-table').evaluate(table => {
+    const parent = table.parentElement.getBoundingClientRect();
+    const rect = table.getBoundingClientRect();
+    return {
+      fits: rect.left >= parent.left - 1 && rect.right <= parent.right + 1,
+      headerFits: [...table.querySelectorAll('th')].every(cell => cell.scrollWidth <= cell.clientWidth + 1),
+      inputFits: [...table.querySelectorAll('input')].every(input => {
+        const bounds = input.getBoundingClientRect(), cell = input.closest('td').getBoundingClientRect();
+        return bounds.left >= cell.left - 1 && bounds.right <= cell.right + 1 && bounds.height >= 32;
+      })
+    };
+  });
+  expect(bonusLayout).toEqual({ fits: true, headerFits: true, inputFits: true });
   const promoRuntime = await page.evaluate(() => {
     const modal = document.getElementById('promoModal');
     const card = modal.querySelector('.modal-card');

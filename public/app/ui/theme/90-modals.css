@@ -430,6 +430,36 @@ label.chk{
 #promoModal .modal-card > h3 {
   padding-right: 42px;
 }
+#promoModal .promo-bonus-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+#promoModal .promo-bonus-table th,
+#promoModal .promo-bonus-table td {
+  padding: 3px 2px;
+  overflow-wrap: anywhere;
+}
+#promoModal .promo-bonus-table th:first-child {
+  width: 34%;
+  text-align: left;
+}
+#promoModal .promo-bonus-table th:nth-child(2) { width: 20%; }
+#promoModal .promo-bonus-table th:nth-child(3),
+#promoModal .promo-bonus-table th:nth-child(4) { width: 23%; }
+#promoModal .promo-bonus-table input[type="number"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 5px;
+}
+#promoModal .promo-bonus-table input[type="checkbox"] {
+  width: 32px;
+  height: 32px;
+  margin: 0;
+}
 #promoModal .promo-code-list {
   margin-top: 16px;
 }
