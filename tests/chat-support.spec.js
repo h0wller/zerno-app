@@ -495,6 +495,8 @@ for (const brand of ['coffee', 'delivery']) {
     await expect(page.locator('#chatMsgs')).toContainText('Запрос на подключение принят');
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('waiting');
     await expect(call).toHaveCount(0);
+    await expect(page.locator('#chatPanel .chName')).toHaveText('Поддержка · ' + (brand === 'delivery' ? 'доставка' : 'кофейня'));
+    await expect(page.locator('#chatSupportStatus')).toHaveText('Ожидаем сотрудника');
     await testInfo.attach(brand + '-handoff-waiting', { body: await page.screenshot(), contentType: 'image/png' });
 
     const botCount = await page.locator('#chatMsgs .msg.bot').count();
@@ -507,6 +509,8 @@ for (const brand of ['coffee', 'delivery']) {
     await page.clock.fastForward(8000);
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('human');
     await expect(page.locator('#chatFab')).toHaveClass(/live/);
+    await expect(page.locator('#chatPanel .chName')).toHaveText('Сотрудник · ' + (brand === 'delivery' ? 'доставка' : 'кофейня'));
+    await expect(page.locator('#chatSupportStatus')).toHaveText('Сотрудник подключён');
     await input.fill('Вопрос после подключения');
     await input.press('Enter');
     await expect(page.locator('#chatMsgs .msg.me', { hasText: 'Вопрос после подключения' })).toBeVisible();
@@ -518,10 +522,14 @@ for (const brand of ['coffee', 'delivery']) {
     await page.clock.fastForward(8000);
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('closed');
     await expect(page.locator('#chatFab')).not.toHaveClass(/live/);
+    await expect(page.locator('#chatPanel .chName')).toContainText('Ника');
+    await expect(page.locator('#chatSupportStatus')).toHaveText('Снова на связи');
     await input.fill(brand === 'delivery' ? 'самовывоз' : 'как копить штампы');
     await input.press('Enter');
     await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('bot');
     await expect(page.locator('#chatMsgs .msg.bot')).toHaveCount(botCount + 1);
+    await expect(page.locator('#chatSupportStatus')).toHaveText('Автоматический помощник');
+    await expect(page.locator('#chatPanel .chatHead')).not.toContainText('~1 мин');
     await testInfo.attach(brand + '-handoff-bot-restored', { body: await page.screenshot(), contentType: 'image/png' });
   });
 }
