@@ -397,7 +397,7 @@ function orderCard(o, includeDate = false) {
     : '⏰ ' + (o.slot === 'asap' ? 'как можно скорее' : esc(o.slot));
   var addrString = o.method === 'pickup'
     ? '🛍 Самовывоз, Советская 38А'
-    : '🚗 ' + esc(o.place) + ', ' + esc(o.addr);
+    : '🚗 ' + esc(o.place) + ', ' + esc(o.addr) + (o.address_truncated ? ' (адрес сокращён — уточните у клиента)' : '');
   var createdAt = new Date(o.created);
   var createdLabel = includeDate
     ? createdAt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Kaliningrad' }) + ' · ' + createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kaliningrad' })

@@ -8,7 +8,7 @@ import { logEv } from '../domain/helpers.js';
 import { nowISO, uid } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
 import { escapeTelegramHtml, telegramHtmlToPlainText, tgSend, TG_CHANNEL, APP_URL } from '../services/telegram.js';
-import { getStreetSuggestions, validateDeliveryAddress } from '../domain/address.js';
+import { getStreetSuggestions, validateDeliveryAddress, validateAddressLength, ADDRESS_LIMITS } from '../domain/address.js';
 import { canTransitionOrderStatus } from '../domain/order-status.js';
 import {
   DELIVERY_SCHEDULE,
@@ -82,6 +82,10 @@ function hashOrderRequest(body) {
 
 function orderFromRow(row) {
   const order = { ...row };
+  if (typeof order.addr === 'string' && order.addr.length > ADDRESS_LIMITS.addr) {
+    order.addr = order.addr.slice(0, ADDRESS_LIMITS.addr - 1) + '…';
+    order.address_truncated = true;
+  }
   delete order.client_order_id;
   delete order.request_hash;
   return {
@@ -311,6 +315,8 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     const z = DELIVERY.zones.find(z => z.places.includes(String(b.place || '').trim()));
     if (!z) return res.status(400).json({ error: 'Выберите населённый пункт из списка' });
 
+    const addressError = validateAddressLength(b);
+    if (addressError) return res.status(400).json({ error: addressError, code: 'ADDRESS_TOO_LONG' });
     const street = String(b.street || '').trim();
     const house = String(b.house || '').trim();
     const legacyAddr = String(b.addr || '').trim();
@@ -658,7 +664,7 @@ export function buildOrderStatusNotification(o, reviewState, base = APP_URL || W
   const msgHtml = isDone
     ? ('🏁 <b>Заказ #' + escapeTelegramHtml(o.no) + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
       (reviewQueued ? '\n\nОтдельно попросим оценить заказ в Telegram.' : '\nБудем рады вашему отзыву или новому заказу 👇'))
-    : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(o.addr) : ''));
+    : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(String(o.addr).slice(0, ADDRESS_LIMITS.addr)) : ''));
   return {
     notification: { title: isDone ? '' : ('🍕 Заказ #' + o.no), text: telegramHtmlToPlainText(msgHtml), html: msgHtml },
     keyboard: isDone ? doneKb : orderActionKb(o.no),

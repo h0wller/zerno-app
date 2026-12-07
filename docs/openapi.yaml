@@ -1040,9 +1040,9 @@ paths:
                   description: Необязательный ключ повтора в пределах пользователя; исключается из fingerprint.
                 method: { type: string, enum: [delivery, pickup], default: delivery }
                 place: { type: string, description: Населённый пункт доставки; для pickup не требуется }
-                street: { type: string, description: Новое поле адреса; используется вместе с house }
-                house: { type: string, description: Номер дома; используется вместе со street }
-                addr: { type: string, description: Legacy-поле адреса вместо street/house }
+                street: { type: string, maxLength: 120, description: Новое поле адреса; используется вместе с house }
+                house: { type: string, maxLength: 20, description: Номер дома; используется вместе со street }
+                addr: { type: string, maxLength: 500, description: Legacy-поле адреса вместо street/house }
                 slot: { type: string, default: asap, description: asap либо идентификатор интервала предзаказа }
                 pay: { type: string, enum: [cash, card], default: cash }
                 comment: { type: string, description: Сервер сохраняет не более 300 символов }
