@@ -90,6 +90,7 @@ test('SMS auth stays off by default, reports its state, and never becomes an imp
   const registrationSms = await post('/api/auth/request-reg-otp', {
     phone: '+7 900 000-02-01',
     name: 'SMS Disabled Guest',
+    consent: true,
     via: 'sms'
   });
   assert.equal(registrationSms.status, 503);
@@ -97,7 +98,8 @@ test('SMS auth stays off by default, reports its state, and never becomes an imp
 
   const telegramRegistration = await post('/api/auth/request-reg-otp', {
     phone: '+7 900 000-02-02',
-    name: 'Telegram Guest'
+    name: 'Telegram Guest',
+    consent: true
   });
   assert.equal(telegramRegistration.status, 200);
   assert.ok(telegramRegistration.json.tgUrl);

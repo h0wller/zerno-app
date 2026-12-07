@@ -160,6 +160,7 @@ test('registration OTP send cooldown survives an application restart', async () 
     const first = await api(fixture, '/api/auth/request-reg-otp', {
       name: 'OTP Cooldown Guest',
       phone,
+      consent: true,
       via: 'tg'
     });
     assert.equal(first.status, 200, JSON.stringify(first.json));
@@ -167,6 +168,7 @@ test('registration OTP send cooldown survives an application restart', async () 
     const immediateRetry = await api(fixture, '/api/auth/request-reg-otp', {
       name: 'OTP Cooldown Guest',
       phone,
+      consent: true,
       via: 'tg'
     });
     assert.equal(immediateRetry.status, 429);
@@ -177,6 +179,7 @@ test('registration OTP send cooldown survives an application restart', async () 
     const retryAfterRestart = await api(fixture, '/api/auth/request-reg-otp', {
       name: 'OTP Cooldown Guest',
       phone,
+      consent: true,
       via: 'tg'
     });
     assert.equal(retryAfterRestart.status, 429, JSON.stringify(retryAfterRestart.json));
