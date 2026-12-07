@@ -413,7 +413,7 @@ for (const brand of ['coffee', 'delivery']) {
     await expect.poll(() => calls).toBe(1);
     await expect(page.locator('#toasts')).toContainText('Не удалось подтвердить отправку');
     await expect(input).toHaveValue('Неотправленный вопрос');
-    await expect(page.locator('#chatMsgs .msg.me')).not.toContainText('Неотправленный вопрос');
+    await expect(page.locator('#chatMsgs .msg.me', { hasText: 'Неотправленный вопрос' })).toHaveCount(0);
     await testInfo.attach(brand + '-chat-rejected-send', { body: await page.screenshot(), contentType: 'image/png' });
   });
 

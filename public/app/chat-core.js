@@ -225,6 +225,7 @@
      2) когда гость написал непонятный боту текст (fallback)
      После подтверждённого нажатия кнопка пропадает до следующего такого вызова. */
   var callAllowed = false;
+  var pendingChatSends = new Set();
 
   /* An anonymous capability can send messages but cannot request staff escalation. */
   function canCallStaff() {
@@ -282,34 +283,38 @@
     };
   })(window.addMsg);
 
-  async function sendToChatApi(textVal, humanFlag, ctxVal) {
-    try {
-      await fetch(API_BASE + "/api/chat/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          key: window.chatKey(),
-          text: textVal,
-          human: humanFlag ? 1 : 0,
-          ctx: ctxVal,
-        }),
-      });
-    } catch (e) {
-      console.log("chat send err", e);
-    }
+  async function sendToChatApi(key, textVal, humanFlag, ctxVal) {
+    var response = await fetch(API_BASE + "/api/chat/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: key,
+        text: textVal,
+        human: humanFlag ? 1 : 0,
+        ctx: ctxVal,
+      }),
+    });
+    if (!response.ok) throw new Error("Chat send rejected");
+    var result = await response.json();
+    if (!result || result.ok !== true) throw new Error("Chat send not acknowledged");
   }
 
   /* ── mySend ── */
   async function mySend(q, confirmedHumanCall) {
+    q = String(q || "").trim();
+    if (!q) return;
     var inp = document.getElementById("chatInput");
-    if (inp) inp.value = "";
-    var msgs = document.getElementById("chatMsgs");
-    var hw = msgs && msgs.querySelector(".hintsWrap");
-    if (hw) hw.remove();
-
+    var draft = inp && inp.value;
     var curCtx = activeCtxNow();
     CS.setChatCtx(curCtx);
+    var key = window.chatKey();
+    var revision = Number(window.__authSessionRevision) || 0;
+    var attempt = JSON.stringify([key, revision]);
+    var isCurrent = function () {
+      return (Number(window.__authSessionRevision) || 0) === revision && window.chatKey() === key;
+    };
 
+    if (pendingChatSends.has(attempt)) return;
     if (confirmedHumanCall && !canCallStaff()) {
       callAllowed = false;
       window.addMsg("bot", "Чтобы подключить сотрудника, войдите в профиль. Анонимный чат доступен только для переписки с ботом.");
@@ -317,23 +322,40 @@
       return;
     }
 
+    pendingChatSends.add(attempt);
+    try {
+      await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+    } catch (e) {
+      if (isCurrent()) {
+        // A lost response is ambiguous: do not automatically retry or promise delivery.
+        window.toast("Не удалось подтвердить отправку. Проверьте историю чата перед повтором.", "⚠️");
+        if (confirmedHumanCall) callAllowed = canCallStaff();
+        showHints();
+      }
+      return;
+    } finally {
+      pendingChatSends.delete(attempt);
+    }
+    if (!isCurrent()) return;
+
+    if (inp && inp.value === draft && String(draft || "").trim() === q) inp.value = "";
+    var msgs = document.getElementById("chatMsgs");
+    var hw = msgs && msgs.querySelector(".hintsWrap");
+    if (hw) hw.remove();
+    window.addMsg("me", q);
+
     if (confirmedHumanCall) {
       callAllowed = false;
-      window.addMsg("me", q);
-      await sendToChatApi(q, 1, curCtx);
       window.addMsg(
         "bot",
         curCtx === "delivery"
-          ? "Зову диспетчера доставки 🍕 Он получит уведомление и ответит прямо сюда."
-          : "Зову сотрудника кофейни ☕ Он получит уведомление и ответит сюда."
+          ? "Запрос на подключение принят. Ответ диспетчера доставки появится здесь."
+          : "Запрос на подключение принят. Ответ сотрудника кофейни появится здесь."
       );
       if (typeof window.updateStaffBadge === "function") window.updateStaffBadge();
       showHints();
       return;
     }
-
-    window.addMsg("me", q);
-    await sendToChatApi(q, 0, curCtx);
 
     // Случай 1: Гость явно попросил текстом позвать сотрудника/оператора/диспетчера
     var isExplicitRequest = /позов|позови|сотрудн|человек|менедж|оператор|диспетчер|живой/i.test(
@@ -359,14 +381,16 @@
     // Ищем ответ в базе знаний
     var a = null;
     try {
-      a = await kbAnswer(q, CS.getChatCtx() || "coffee");
+      a = await kbAnswer(q, curCtx);
     } catch (e) {}
+    if (!isCurrent()) return;
     if (!a && typeof _br === "function") {
       try {
         a = await _br(q);
       } catch (e) {}
     }
 
+    if (!isCurrent()) return;
     // Случай 2: Гость написал белиберду (ответа в базе знаний нет)
     var isFallback = !a || /передаю человеку|Приняла!/i.test(a);
     if (isFallback) {
