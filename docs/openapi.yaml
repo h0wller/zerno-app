@@ -1444,7 +1444,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL), анонимных тредов (CHAT_ANONYMOUS_CAPACITY_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято }
+        '503': { description: 'Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL), анонимных тредов (CHAT_ANONYMOUS_CAPACITY_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:
