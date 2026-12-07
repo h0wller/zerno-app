@@ -142,6 +142,17 @@ CREATE TABLE IF NOT EXISTS fcm(
     }).immediate();
   }
 
+  if (!accessCols.includes('client_hash')) db.exec("ALTER TABLE chat_access ADD COLUMN client_hash TEXT NOT NULL DEFAULT ''");
+  const rateCols = db.prepare('PRAGMA table_info(chat_rate_limits)').all().map(c=>c.name);
+  if (!rateCols.includes('client_hash')) {
+    db.transaction(()=>{
+      db.exec("ALTER TABLE chat_rate_limits ADD COLUMN client_hash TEXT NOT NULL DEFAULT ''");
+      // The old opaque keys have no recoverable client identity; these are only
+      // minute-window counters, not conversation or customer data.
+      db.exec('DELETE FROM chat_rate_limits');
+    }).immediate();
+  }
+
   const tcols = db.prepare('PRAGMA table_info(customers)').all().map(c => c.name);
   if (tcols.length && !tcols.includes('tg')) db.exec('ALTER TABLE customers ADD COLUMN tg TEXT');
   if (tcols.length && !tcols.includes('pin')) db.exec("ALTER TABLE customers ADD COLUMN pin TEXT DEFAULT ''");
@@ -239,6 +250,8 @@ CREATE TABLE IF NOT EXISTS fcm(
     CREATE INDEX IF NOT EXISTS idx_chat_waiting_key ON chat(key) WHERE who='guest' AND human=1;
     CREATE INDEX IF NOT EXISTS idx_chat_meta_active_ctx ON chat_meta(ctx, closed);
     CREATE INDEX IF NOT EXISTS idx_chat_access_activity ON chat_access(last_activity_at);
+    CREATE INDEX IF NOT EXISTS idx_chat_access_client ON chat_access(client_hash);
+    CREATE INDEX IF NOT EXISTS idx_chat_rate_limits_client ON chat_rate_limits(client_hash);
     CREATE TABLE IF NOT EXISTS bonus_grants(cid TEXT, kind TEXT, ts TEXT, PRIMARY KEY(cid, kind));
   `);
 

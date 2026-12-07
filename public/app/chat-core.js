@@ -376,7 +376,7 @@
       } catch (e) {
         if (isCurrent()) {
           // A lost response is ambiguous: do not automatically retry or promise delivery.
-          var refused = ['CHAT_VERIFICATION_REQUIRED', 'CHAT_QUEUE_FULL', 'CHAT_ANONYMOUS_CAPACITY_FULL'].includes(e?.code);
+          var refused = ['CHAT_VERIFICATION_REQUIRED', 'CHAT_QUEUE_FULL', 'CHAT_ANONYMOUS_CAPACITY_FULL', 'CHAT_CLIENT_CAPACITY'].includes(e?.code);
           window.toast(refused ? e.message : "Не удалось подтвердить отправку. Проверьте историю чата перед повтором.", "⚠️");
           if (confirmedHumanCall) callAllowed = canCallStaff();
           showHints();

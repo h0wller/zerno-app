@@ -1,5 +1,6 @@
 /* server/routes/chat.js — module-08: чат гость ↔ стафф */
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import { Router } from 'express';
 import { db } from '../db/connection.js';
 import { authUser, chatGuard } from '../middleware/auth.js';
@@ -15,7 +16,9 @@ const chatRouter = Router();
 const MAX_KEY_LENGTH = 80;
 const MAX_MESSAGE_LENGTH = 2000;
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const RATE_LIMIT_RETENTION_MS = RATE_WINDOW_MS;
+const MAX_CLIENT_RATE_LIMIT_RECORDS = 256;
+const MAX_CLIENT_ANONYMOUS_THREADS = 50;
 const MAX_CHAT_RATE_LIMIT_RECORDS = 20_000;
 const MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND = 200;
 const STAFF_PUSH_COOLDOWN_MS = 30_000;
@@ -41,11 +44,26 @@ function parseGuestKey(value) {
   return null;
 }
 
+function chatClientHash(req) {
+  let ip = String(req.ip || req.socket?.remoteAddress || 'local').toLowerCase();
+  if (ip.startsWith('::ffff:') && isIP(ip.slice(7)) === 4) ip = ip.slice(7);
+  if (isIP(ip) === 6) {
+    // IPv6 privacy addresses rotate within the same /64; treat them as one client.
+    const normalized = new URL('http://[' + ip + ']/').hostname.slice(1,-1);
+    const [left,right] = normalized.split('::');
+    const before = left ? left.split(':') : [];
+    const after = right ? right.split(':') : [];
+    const groups = right === undefined ? before : [...before, ...Array(8-before.length-after.length).fill('0'), ...after];
+    ip = groups.slice(0,4).map(group=>Number.parseInt(group,16).toString(16)).join(':') + '::/64';
+  }
+  return digest('chat-client:v1:' + ip);
+}
+
 function consumeChatLimit(req, bucket, scope, identity, maxRequests, res) {
-  const ip = String(req.ip || req.socket?.remoteAddress || 'local');
+  const clientHash = chatClientHash(req);
   // Keep the key opaque: the bucket prefix separates bounded IP and thread cardinality
   // without persisting either the client address or the guest thread key.
-  const key = bucket + ':' + digest('chat-rate:v2:' + scope + ':' + ip + ':' + String(identity || '-'));
+  const key = bucket + ':' + digest('chat-rate:v3:' + scope + ':' + clientHash + ':' + String(identity || '-'));
   const now = Date.now();
 
   // Serialize cleanup, capacity checks, and counter changes. Concurrent requests must
@@ -71,16 +89,23 @@ function consumeChatLimit(req, bucket, scope, identity, maxRequests, res) {
     }
 
     if (!previous) {
+      // Only thread rows consume a client's cardinality quota. Keep its early IP
+      // barrier available even when it cannot allocate another thread counter.
+      if (bucket === 'thread' && db.prepare(
+        "SELECT 1 FROM chat_rate_limits WHERE client_hash=? AND key LIKE 'thread:%' LIMIT 1 OFFSET ?"
+      ).get(clientHash, MAX_CLIENT_RATE_LIMIT_RECORDS - 1)) {
+        return { kind: 'limited', retryAfter: 60 };
+      }
       const { count } = db.prepare('SELECT COUNT(*) AS count FROM chat_rate_limits').get();
       if (count >= MAX_CHAT_RATE_LIMIT_RECORDS) return { kind: 'full' };
     }
 
     db.prepare(`
-      INSERT INTO chat_rate_limits(key, requests, window_started_at) VALUES(?, 1, ?)
+      INSERT INTO chat_rate_limits(key, requests, window_started_at, client_hash) VALUES(?, 1, ?, ?)
       ON CONFLICT(key) DO UPDATE SET requests=1, window_started_at=excluded.window_started_at
-    `).run(key, now);
+    `).run(key, now, clientHash);
     return { kind: 'allowed' };
-  })();
+  }).immediate();
 
   if (result.kind === 'limited') {
     res.set('Retry-After', String(result.retryAfter));
@@ -118,18 +143,18 @@ function hasStaffInvolvement(key) {
 
 // Called only inside an immediate transaction. Never expire a thread with staff
 // involvement, including an archived human dialogue that resumed bot mode.
-function pruneExpiredAnonymous(key = null) {
+function pruneExpiredAnonymous(key = null, reclaim = false) {
   const cutoff = new Date(Date.now() - ANONYMOUS_RETENTION_MS).toISOString();
   const keySql = key === null ? '' : ' AND a.key=?';
-  const args = key === null ? [cutoff] : [cutoff, key];
+  const args = reclaim ? [] : key === null ? [cutoff] : [cutoff, key];
   const expired = db.prepare(`
     SELECT a.key FROM chat_access a
-    WHERE a.key LIKE 'anon-%' AND a.last_activity_at < ?${keySql}
+    WHERE a.key LIKE 'anon-%' ${reclaim ? '' : 'AND a.last_activity_at < ?' + keySql}
       AND NOT EXISTS (SELECT 1 FROM chat_meta m WHERE m.key=a.key
         AND (m.staff_ever=1 OR m.staff_in=1 OR m.closed=1))
       AND NOT EXISTS (SELECT 1 FROM chat c WHERE c.key=a.key
         AND (c.human=1 OR c.who IN ('staff','system')))
-    ORDER BY a.last_activity_at LIMIT 50
+    ORDER BY a.last_activity_at, a.key LIMIT ${reclaim ? 1 : 50}
   `).all(...args);
   for (const row of expired) {
     db.prepare('DELETE FROM chat WHERE key=?').run(row.key);
@@ -190,29 +215,42 @@ function authorizeGuestThread(req, res, key) {
 }
 
 function applyGuestWriteLimits(req, res, scope, authorized, max) {
-  if (authorized.needsClaim && !applyGuestIpRateLimit(req, res, 'claim', 10)) return false;
+  if (authorized.needsClaim) return applyGuestIpRateLimit(req, res, 'claim', 10);
   return applyGuestThreadRateLimit(req, res, scope, authorized.key, max);
 }
 
 // The claim and the first stored message are committed together.
-function admitAnonymousWrite(authorized) {
+function admitAnonymousWrite(authorized, req, res, scope, max) {
   if (authorized.kind !== 'anonymous') return null;
   const { key, tokenHash } = authorized;
   const stored = db.prepare('SELECT token_hash FROM chat_access WHERE key=?').get(key);
   if (stored) {
-    return safeHashEqual(stored.token_hash, tokenHash)
-      ? null : { status: 403, error: 'Нет доступа к этому чату' };
+    if (!safeHashEqual(stored.token_hash, tokenHash)) return { status: 403, error: 'Нет доступа к этому чату' };
+    if (authorized.needsClaim && !applyGuestThreadRateLimit(req,res,scope,key,max)) return { responseSent:true };
+    return null;
   }
   if (hasChatRows(key)) return { status: 403, error: 'Нет доступа к этому чату' };
   pruneExpiredAnonymous();
-  if (db.prepare("SELECT 1 FROM chat_access WHERE key LIKE 'anon-%' LIMIT 1 OFFSET ?")
-    .get(MAX_ANONYMOUS_THREADS - 1)) {
+  const clientHash = chatClientHash(req);
+  if (db.prepare("SELECT 1 FROM chat_access WHERE client_hash=? AND key LIKE 'anon-%' LIMIT 1 OFFSET ?")
+    .get(clientHash, MAX_CLIENT_ANONYMOUS_THREADS - 1)) {
+    return { status: 429, code: 'CHAT_CLIENT_CAPACITY',
+      error: 'Достигнут лимит новых анонимных чатов. Войдите в профиль или продолжите существующий чат.' };
+  }
+  const full = () => db.prepare("SELECT 1 FROM chat_access WHERE key LIKE 'anon-%' LIMIT 1 OFFSET ?")
+    .get(MAX_ANONYMOUS_THREADS - 1);
+  // No staff-related thread may be reclaimed even under capacity pressure.
+  if (full() && !pruneExpiredAnonymous(null,true)) {
     return { status: 503, code: 'CHAT_ANONYMOUS_CAPACITY_FULL',
       error: 'Анонимный чат временно недоступен. Войдите в профиль или попробуйте позже.' };
   }
+  if (full()) return { status:503, code:'CHAT_ANONYMOUS_CAPACITY_FULL', error:'Анонимный чат временно недоступен.' };
+  // Only an admitted fresh key receives a thread limiter row. If rejected,
+  // there is no new capability or message to retain.
+  if (authorized.needsClaim && !applyGuestThreadRateLimit(req,res,scope,key,max)) return { responseSent:true };
   const now = nowISO();
-  db.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at) VALUES(?,?,?,?)')
-    .run(key, tokenHash, now, now);
+  db.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at,client_hash) VALUES(?,?,?,?,?)')
+    .run(key, tokenHash, now, now, clientHash);
   return null;
 }
 
@@ -322,7 +360,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       `).get(authorized.ctx, MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND - 1);
       if (full) return null;
     }
-    const admission = admitAnonymousWrite(authorized);
+    const admission = admitAnonymousWrite(authorized,req,res,'send',10);
     if (admission) return admission;
     let messageText = text;
     if (human && before !== 'waiting' && before !== 'human') {
@@ -371,6 +409,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       code: 'CHAT_QUEUE_FULL'
     });
   }
+  if (accepted.responseSent) return;
   if (accepted.status) return respondWriteFailure(res, accepted);
   if (accepted.notify) {
     const roles = staffRolesForChatContext(authorized.ctx);
@@ -410,7 +449,7 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
     if (state === 'waiting' || state === 'human' || state === 'closed') {
       return { status: 409, error: state === 'closed' ? 'Чат закрыт' : 'Чат ведёт сотрудник', state };
     }
-    const admission = admitAnonymousWrite(authorized);
+    const admission = admitAnonymousWrite(authorized,req,res,'botlog',20);
     if (admission) return admission;
     // The local knowledge base runs in the browser. Its submitted text is
     // customer-authored evidence, never a trusted server/assistant identity.
@@ -424,6 +463,7 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
     touchAnonymousWrite(authorized);
     return { ok: true, messageId: Number(inserted.lastInsertRowid) };
   }).immediate();
+  if (accepted.responseSent) return;
   if (accepted.status) return respondWriteFailure(res, accepted);
   res.json(accepted);
 });
