@@ -423,14 +423,18 @@ test('employee activation verifies a pending guest and unlocks order creation', 
   const activation = await request('/staff/activate-guest', {
     method: 'POST',
     token: adminToken,
-    body: { id: guestId },
+    body: { id: guestId, pin:'7531' },
   });
   assert.equal(activation.status, 200, JSON.stringify(activation.json));
   assert.equal(db.prepare('SELECT verified FROM customers WHERE id=?').get(guestId).verified, 1);
 
+  const rejected = await request('/orders',{method:'POST',token:guestToken,body:orderBody('ord_staff_activated_guest_004',1)});
+  assert.equal(rejected.status,401);
+  const login = await request('/auth/login',{method:'POST',body:{phone:'+7 900 200-01-04',pin:'7531'}});
+  assert.equal(login.status,200,JSON.stringify(login.json));
   const order = await request('/orders', {
     method: 'POST',
-    token: guestToken,
+    token: login.json.token,
     body: orderBody('ord_staff_activated_guest_004', 1),
   });
   assert.equal(order.status, 200, JSON.stringify(order.json));

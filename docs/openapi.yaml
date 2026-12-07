@@ -659,7 +659,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Профиль активирован }
+        '200': { description: Профиль активирован; возвращает новый token и customer и needPin=true }
         '400':
           description: Некорректный формат кода
           content:
@@ -2048,12 +2048,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [id], properties: { id: { type: string } } }
+            schema: { type: object, required: [id, pin], properties: { id: { type: string }, pin: { type: string, pattern: '^[0-9]{4}$' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { $ref: '#/components/responses/InvalidJson' }
+        '400': { description: Новый PIN обязателен и должен отличаться от прежнего }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '200': { description: 'Операция выполнена успешно (ok: true); старые сессии отозваны' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Гость не найден }

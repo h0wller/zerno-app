@@ -690,6 +690,8 @@ test.describe('P0 cashier activation UI', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
+          token: 'p0-cashier-verified-token',
+          needPin: scenario.brand === 'coffee',
           customer: {
             id: 'p0-cashier-' + scenario.brand,
             name: 'P0 Cashier Guest',
@@ -773,6 +775,10 @@ test.describe('P0 cashier activation UI', () => {
   
         await page.locator('#actCode').fill('2468');
         await page.locator('#actBtn').click();
+        await expect(page.locator('#setPinModal')).toHaveClass(/show/);
+        await expect(page.locator('#setPinModal .msub')).toContainText('Прежний PIN сброшен');
+        expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBe('p0-cashier-verified-token');
+        await page.locator('#setPinClose').click();
         await expect(page.locator('#verifyNote .profile-loyalty-help')).toBeVisible();
         await expect(page.locator('#actCode')).toHaveCount(0);
         await expect(page.locator('#qrOpenProfile')).toBeVisible();

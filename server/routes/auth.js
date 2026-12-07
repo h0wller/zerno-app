@@ -364,12 +364,17 @@ authRouter.post('/api/auth/activate-guest', userGuard,(req, res) => {
     registerFail(req, 'act', req.user.id);
     return res.status(403).json({ error: 'Неверный код активации' });
   }
+  if (c.role !== 'guest') return res.status(403).json({error:'Активация доступна только гостям'});
+  const token = db.transaction(() => {
+    const current = db.prepare('SELECT actcode FROM customers WHERE id=?').get(c.id);
+    if (!current || current.actcode !== code || !verifyPendingGuestOwnership(db,c.id)) return null;
+    return issueToken(c.id);
+  }).immediate();
+  if (!token) return res.status(409).json({error:'Профиль уже активирован'});
   clearLock(req, 'act', req.user.id);
-  db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
   addHist(c.id, '✅ Профиль активирован на кассе', 'Кассир');
-  // Приветственный бонус — как и при активации сотрудником (/api/staff/activate-guest).
   grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(c.id)) });
+  res.json({token,needPin:true,customer:cust(db.prepare('SELECT * FROM customers WHERE id=?').get(c.id))});
 });
 
 authRouter.post('/api/auth/login', validate(LoginSchema), (req, res) => {
@@ -509,8 +514,20 @@ authRouter.post('/api/auth/activate', userGuard, validate(ActivateCodeSchema), (
 authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(String(req.body.id || ''));
   if (!c) return res.status(404).json({ error: 'Гость не найден' });
+  if (c.role !== 'guest') return res.status(403).json({error:'Активация доступна только гостям'});
   if (c.verified) return res.status(409).json({ error: 'Уже активирован' });
-  db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
+  const pin = String(req.body.pin || '').trim();
+  if (!/^\d{4}$/.test(pin)) return res.status(400).json({error:'Попросите гостя выбрать новый PIN из 4 цифр'});
+  const freshHash = hashPin(pin);
+  const activated = db.transaction(() => {
+    const current = db.prepare('SELECT pin FROM customers WHERE id=?').get(c.id);
+    if (!current || current.pin === freshHash) return 'same-pin';
+    if (!verifyPendingGuestOwnership(db,c.id)) return 'conflict';
+    db.prepare('UPDATE customers SET pin=? WHERE id=?').run(freshHash,c.id);
+    return 'ok';
+  }).immediate();
+  if (activated === 'same-pin') return res.status(400).json({error:'Новый PIN должен отличаться от прежнего'});
+  if (activated !== 'ok') return res.status(409).json({error:'Уже активирован'});
   addHist(c.id, '✅ Профиль активирован сотрудником', 'Сотрудник');
   grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
   logEv(req.user.name, `активировал гостя ${c.name}`);

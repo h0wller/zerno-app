@@ -636,9 +636,12 @@ renderOrders = (function (_ro) {
 
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-actg]'); if (!b) return;
-  try { 
-    await api('/staff/activate-guest', { method: 'POST', body: { id: b.dataset.actg } }); 
-    toast('Гость активирован', '✅'); 
+  const pin = window.prompt('Попросите гостя выбрать новый PIN из четырёх цифр. Прежние PIN и сессии будут сброшены.');
+  if (pin === null) return;
+  if (!/^\d{4}$/.test(pin.trim())) { toast('PIN — ровно 4 цифры', '⚠️'); return; }
+  try {
+    await api('/staff/activate-guest', { method: 'POST', body: { id: b.dataset.actg, pin:pin.trim() } });
+    toast('Гость активирован. Войдите с новым PIN.', '✅');
     window.loadPending(); 
   } catch (e2) { 
     toast(e2.message, '⚠️'); 

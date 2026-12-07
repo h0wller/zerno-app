@@ -23,7 +23,9 @@
       if (msub) {
         msub.innerHTML = mode === 'claim'
           ? 'Этот профиль создан до введения PIN.<br>Придумайте 4 цифры — это ваш ключ для входа.<br>Или запросите код в Telegram ниже.'
-          : 'Придумайте или смените PIN (4 цифры).<br>Понадобится, если Telegram будет недоступен.';
+          : mode === 'activation'
+            ? 'Профиль активирован. Прежний PIN сброшен.<br>Придумайте 4 цифры для следующего входа.'
+            : 'Придумайте или смените PIN (4 цифры).<br>Понадобится, если Telegram будет недоступен.';
       }
       var alt = document.getElementById('setPinOtp');
       if (alt) alt.style.display = mode === 'claim' ? '' : 'none';
@@ -54,7 +56,7 @@
       var pin = (document.getElementById('setPinInput') || {}).value.trim();
       if (!/^\d{4}$/.test(pin)) return toast('PIN — ровно 4 цифры', '🔐');
       try {
-        if (setPinCtx && setPinCtx.mode === 'claim') {
+        if (setPinCtx && ['claim','activation'].includes(setPinCtx.mode)) {
           var r = await api('/auth/setup-pin', {
             method: 'POST',
             body: { pin: pin }

@@ -266,8 +266,14 @@ test('cashier activation code verifies a pending profile and grants the welcome 
   ).get(pending.json.customer.id).count;
   assert.equal(grants(), 1);
 
+  assert.ok(activation.json.token);
+  assert.notEqual(activation.json.token,pending.json.token);
+  assert.equal(activation.json.needPin,true);
+  assert.equal((await fetch(base+'/api/me',{headers:{authorization:'Bearer '+pending.json.token}})).status,401);
+  assert.equal((await api('/api/auth/login',{phone,pin:'1357'})).status,409);
+  assert.equal((await api('/api/auth/setup-pin',{pin:'7531'},activation.json.token)).status,200);
   const deliveryResponse = await fetch(base + '/api/me/free-delivery', {
-    headers: { authorization: 'Bearer ' + pending.json.token }
+    headers: { authorization: 'Bearer ' + activation.json.token }
   });
   assert.equal(deliveryResponse.status, 200);
   const delivery = await deliveryResponse.json();
@@ -276,7 +282,7 @@ test('cashier activation code verifies a pending profile and grants the welcome 
   const duplicateActivation = await api(
     '/api/auth/activate-guest',
     { code: pendingRow.actcode },
-    pending.json.token
+    activation.json.token
   );
   assert.equal(duplicateActivation.status, 409);
   assert.equal(grants(), 1);
@@ -330,7 +336,7 @@ test('cashier activation does not invent a welcome gift when bonus_cfg disables 
     assert.equal(grants, 0);
 
     const deliveryResponse = await fetch(base + '/api/me/free-delivery', {
-      headers: { authorization: 'Bearer ' + pending.json.token }
+      headers: { authorization: 'Bearer ' + activation.json.token }
     });
     assert.equal(deliveryResponse.status, 200);
     assert.equal((await deliveryResponse.json()).code, null);

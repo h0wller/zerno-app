@@ -360,12 +360,14 @@ window.renderVerifyNote=function(){
     ab.disabled = true;
     ab.setAttribute('aria-busy', 'true');
     ab.textContent = 'Проверяем код…';
+    var revision = Number(window.__authSessionRevision) || 0;
     try{
       var r = await api('/auth/activate-guest',{method:'POST',body:{code:code}});
-      if(!r || !r.customer || !(r.customer.verified === true || r.customer.verified === 1 || Number(r.customer.verified) > 0)){
+      if((Number(window.__authSessionRevision) || 0) !== revision) return;
+      if(!r || typeof r.token !== 'string' || !r.token || !r.customer || !(r.customer.verified === true || r.customer.verified === 1 || Number(r.customer.verified) > 0)){
         throw new Error('Сервер не подтвердил активацию. Обновите профиль и проверьте статус.');
       }
-      if(typeof window.setUser === 'function') window.setUser(window.USER_TOKEN, r.customer);
+      if(typeof window.setUser === 'function') window.setUser(r.token, r.customer);
       else window.me = r.customer;
       if(typeof window.__profileMeReady === 'function') window.__profileMeReady();
       if(typeof window.renderAll === 'function') window.renderAll();
@@ -380,6 +382,7 @@ window.renderVerifyNote=function(){
         message += 'Покажите QR на карте кассиру для начисления штампа или получения подарка.';
         toast(message, '☕');
         if(typeof window.openPanel === 'function') window.openPanel();
+        if(r.needPin && typeof window.openSetPin === 'function') window.openSetPin('activation');
         return;
       }
 
@@ -401,6 +404,7 @@ window.renderVerifyNote=function(){
       }else{
         toast('Профиль активирован. Статус бесплатной первой доставки пока не удалось проверить; корзина перепроверит его при открытии.', '🍕');
       }
+      if(r.needPin && typeof window.openSetPin === 'function') window.openSetPin('activation');
     }catch(e){
       toast(e.message || 'Не удалось активировать профиль', '⚠️');
       ab.disabled = false;

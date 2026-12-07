@@ -90,9 +90,10 @@ const run=async()=>{
   const setB=await api('/admin/bonuses',{method:'PUT',token:a,body:{days:30,kinds:{install:{coffee:2,delivery:150}}}});
   check('бонусы: админ сохраняет',setB.status===200&&setB.j.kinds?.install?.coffee===2,JSON.stringify(setB.j));
   const gi=await register('Установщик','+7 900 000-00-05');
-  const ti=gi.j.token;
+  let ti=gi.j.token;
   const idI=(await api('/me',{token:ti})).j.customer.id;
-  await api('/staff/activate-guest',{method:'POST',token:c,body:{id:idI}});
+  await api('/staff/activate-guest',{method:'POST',token:c,body:{id:idI,pin:'7531'}});
+  ti=(await api('/auth/login',{method:'POST',body:{phone:'+7 900 000-00-05',pin:'7531'}})).j.token;
   const i1=await api('/bonus/install',{method:'POST',token:ti});
   check('установка: первый раз начислено',i1.j.granted===true&&!!i1.j.code,JSON.stringify(i1.j));
   const i2=await api('/bonus/install',{method:'POST',token:ti});
