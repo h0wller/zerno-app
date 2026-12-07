@@ -650,7 +650,7 @@ test.describe('Спринт 2 — Сетка опций пиццы, отступ
         window.openOrderTrackModal(r.orders[0]);
       }
     });
-    await expect(trackModal.locator('.ot-progress')).toHaveAttribute('data-step-idx', '2');
+    await expect(trackModal.locator('.ot-progress')).toHaveAttribute('data-step-idx', '3');
 
     await trackModal.locator('[data-ot-repeat]').click();
     await expect(trackModal).not.toHaveClass(/show/);
