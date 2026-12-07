@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 
 async function reservePort() {
@@ -42,7 +42,7 @@ async function waitForServer() {
   throw new Error(`Timed out waiting for test server:\\n${output}`);
 }
 
-async function api(method, route, { body, token, chatToken } = {}) {
+async function api(method, route, { body, token, chatToken, ip } = {}) {
   const response = await fetch(base + route, {
     method,
     headers: {
@@ -73,6 +73,7 @@ before(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'test',
+      TRUST_PROXY: '1',
       PORT: String(port),
       DB_PATH: dbPath,
       TELEGRAM_BOT_TOKEN: '',
@@ -761,15 +762,16 @@ test('anonymous admissions are paced, globally bounded, and expire only bot-only
       for(let i=0;i<1000-count;i++) claim.run(keyFor(100+i),'0'.repeat(64),now,now);
     })();
     const full=await send(keyFor(1500));
-    assert.equal(full.status,503,JSON.stringify(full.json));
-    assert.equal(full.json.code,'CHAT_ANONYMOUS_CAPACITY_FULL');
-    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(1500)).n,0);
+    assert.equal(full.status,200,JSON.stringify(full.json));
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(1500)).n,1);
+    assert.equal(inspect.prepare("SELECT COUNT(*) n FROM chat_access WHERE key LIKE 'anon-%'").get().n,1000);
+    for (const i of [2,3,4]) assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat_access WHERE key=?').get(keyFor(i)).n,1);
     // Existing owners retain access and per-thread history remains bounded.
     inspect.transaction(()=>{
-      for(let i=0;i<105;i++) msg.run(keyFor(10),'guest','Fixture',now,0);
+      for(let i=0;i<105;i++) msg.run(keyFor(1500),'guest','Fixture',now,0);
     })();
-    assert.equal((await send(keyFor(10))).status,200);
-    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat WHERE key=?').get(keyFor(10)).n,100);
+    assert.equal((await send(keyFor(1500))).status,200);
+    assert.equal(inspect.prepare('SELECT COUNT(*) n FROM chat WHERE key=?').get(keyFor(1500)).n,100);
   } finally {
     for(const table of ['chat','chat_meta','chat_access']) inspect.prepare('DELETE FROM '+table+' WHERE key LIKE ?').run(prefix+'%');
     inspect.prepare('DELETE FROM chat_rate_limits').run();
@@ -796,5 +798,39 @@ test('expired anonymous history is not disclosed to a new claimant or its previo
   } finally {
     for(const table of ['chat','chat_meta','chat_access']) inspect.prepare('DELETE FROM '+table+' WHERE key=?').run(key);
     inspect.close();
+  }
+});
+
+test('one client cannot exhaust anonymous claims or limiter storage belonging to another client', async () => {
+  const db = new Database(dbPath);
+  const ipA = '192.0.2.10', ipB = '192.0.2.11';
+  const clientHash = createHash('sha256').update('chat-client:v1:'+ipA).digest('hex');
+  const prefix = 'anon-'+'a'.repeat(60);
+  const keyFor = i => prefix+i.toString(16).padStart(4,'0')+':d';
+  const now = new Date().toISOString();
+  const token = randomBytes(32).toString('hex');
+  const send = (ip,key) => api('POST','/api/chat/send',{ip,chatToken:token,body:{key,text:'Question',ctx:'delivery'}});
+  try {
+    db.prepare('DELETE FROM chat_rate_limits').run();
+    const claim=db.prepare('INSERT INTO chat_access(key,token_hash,created_at,last_activity_at,client_hash) VALUES(?,?,?,?,?)');
+    db.transaction(()=>{for(let i=0;i<50;i++) claim.run(keyFor(i),'0'.repeat(64),now,now,clientHash);})();
+    const denied=await send(ipA,keyFor(100));
+    assert.equal(denied.status,429);
+    assert.equal(denied.json.code,'CHAT_CLIENT_CAPACITY');
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM chat_rate_limits WHERE key LIKE 'thread:%'").get().n,0);
+    assert.equal((await send(ipB,keyFor(101))).status,200);
+    db.prepare('DELETE FROM chat_rate_limits').run();
+    const insert=db.prepare('INSERT INTO chat_rate_limits(key,requests,window_started_at,client_hash) VALUES(?,1,?,?)');
+    db.transaction(()=>{for(let i=0;i<256;i++) insert.run('thread:fixture-'+i,Date.now(),clientHash);})();
+    const owner=await register('Limiter isolated account',90);
+    const sendOwner=ip=>api('POST','/api/chat/send',{ip,token:owner.token,body:{key:owner.customer.id+':d',text:'Question',ctx:'delivery'}});
+    assert.equal((await sendOwner(ipA)).status,429);
+    assert.equal((await sendOwner(ipB)).status,200);
+    db.prepare('UPDATE chat_rate_limits SET window_started_at=? WHERE client_hash=?').run(Date.now()-61000,clientHash);
+    assert.equal((await sendOwner(ipA)).status,200);
+  } finally {
+    for(const table of ['chat','chat_meta','chat_access']) db.prepare('DELETE FROM '+table+' WHERE key LIKE ?').run(prefix+'%');
+    db.prepare('DELETE FROM chat_rate_limits').run();
+    db.close();
   }
 });
