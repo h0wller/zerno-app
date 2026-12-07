@@ -125,27 +125,31 @@
   })();
 
   /* ── setBotName ── */
-  window.setBotName = function () {
-    var head =
-      document.querySelector("#chatPanel .chatHead") ||
-      document.getElementById("chatPanel");
-    var name = CS.getSupportPending()
-      ? "Ника · поддержка"
-      : CS.getChatCtx() === "delivery"
-        ? "Ника · 🍕 доставка"
-        : "Ника · ☕ кофейня";
+  window.setBotName = function (stateOverride) {
+    var head = document.querySelector("#chatPanel .chatHead");
+    var ctx = activeCtxNow();
+    var pending = CS.getSupportPending();
+    var state = typeof stateOverride === "string" ? stateOverride
+      : (typeof window.getChatSupportState === "function" ? window.getChatSupportState() : "bot");
+    var delivery = ctx === "delivery";
+    var name = pending ? "Ника · поддержка" : delivery ? "Ника · 🍕 доставка" : "Ника · ☕ кофейня";
+    var status = pending ? "Выберите заведение" : "Автоматические ответы";
+    if (!pending && state === "waiting") {
+      status = "Ожидаем сотрудника";
+    } else if (!pending && state === "human") {
+      name = delivery ? "Диспетчер · доставка" : "Сотрудник · кофейня";
+      status = "Сотрудник подключился";
+    } else if (!pending && state === "closed") {
+      status = "Обращение закрыто · Ника на связи";
+    }
     if (head) {
-      var nodes = head.querySelectorAll("div,span,b");
-      for (var i = 0; i < nodes.length; i++) {
-        var el = nodes[i];
-        if (el.children.length === 0 && /Ника/.test(el.textContent || "")) {
-          el.textContent = name;
-          break;
-        }
-      }
+      var title = head.querySelector(".chName");
+      var subtitle = head.querySelector("#chatHeadStatus");
+      if (title && title.textContent !== name) title.textContent = name;
+      if (subtitle && subtitle.textContent !== status) subtitle.textContent = status;
     }
     var b = document.getElementById("ctxSwitch");
-    if (b) b.textContent = (CS.getChatCtx() === "delivery" ? "🍕" : "") + " ▾";
+    if (b) b.textContent = (delivery ? "🍕" : "") + " ▾";
   };
 
   /* ── dinfoP: кэширование /api/delivery/info ── */

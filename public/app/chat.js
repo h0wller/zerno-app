@@ -36,6 +36,7 @@ var scThreadClosed = false;
       $('#chatMsgs').innerHTML = "";
       if (!first) $('#chatInput').value = "";
       $('#chatFab').classList.toggle('live', false);
+      if (typeof window.setBotName === 'function') window.setBotName('bot');
       const hints = $('#chatHintsBar');
       if (hints) hints.innerHTML = "";
       const badge = $('#chatBadge');
@@ -54,6 +55,7 @@ var scThreadClosed = false;
     supportSnapshot = { scope, state };
     window.staffIn = state === 'human';
     $('#chatFab').classList.toggle('live', window.staffIn);
+    if (changed && typeof window.setBotName === 'function') window.setBotName(state);
     if (changed && typeof window.refreshChatHints === 'function') window.refreshChatHints();
   }
 
