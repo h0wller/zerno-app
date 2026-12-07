@@ -1065,13 +1065,13 @@ test.describe('exact Telegram order routes', () => {
   const guest = { id: 'profile-link-test', name: 'Тестовый гость', phone: '+7 900 000-00-01', role: 'guest', verified: 1, cups: 0, stamps: 0, free: 0, history: [] };
   const latest = { ...orderFixture, id: 'newest', no: 123, status: 'way' };
   const older = { ...orderFixture, id: 'old-order', no: 12, status: 'done' };
-  async function prepareLink(page, customer, url, loggedIn = true) {
-    await page.addInitScript(active => {
+  async function prepareLink(page, customer, url, loggedIn = true, token = 'order-link-token') {
+    await page.addInitScript(({ active, sessionToken }) => {
       localStorage.setItem('zt_onb', '1');
       localStorage.setItem('zt_inst_hide', '1');
       sessionStorage.setItem('splashDone', '1');
-      if (active) localStorage.setItem('zt_user', 'order-link-token');
-    }, loggedIn);
+      if (active) localStorage.setItem('zt_user', sessionToken);
+    }, { active: loggedIn, sessionToken: token });
     await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
     await page.route('**/api/orders/mine**', route => {
       const no = new URL(route.request().url()).searchParams.get('no');
@@ -1102,7 +1102,10 @@ test.describe('exact Telegram order routes', () => {
   });
   test('staff order link opens dispatch mode for an authorized dispatcher', async ({ page }) => {
     await page.route('**/api/orders', route => route.fulfill({ json: { orders: [] } }));
-    await prepareLink(page, { ...guest, role: 'dispatch' }, '/?brand=delivery&tab=staff_orders');
+    const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'Deep link dispatcher' } });
+    expect(seeded.ok()).toBe(true);
+    const staff = await seeded.json();
+    await prepareLink(page, staff.customer, '/?brand=delivery&tab=staff_orders', true, staff.token);
     await expect.poll(() => page.evaluate(() => window.mode)).toBe('orders');
     await expect(page.locator('#ordersView')).toBeVisible();
   });

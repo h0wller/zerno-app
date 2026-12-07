@@ -420,6 +420,12 @@ test('delivery tracker distinguishes every actual status at mobile and landscape
 });
 
 test('terminal order tracker clears private content on account change', async ({ page }) => {
+  // Synthetic session identity is the subject of this test, not server auth.
+  await page.route('**/api/orders/mine**', route => route.fulfill({ json: { orders: [] } }));
+  await page.route('**/api/me', route => route.fulfill({ json: { customer: {
+    id: 'track-a', role: 'guest', name: 'A', verified: 1
+  } } }));
+  await page.route('**/api/chat/thread**', route => route.fulfill({ json: { msgs: [] } }));
   await openDeliveryApp(page);
   await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function' && typeof window.setUser === 'function');
   await page.evaluate(() => {
@@ -453,7 +459,9 @@ test('live status update preserves the focused action within the tracker', async
 
 test('real guest checkout, dispatcher support, fulfillment and customer history share one order', async ({ page, browser }, testInfo) => {
   test.setTimeout(120000);
-  const phone = '+79' + String(Math.floor(100000000 + Math.random() * 900000000));
+  const digits = '9' + String(Math.floor(100000000 + Math.random() * 900000000));
+  const phone = '+7 ' + digits.slice(0, 3) + ' ' + digits.slice(3, 6) + '-' +
+    digits.slice(6, 8) + '-' + digits.slice(8, 10);
   const otp = await page.request.post('/__test/otp', {
     data: { key: 'reg:' + phone, code: '2468', expiresInMs: 300000 }
   });
@@ -461,8 +469,9 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
   const registration = await page.request.post('/api/auth/register', {
     data: { name: 'Lifecycle guest', phone, pin: '1234', consent: true, code: '2468' }
   });
-  expect(registration.ok()).toBe(true);
-  const guest = await registration.json();
+  const registrationText = await registration.text();
+  expect(registration.status(), registrationText).toBe(200);
+  const guest = JSON.parse(registrationText);
   expect(guest.customer.verified).toBe(1);
 
   const staffResponse = await page.request.post('/__test/staff-session', {
@@ -494,9 +503,11 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
     await page.waitForFunction(id => window.me?.id === id && window.DMENU?.some(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0)), guest.customer.id);
     // Seed the cart through its production owner using an actual server menu item.
     await page.evaluate(() => {
-      const product = window.DMENU.find(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0) && p.on !== 0);
+      const product = window.DMENU.filter(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0) && p.on !== 0)
+        .sort((a, b) => Math.max(...b.opts.map(o => Number(o.p) || 0)) - Math.max(...a.opts.map(o => Number(o.p) || 0)))[0];
       if (!product) throw new Error('No available variant in delivery catalog');
-      const oi = product.opts.findIndex(o => Number(o.p) > 0);
+      const oi = product.opts.reduce((best, option, index) =>
+        Number(option.p) > Number(product.opts[best].p) ? index : best, 0);
       const option = product.opts[oi];
       window.replaceCartItems([]);
       for (let i = 0; i < 3; i++) window.addDeliveryCartItem(product, { optionIndex: oi, option, price: Number(option.p) });
@@ -518,8 +529,9 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
       new URL(response.url()).pathname === '/api/orders' && response.request().method() === 'POST');
     await page.locator('#checkoutBtn').click();
     const created = await checkout;
-    expect(created.ok()).toBe(true);
-    const { order } = await created.json();
+    const checkoutText = await created.text();
+    expect(created.ok(), checkoutText).toBe(true);
+    const { order } = JSON.parse(checkoutText);
     expect(order.status).toBe('new');
     const tracker = page.locator('#orderTrackModal');
     await expect(tracker.locator('.ot-title')).toContainText('#' + order.no);
