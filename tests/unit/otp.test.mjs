@@ -6,9 +6,9 @@ beforeEach(() => otpStore.clear());
 
 test('OTP store refuses new entries without evicting live challenges', () => {
   const expires = Date.now() + 60_000;
-  for (let i = 0; i < 5000; i += 1) {
-    otpStore.set('entry:' + i, { expires });
-  }
+  for (let i = 0; i < 1500; i++) otpStore.set('entry:' + i, { expires });
+  for (let i = 0; i < 2000; i++) otpStore.set('reg:' + i, { expires });
+  for (let i = 0; i < 1500; i++) otpStore.set('tgactivate:' + i, { expires });
 
   assert.throws(() => otpStore.set('entry:newest', { expires }), RangeError);
   assert.equal(otpStore.trySetMany([['entry:0',{expires,code:'9999'}],['entry:newest',{expires}]]),false);
@@ -61,4 +61,12 @@ test('consumeOtp supports confirmed Telegram contact sessions', () => {
   assert.equal(otpStore.trySetMany([['keep',{expires,code:'9999'}],['large',{expires,returnUrl:'x'.repeat(8192)}]]),false);
   assert.equal(otpStore.get('keep').code,'1234');
   assert.equal(otpStore.has('large'),false);
+});
+
+test('registration cannot consume activation or login capacity', () => {
+  const expires=Date.now()+60000;
+  for(let i=0;i<2000;i++) otpStore.set('regtg:'+i,{expires});
+  assert.equal(otpStore.trySetMany([['regtg:full',{expires}]]),false);
+  assert.equal(otpStore.trySetMany([['tgactivate:legitimate',{expires}],['login:legitimate',{expires}]]),true);
+  assert.equal(otpStore.has('regtg:0'),true);
 });

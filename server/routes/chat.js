@@ -1,6 +1,6 @@
 /* server/routes/chat.js — module-08: чат гость ↔ стафф */
 import crypto from 'node:crypto';
-import { isIP } from 'node:net';
+import { clientNetwork } from '../utils/client-network.js';
 import { Router } from 'express';
 import { db } from '../db/connection.js';
 import { authUser, chatGuard } from '../middleware/auth.js';
@@ -45,18 +45,7 @@ function parseGuestKey(value) {
 }
 
 function chatClientHash(req) {
-  let ip = String(req.ip || req.socket?.remoteAddress || 'local').toLowerCase();
-  if (ip.startsWith('::ffff:') && isIP(ip.slice(7)) === 4) ip = ip.slice(7);
-  if (isIP(ip) === 6) {
-    // IPv6 privacy addresses rotate within the same /64; treat them as one client.
-    const normalized = new URL('http://[' + ip + ']/').hostname.slice(1,-1);
-    const [left,right] = normalized.split('::');
-    const before = left ? left.split(':') : [];
-    const after = right ? right.split(':') : [];
-    const groups = right === undefined ? before : [...before, ...Array(8-before.length-after.length).fill('0'), ...after];
-    ip = groups.slice(0,4).map(group=>Number.parseInt(group,16).toString(16)).join(':') + '::/64';
-  }
-  return digest('chat-client:v1:' + ip);
+  return digest('chat-client:v1:' + clientNetwork(req));
 }
 
 function consumeChatLimit(req, bucket, scope, identity, maxRequests, res) {

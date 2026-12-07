@@ -1,4 +1,11 @@
 const MAX_OTP_ENTRIES = 5000;
+const FLOW_CAPACITY = Object.freeze({ registration: 2000, activation: 1500, login: 1500 });
+
+function flowOf(key) {
+  if (/^(reg:|regtg:|regchat:|regpoll:)/.test(key)) return 'registration';
+  if (/^tgactivate(?:-chat)?:/.test(key)) return 'activation';
+  return 'login';
+}
 const MAX_OTP_ENTRY_BYTES = 8192;
 const SWEEP_INTERVAL_MS = 10 * 1000;
 
@@ -44,7 +51,14 @@ class ExpiringOtpStore extends Map {
     const now = Date.now();
     this.prune(now);
     const distinct = new Set(keys);
-    const fits = () => this.size + [...distinct].filter(key => !super.has(key)).length <= MAX_OTP_ENTRIES;
+    const fits = () => {
+      const added = [...distinct].filter(key => !super.has(key));
+      if (this.size + added.length > MAX_OTP_ENTRIES) return false;
+      const counts = { registration:0, activation:0, login:0 };
+      for (const key of added) counts[flowOf(key)]++;
+      for (const key of super.keys()) counts[flowOf(key)]++;
+      return Object.keys(FLOW_CAPACITY).every(flow => counts[flow] <= FLOW_CAPACITY[flow]);
+    };
     if (fits()) return true;
     this.prune(now, true);
     return fits();

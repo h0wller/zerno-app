@@ -1,3 +1,4 @@
+import { clientNetwork } from './client-network.js';
 import crypto from 'node:crypto';
 import { db } from '../db/connection.js';
 import { ensureAuthSecuritySchema } from '../db/schema.js';
@@ -153,26 +154,19 @@ export function clearAuthRateLimits() {
 }
 
 
-// Separate per-client and service-wide attempt budgets for each OTP flow.
-// Reserve before any external send or allocation, including failed deliveries.
+// Each network has an independent attempt budget per flow. A saturated
+// registration budget must never consume the login/activation budget.
 export function reserveOtpClientAttempt(req, flow, now = Date.now()) {
   const windowMs = 10 * 60 * 1000;
-  const ip = String(req?.ip || req?.socket?.remoteAddress || 'local');
   const scope = 'otp-attempt:' + flow;
-  const clientKey = phoneHash('client:' + ip);
-  const globalKey = phoneHash('global');
+  const clientKey = phoneHash('client:' + clientNetwork(req));
   return db.transaction(() => {
-    const rules = [[clientKey, 30], [globalKey, 500]];
-    const updates = [];
-    for (const [key, max] of rules) {
-      const row = getStatements().getOtpSendLimit.get(scope, key);
-      const active = row && now < row.window_ends;
-      const sent = active ? row.sent : 0;
-      if (sent >= max) return false;
-      updates.push([scope, key, sent + 1, now, active ? row.window_ends : now + windowMs]);
-    }
-    for (const args of updates) getStatements().upsertOtpSendLimit.run(...args);
     db.prepare('DELETE FROM auth_otp_send_limits WHERE flow=? AND window_ends<=?').run(scope,now);
+    const row = getStatements().getOtpSendLimit.get(scope,clientKey);
+    const active = row && now < row.window_ends;
+    const sent = active ? row.sent : 0;
+    if (sent >= 30) return false;
+    getStatements().upsertOtpSendLimit.run(scope,clientKey,sent+1,now,active ? row.window_ends : now+windowMs);
     return true;
   }).immediate();
 }
