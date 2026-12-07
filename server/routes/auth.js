@@ -3,7 +3,7 @@ import { validateTgInitData, isTgAuthFresh } from '../utils/tg-auth.js';
 import crypto from 'crypto';
 import { db } from '../db/connection.js';
 import { cust, addHist, logEv, issueToken } from '../domain/helpers.js';
-import { createCustomer } from '../domain/customers.js';
+import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { linkTelegram } from '../domain/telegram-link.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
@@ -383,7 +383,8 @@ authRouter.post('/api/auth/login', validate(LoginSchema), (req, res) => {
     clearLock(req, 'login', p);
     clearLock(req, 'otp-send', p);
     if (!c.verified) {
-      db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
+      if (c.role === 'guest') verifyPendingGuestOwnership(db,c.id);
+      else db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
       addHist(c.id, 'Подтверждение номера по одноразовому коду', 'Система');
       grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
     }

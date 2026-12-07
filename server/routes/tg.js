@@ -10,7 +10,7 @@ import { grantBonusDetailed, findFreeDeliveryCode, QR_SOURCE } from '../domain/b
 import { formatWelcomeBonusMessage } from '../domain/welcome-bonus-message.js';
 import { formatTelegramBenefitsMessage } from '../domain/telegram-benefits-message.js';
 import { cust, addHist } from '../domain/helpers.js';
-import { createCustomer } from '../domain/customers.js';
+import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { linkTelegram, findUniqueTelegramCustomer } from '../domain/telegram-link.js';
 import { nowISO } from '../utils/id-time.js';
 import { botIntent } from '../utils/bot-nlu.js';
@@ -477,16 +477,18 @@ export function createTgRouter({ appKb }) {
           return;
         }
 
-        const linked = linkTelegram(db, targetCust.id, chatId);
+        const linked = db.transaction(() => {
+          const result = linkTelegram(db,targetCust.id,chatId);
+          const activated = result.ok ? verifyPendingGuestOwnership(db,targetCust.id) : 0;
+          return {...result,activated};
+        }).immediate();
         if (!linked.ok) {
           otpStore.delete('tgactivate-chat:' + chatId);
           await tgSend(chatId, 'Этот Telegram уже привязан к другому профилю или профиль связан с другим Telegram. Обратитесь к кассиру.');
           return;
         }
 
-        const activationResult = db.prepare(
-          'UPDATE customers SET verified=1, actcode=NULL WHERE id=? AND verified=0'
-        ).run(targetCust.id);
+        const activationResult = {changes:linked.activated};
         let bonusOutcome = { status: 'unknown' };
         if (activationResult.changes > 0) {
           // Preserve the existing activation eligibility rules; suppress the standalone push
@@ -517,7 +519,7 @@ export function createTgRouter({ appKb }) {
           activationSummary + '\n\n' + benefitDetails,
           { remove_keyboard: true }
         );
-        await tgSend(chatId, 'Вернитесь в приложение — вы вернётесь в свой профиль:', {
+        await tgSend(chatId, 'Вернитесь в приложение и войдите по коду из Telegram. Прежний PIN и сеансы ожидающего профиля сброшены для защиты вашего аккаунта.', {
           inline_keyboard: [[
             { text: 'Вернуться в приложение', url: challenge.returnUrl }
           ]]
@@ -536,13 +538,8 @@ export function createTgRouter({ appKb }) {
           if (targetCust) {
             const linked = db.transaction(() => {
               const result = linkTelegram(db,targetCust.id,String(chatId));
-              if (result.ok && !targetCust.verified && targetCust.role === 'guest') {
-                // A pending profile may have been created by someone else. The
-                // contact owner must set their own PIN after proving fresh login.
-                db.prepare("UPDATE customers SET pin='', actcode=NULL WHERE id=?").run(targetCust.id);
-                db.prepare("DELETE FROM tokens WHERE ref=? AND kind='user'").run(targetCust.id);
-              }
-              if (result.ok) db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(targetCust.id);
+              if (result.ok && targetCust.role === 'guest') verifyPendingGuestOwnership(db,targetCust.id);
+              else if (result.ok) db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(targetCust.id);
               return result;
             }).immediate();
             if (!linked.ok) {

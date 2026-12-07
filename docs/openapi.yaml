@@ -585,7 +585,7 @@ paths:
     post:
       tags: [Auth]
       summary: Вход по телефону и PIN либо OTP из Telegram (SMS — только при явном включении)
-      description: Успешный OTP подтверждает номер телефона и переводит pending-профиль в verified; вход по PIN сам по себе не меняет статус подтверждения.
+      description: Успешный OTP подтверждает номер телефона и переводит pending-профиль в verified; при первой активации гостя старые PIN, токены и push-подписки отзываются. Вход по PIN сам по себе не меняет статус подтверждения.
       requestBody:
         required: true
         content:

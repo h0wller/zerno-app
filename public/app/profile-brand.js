@@ -312,7 +312,7 @@ window.renderVerifyNote=function(){
         if (requestId !== telegramActivationState.requestId) return;
         setTelegramActivationState(
           'waiting',
-          'Откройте бота и поделитесь своим номером.',
+          'Поделитесь своим номером в боте. После подтверждения войдите заново по коду из Telegram; прежний PIN будет сброшен.',
           navigation && navigation.blocked ? navigation.url : ''
         );
         var waitMs = Math.max(0, telegramActivationState.expiresAt - Date.now());
