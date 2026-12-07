@@ -123,6 +123,7 @@
         syncBonusSave();
         weekRevision++;
         weekReady = false;
+        setWeekStatus('');
         syncWeekControls();
         $("#promoModal").classList.remove("show");
         syncOverlay();
@@ -186,6 +187,19 @@
       };
 
       let weekRevision = 0, weekReady = false, weekSaving = false;
+      let weekSavingTarget = false;
+      function setWeekStatus(message, pizzaMonth) {
+        for (const [id, monthly] of [['#wpStatus', false], ['#pmStatus', true]]) {
+          const node = $(id);
+          if (!node) continue;
+          const value = pizzaMonth === undefined || pizzaMonth === monthly ? message : '';
+          node.textContent = value;
+          node.hidden = !value;
+        }
+      }
+      function weekSuccessText(pizzaMonth) {
+        return pizzaMonth ? 'Пицца месяца сохранена' : 'Пятничный подарок сохранён';
+      }
       function weekIntent() {
         try { return window.adminIntent.read('week-promo'); }
         catch (error) { toast(error.message, '⚠️'); return null; }
@@ -200,11 +214,16 @@
         $("#pmSave").textContent = monthly ? 'Повторить сохранение пиццы' : 'Сохранить пиццу месяца';
       }
       syncWeekControls();
-      async function loadWeekPromo() {
-        if (weekSaving || window.me?.role !== 'admin') return;
+      async function loadWeekPromo(confirmedTarget) {
+        if (window.me?.role !== 'admin') return;
+        if (weekSaving) {
+          setWeekStatus('Сохраняем…', weekSavingTarget);
+          return;
+        }
         const revision = ++weekRevision, session = promoSession();
         const isCurrent = () => revision === weekRevision && session === promoSession();
         weekReady = false;
+        setWeekStatus('');
         syncWeekControls();
         try {
           const d = await api('/admin/weekpromo', { headers: {} });
@@ -225,8 +244,13 @@
           $("#pmOn").checked = !!month.on;
           $("#wpPush").checked = !!(pending && Object.hasOwn(pending, 'text') && pending.push);
           weekReady = true;
+          if (pending) {
+            setWeekStatus('Повторите исходную операцию без изменений.', Object.hasOwn(pending, 'pmName'));
+          } else if (typeof confirmedTarget === 'boolean') {
+            setWeekStatus(weekSuccessText(confirmedTarget), confirmedTarget);
+          }
         } catch (e) {
-          if (isCurrent()) toast('Не удалось загрузить акции: ' + e.message, '⚠️');
+          if (isCurrent()) setWeekStatus('Не удалось загрузить акции: ' + e.message);
         } finally {
           if (isCurrent()) syncWeekControls();
         }
@@ -236,6 +260,9 @@
         const revision = weekRevision, session = promoSession();
         const isCurrent = () => revision === weekRevision && session === promoSession();
         weekSaving = true;
+        weekSavingTarget = pizzaMonth;
+        let confirmed = false;
+        setWeekStatus('Сохраняем…', pizzaMonth);
         syncWeekControls();
         try {
           const body = pizzaMonth ? {
@@ -248,22 +275,23 @@
             push: $("#wpPush").checked,
           };
           await window.adminIntent.send('week-promo', '/admin/weekpromo', 'PUT', body);
+          confirmed = true;
           if (!isCurrent()) return;
           if (!pizzaMonth) $("#wpPush").checked = false;
-          toast(pizzaMonth ? 'Пицца месяца сохранена' : 'Пятничный подарок сохранён', '🍕');
+          setWeekStatus(weekSuccessText(pizzaMonth), pizzaMonth);
           loadDelivery();
         } catch (e) {
           if (isCurrent()) {
             weekReady = false;
             $("#wpPush").checked = false;
-            toast(e.message + ' · откройте акции заново для сверки и повтора', '⚠️');
+            setWeekStatus(e.message + ' · откройте акции заново для сверки и повтора', pizzaMonth);
           }
         } finally {
           weekSaving = false;
           syncWeekControls();
           // Reconcile the reopened form once the outstanding write has settled.
           if (!isCurrent() && window.me?.role === 'admin' && $('#promoModal').classList.contains('show')) {
-            void loadWeekPromo();
+            void loadWeekPromo(confirmed && session === promoSession() ? pizzaMonth : undefined);
           }
         }
       }
