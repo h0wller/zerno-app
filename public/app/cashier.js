@@ -332,7 +332,9 @@ showCust=(function(_sc){return function(u,last){window.__foundId=u&&u.id;return 
   });
 
   // Shared entry point for cashier search and QR scanner guest cards.
-  window.openRedeemPicker = openRedeemPicker;})();
+  window.openRedeemPicker = openRedeemPicker;
+  window.closeRedeemPicker = closePicker;
+})();
 (function(){
 window.renderLog = renderLog; /* Ф5.6-финал шаг 2-fix: голый вызов из catalog setMode */
 })();

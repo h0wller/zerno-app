@@ -6,6 +6,8 @@ import { restoreOrderItems } from './core/order-reorder.js';
   /* ── Спринт 3, Задача 3: Модалка подтверждения и Live Tracking заказа ── */
   var trackPollTimer = null;
   var activeTrackOrder = null;
+  var trackGeneration = 0;
+  var trackReturnFocus = null;
 
   // Layer 3: order-tracking owns the layout of its item/modifier/price rows.
   // Keep the text column shrinkable and the amount in a dedicated no-wrap column.
@@ -52,19 +54,17 @@ import { restoreOrderItems } from './core/order-reorder.js';
 
   function statusStepIndex(status, isPickup) {
     if (status === "cancel") return -1;
-    if (status === "done") return 3;
-    if (isPickup) {
-      if (status === "cook") return 2;
-      if (status === "accept") return 1;
-      return 0;
-    }
-    if (status === "way") return 2;
-    if (status === "cook" || status === "accept") return 1;
+    if (status === "done") return isPickup ? 3 : 4;
+    if (status === "cook") return 2;
+    if (status === "accept") return 1;
+    if (!isPickup && status === "way") return 3;
     return 0;
   }
 
   function trackingSignature(order) {
     return JSON.stringify({
+      id: order.id,
+      no: order.no,
       status: order.status,
       eta: order.eta,
       slot: order.slot,
@@ -97,13 +97,13 @@ import { restoreOrderItems } from './core/order-reorder.js';
     if (chatPanel) chatPanel.classList.add("open");
     var chatFab = document.getElementById("chatFab");
     if (chatFab) chatFab.classList.add("open");
+    var orderNo = activeTrackOrder && (activeTrackOrder.no || activeTrackOrder.id);
     closeOrderTrackModal();
 
     if (typeof window.setBotName === "function") window.setBotName();
     if (typeof window.reloadChatThread === "function") window.reloadChatThread();
 
     var input = document.getElementById("chatInput");
-    var orderNo = activeTrackOrder && (activeTrackOrder.no || activeTrackOrder.id);
     if (input) {
       input.value = "Здравствуйте! У меня вопрос по заказу" +
         (orderNo ? " №" + orderNo : "") + ".";
@@ -112,13 +112,17 @@ import { restoreOrderItems } from './core/order-reorder.js';
   }
 
   async function repeatTrackedOrder() {
-    if (!activeTrackOrder || !Array.isArray(activeTrackOrder.items)) return;
+    var order = activeTrackOrder;
+    var generation = trackGeneration;
+    var sessionRevision = window.__authSessionRevision;
+    if (!order || !Array.isArray(order.items)) return;
     if ((!Array.isArray(window.DMENU) || !window.DMENU.length) &&
-        activeTrackOrder.items.some(function (item) { return item.opt && !Number.isInteger(item.oi); }) &&
+        order.items.some(function (item) { return item.opt && !Number.isInteger(item.oi); }) &&
         typeof window.loadDelivery === "function") {
       await window.loadDelivery();
     }
-    var repeatedItems = restoreOrderItems(activeTrackOrder.items, window.DMENU);
+    if (generation !== trackGeneration || sessionRevision !== window.__authSessionRevision) return;
+    var repeatedItems = restoreOrderItems(order.items, window.DMENU);
     if (repeatedItems.some(function (item) { return item.opt && item.oi < 0; })) {
       window.toast("Не удалось восстановить вариант одной из позиций. Проверьте меню и повторите заказ.", "⚠️");
       return;
@@ -158,8 +162,22 @@ import { restoreOrderItems } from './core/order-reorder.js';
       modal = document.createElement("div");
       modal.id = "orderTrackModal";
       modal.className = "modal";
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.setAttribute("aria-labelledby", "orderTrackTitle");
       document.body.appendChild(modal);
       modal.addEventListener("click", handleTrackModalClick);
+      modal.addEventListener("keydown", function (event) {
+        if (event.key === "Tab" && typeof window.trapModalFocus === "function") {
+          window.trapModalFocus(event, modal, 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+        }
+      });
+    }
+    var focusedAction = null;
+    if (modal.classList.contains("show") && modal.contains(document.activeElement)) {
+      focusedAction = ["data-ot-close", "data-ot-chat", "data-ot-repeat"].find(function (attr) {
+        return document.activeElement.hasAttribute(attr);
+      });
     }
 
     lastRenderedSignature = signature;
@@ -169,20 +187,21 @@ import { restoreOrderItems } from './core/order-reorder.js';
     var stepIdx = statusStepIndex(status, isPickup);
     var steps = isPickup
       ? [
-          { l: "Новый", ic: "📝" },
+          { l: "Оформлен", ic: "📝" },
           { l: "Подтверждён", ic: "✅" },
           { l: "Готовится", ic: "🔥" },
           { l: "Выдан", ic: "🛍" }
         ]
       : [
-          { l: "Новый", ic: "📝" },
+          { l: "Оформлен", ic: "📝" },
+          { l: "Принят", ic: "✅" },
           { l: "Готовится", ic: "🔥" },
           { l: "Курьер в пути", ic: "🛵" },
           { l: "Доставлен", ic: "✅" }
         ];
 
     var statusLabels = {
-      new: "📝 Заказ принят",
+      new: "📝 Заказ оформлен, ожидает подтверждения",
       accept: "✅ Заказ подтверждён",
       cook: isPickup ? "🔥 Заказ готовится к самовывозу" : "🔥 Заказ готовится",
       way: "🛵 Курьер выехал",
@@ -192,7 +211,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
 
     var stepsHtml = steps.map(function (step, index) {
       var cls = canceled ? "" : (index < stepIdx ? "done" : (index === stepIdx ? "active" : ""));
-      return '<div class="ot-step ' + cls + '">' +
+      return '<div class="ot-step ' + cls + '"' + (index === stepIdx ? ' aria-current="step"' : '') + '>' +
         '<div class="ot-dot">' + step.ic + "</div>" +
         '<span class="ot-lbl">' + step.l + "</span>" +
       "</div>";
@@ -231,7 +250,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
         (order.addr ? ", " + window.esc(order.addr) : "");
     var schedule = order.is_preorder && order.slot && order.slot !== "asap"
       ? "⏰ Предзаказ · " + window.esc(order.slot)
-      : (isPickup ? "⏰ Время самовывоза согласуется с заведением" : "⏰ Доставка · около 45 минут");
+      : (isPickup ? "⏰ Время самовывоза согласуется с заведением" : (status === "new" ? "⏰ Время уточним после подтверждения" : "⏰ Время доставки уточняется заведением"));
     var etaHtml = order.eta
       ? '<div class="ot-live-note">🕒 Обновлённое время: ' + window.esc(order.eta) + "</div>"
       : "";
@@ -243,10 +262,10 @@ import { restoreOrderItems } from './core/order-reorder.js';
       '<div class="modal-card ot-card">' +
         '<button type="button" class="mclose" data-ot-close aria-label="Закрыть">✕</button>' +
         '<div class="ot-head-badge">' + (statusLabels[status] || statusLabels.new) + "</div>" +
-        '<h3 class="ot-title">Заказ #' + window.esc(order.no || order.id || "—") + "</h3>" +
+        '<h3 id="orderTrackTitle" class="ot-title">Заказ #' + window.esc(order.no || order.id || "—") + "</h3>" +
         '<div class="msub">' + destination + "<br>" + schedule + "</div>" +
         etaHtml + cancelHtml +
-        (canceled ? "" : '<div class="ot-progress" data-step-idx="' + stepIdx + '">' + stepsHtml + "</div>") +
+        (canceled ? "" : '<div class="ot-progress" data-method="' + (isPickup ? "pickup" : "delivery") + '" data-step-idx="' + stepIdx + '">' + stepsHtml + "</div>") +
         '<div class="ot-items-box">' +
           (itemsHtml || '<div class="ot-item-row"><span>Состав заказа сохранён</span></div>') +
           giftsHtml +
@@ -260,57 +279,106 @@ import { restoreOrderItems } from './core/order-reorder.js';
           '<button type="button" class="btn ghost" data-ot-repeat>🔁 Повторить заказ</button>' +
         "</div>" +
       "</div>";
+    if (focusedAction) {
+      var replacement = modal.querySelector("[" + focusedAction + "]");
+      if (replacement) replacement.focus({ preventScroll: true });
+    }
     return true;
   }
 
-  function pollOrderStatus(orderIdOrNo) {
-    if (trackPollTimer) clearInterval(trackPollTimer);
-    trackPollTimer = setInterval(async function () {
+  function stopTrackingPoll() {
+    trackGeneration += 1;
+    if (trackPollTimer !== null) clearInterval(trackPollTimer);
+    trackPollTimer = null;
+  }
+
+  function pollOrderStatus(order) {
+    stopTrackingPoll();
+    if (order.status === "done" || order.status === "cancel") return;
+    var generation = trackGeneration;
+    var sessionRevision = window.__authSessionRevision;
+    var inFlight = false;
+    function isCurrent() {
       var modal = document.getElementById("orderTrackModal");
-      if (!modal || !modal.classList.contains("show")) {
-        clearInterval(trackPollTimer);
-        trackPollTimer = null;
+      return generation === trackGeneration && modal && modal.classList.contains("show")
+        && sessionRevision === window.__authSessionRevision;
+    }
+    trackPollTimer = setInterval(async function () {
+      if (!isCurrent()) {
+        if (generation === trackGeneration) stopTrackingPoll();
         return;
       }
+      if (inFlight) return;
+      inFlight = true;
       try {
         var res = await window.api("/orders/mine");
+        if (!isCurrent()) return;
         var list = (res && res.orders) || [];
-        var found = list.find(function (o) {
-          return String(o.id) === String(orderIdOrNo) || String(o.no) === String(orderIdOrNo);
+        var found = list.find(function (candidate) {
+          return order.id != null
+            ? String(candidate.id) === String(order.id)
+            : String(candidate.no) === String(order.no);
         });
-        if (found) {
-          // Update only when a meaningful order field changes; don't replace the
-          // whole dialog every five seconds while the customer is reading it.
-          renderTrackModalContent(found);
-          if (found.status === "done" || found.status === "cancel") {
-            clearInterval(trackPollTimer);
-            trackPollTimer = null;
-          }
+        if (!found && order.id != null) {
+          // The exact-owner lookup also covers orders older than the recent list.
+          var exact = await window.api("/orders/mine?id=" + encodeURIComponent(order.id));
+          if (!isCurrent()) return;
+          found = ((exact && exact.orders) || []).find(function (candidate) {
+            return String(candidate.id) === String(order.id);
+          });
         }
-      } catch (_) {}
+        if (found) {
+          // A response belongs only to its own modal generation, never a later order.
+          renderTrackModalContent(found);
+          if (found.status === "done" || found.status === "cancel") stopTrackingPoll();
+        }
+      } catch (_) {
+        // Keep tracking the current order on transient network failures.
+      } finally {
+        inFlight = false;
+      }
     }, 5000);
   }
 
   function openOrderTrackModal(order) {
-    renderTrackModalContent(order);
+    if (!order) return;
     var modal = document.getElementById("orderTrackModal");
+    if (!modal || !modal.classList.contains("show")) trackReturnFocus = document.activeElement;
+    renderTrackModalContent(order);
+    modal = document.getElementById("orderTrackModal");
     if (modal) {
       modal.classList.add("show");
       if (typeof window.syncOverlay === "function") window.syncOverlay();
-      pollOrderStatus(order.id || order.no);
+      var closeButton = modal.querySelector("[data-ot-close]");
+      if (closeButton) closeButton.focus({ preventScroll: true });
+      pollOrderStatus(order);
     }
   }
 
   function closeOrderTrackModal() {
-    if (trackPollTimer) {
-      clearInterval(trackPollTimer);
-      trackPollTimer = null;
-    }
+    stopTrackingPoll();
     var modal = document.getElementById("orderTrackModal");
+    var wasOpen = modal && modal.classList.contains("show");
     if (modal) modal.classList.remove("show");
     lastRenderedSignature = '';
+    activeTrackOrder = null;
     if (typeof window.syncOverlay === "function") window.syncOverlay();
+    var returnTarget = trackReturnFocus;
+    trackReturnFocus = null;
+    if (wasOpen && returnTarget && returnTarget.isConnected && returnTarget.getClientRects().length) {
+      returnTarget.focus({ preventScroll: true });
+    }
   }
+
+  var observedTrackSession = window.__authSessionRevision;
+  if (window.ztBus) window.ztBus.on("auth:user-changed", function () {
+    var revision = window.__authSessionRevision;
+    if (revision === observedTrackSession) return;
+    observedTrackSession = revision;
+    var modal = document.getElementById("orderTrackModal");
+    if (modal || activeTrackOrder) closeOrderTrackModal();
+    if (modal) modal.innerHTML = "";
+  });
 
   window.openOrderTrackModal = openOrderTrackModal;
   window.closeOrderTrackModal = closeOrderTrackModal;

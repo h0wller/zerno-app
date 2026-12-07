@@ -204,6 +204,17 @@ export function getStreetSuggestions(place, query) {
   return streets.filter(s => normStreet(s).includes(q)).slice(0, 15);
 }
 
+export const ADDRESS_LIMITS = Object.freeze({ street: 120, house: 20, addr: 500 });
+
+export function validateAddressLength(fields) {
+  for (const [field, label] of [['street','Улица'],['house','Номер дома'],['addr','Адрес']]) {
+    const value = fields[field];
+    if (value != null && typeof value !== 'string') return label + ': ожидается текст';
+    if (String(value ?? '').length > ADDRESS_LIMITS[field]) return label + ': максимум ' + ADDRESS_LIMITS[field] + ' символов';
+  }
+  return null;
+}
+
 export function validateDeliveryAddress(place, street, house) {
   if (typeof place === 'object' && place !== null) {
     const obj = place;
@@ -211,12 +222,15 @@ export function validateDeliveryAddress(place, street, house) {
     place = obj.place;
     street = obj.street;
     house = obj.house;
+    const lengthError = validateAddressLength(obj);
+    if (lengthError) return lengthError;
     if (!street && obj.addr) return null;
   }
 
+  const lengthError = validateAddressLength({ street, house });
+  if (lengthError) return lengthError;
   const streets = getDeliveryStreets(place);
   if (!streets) return null;
-
   const sNorm = normStreet(street);
   const matched = streets.find(s => normStreet(s) === sNorm || s === '(без улицы)');
   if (!matched && sNorm !== '(без улицы)' && sNorm !== 'без улицы') {

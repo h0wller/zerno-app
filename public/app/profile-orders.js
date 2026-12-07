@@ -4,10 +4,11 @@
     var ordersCache = null, ordersCacheAt = 0, ordersCacheUser = null;
     var ordersRequests = new Map(), ordersModalOpener = null;
     var cacheTtl = 20000;
+    var highlightedOrder = null;
 
     function currentUserKey() {
         var user = window.me;
-        return user ? String(user.id || user.phone || '') : null;
+        return user ? JSON.stringify([String(user.id || user.phone || ''), Number(window.__authSessionRevision) || 0]) : null;
     }
 
     function resetOrdersCacheForUser(userKey) {
@@ -15,6 +16,7 @@
         ordersCache = null;
         ordersCacheAt = 0;
         ordersCacheUser = userKey;
+        highlightedOrder = null;
         window.__lastMineOrders = [];
         var host = document.getElementById('myOrders');
         if (host) host.innerHTML = '<div class="hmini">Загрузка заказа…</div>';
@@ -69,9 +71,9 @@
         var time = order.is_preorder
             ? ' · <span class="preorder-slot">⏰ Предзаказ: ' + esc(order.slot || '') + '</span>'
             : (order.eta ? ' · <span>⏰ ' + esc(order.eta) + '</span>' : '');
-        var track = !['done', 'cancel'].includes(order.status)
-            ? '<button type="button" class="moTrack" data-open-track="' + esc(String(order.id)) + '" aria-label="Открыть статус и детали заказа">Статус заказа</button>' : '';
-        return '<article class="myOrderCard' + (compact ? ' is-compact' : '') + '">' +
+        var terminal = ['done', 'cancel'].includes(order.status);
+        var track = '<button type="button" class="moTrack" data-open-track="' + esc(String(order.id)) + '" aria-label="Открыть статус и детали заказа">' + (terminal ? 'Детали заказа' : 'Статус заказа') + '</button>';
+        return '<article class="myOrderCard' + (compact ? ' is-compact' : '') + (highlightedOrder === String(order.no) ? ' flash' : '') + '" data-order-no="' + esc(String(order.no)) + '">' +
             '<div class="moTop"><span>Заказ #' + esc(String(order.no || order.id || '')) +
             (dateText ? ' <span class="moDate">· ' + dateText + '</span>' : '') + '</span>' +
             '<span class="moSt ' + status[1] + '">' + status[0] + ' ' + esc(status[2]) + '</span></div>' +
@@ -90,11 +92,11 @@
         var userKey = currentUserKey();
         try {
             var orders = await fetchMyOrders(!!(options && options.force));
-            if (currentUserKey() !== userKey) return;
+            if (currentUserKey() !== userKey || window.brand !== 'delivery') return;
             host.innerHTML = orders.length ? renderOrder(orders[0], true)
                 : '<div class="hmini">Заказов пока нет — самое время выбрать пиццу 🍕</div>';
         } catch (_) {
-            if (currentUserKey() !== userKey) return;
+            if (currentUserKey() !== userKey || window.brand !== 'delivery') return;
             host.innerHTML = '<div class="hmini">Не удалось загрузить последний заказ</div>';
         }
     }
@@ -133,9 +135,22 @@
         window.__lastMineOrders = ordersCache;
     }
 
+    function focusMyOrder(no, reducedMotion) {
+        if (currentUserKey() !== ordersCacheUser) return false;
+        var card = Array.from(document.querySelectorAll('#myOrders .myOrderCard')).find(function (node) {
+            return node.getAttribute('data-order-no') === String(no);
+        });
+        if (!card) return false;
+        highlightedOrder = String(no);
+        card.classList.add('flash');
+        try { card.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' }); } catch (_) {}
+        return true;
+    }
+
     function invalidateMyOrders() { ordersCache = null; ordersCacheAt = 0; }
     Object.assign(window, {
         loadMyOrders: loadMyOrders,
+        focusMyOrder: focusMyOrder,
         renderOrdersModal: renderOrdersModal,
         updateMyOrdersCache: updateMyOrdersCache,
         invalidateMyOrders: invalidateMyOrders
@@ -157,6 +172,8 @@
             if (ordersModalOpener && ordersModalOpener.isConnected) ordersModalOpener.focus();
             ordersModalOpener = null;
         }
+
+        window.closeOrdersModal = close;
 
         modal.addEventListener('click', function (event) {
             if (event.target === modal || event.target.closest('.omClose')) close();
@@ -183,9 +200,19 @@
         });
     })();
 
+    if (window.ztBus) window.ztBus.on('auth:user-changed', function () {
+        var key = currentUserKey();
+        if (ordersCacheUser === key) return;
+        resetOrdersCacheForUser(key);
+        var modal = document.getElementById('ordersModal');
+        if (modal) modal.classList.remove('show');
+        ordersModalOpener = null;
+        if (typeof window.syncOverlay === 'function') window.syncOverlay();
+    });
+
     document.addEventListener('click', function (event) {
         var button = event.target.closest ? event.target.closest('[data-open-track]') : null;
-        if (!button) return;
+        if (!button || currentUserKey() === null || currentUserKey() !== ordersCacheUser) return;
         event.preventDefault();
         var order = (window.__lastMineOrders || []).find(function (item) {
             return String(item.id) === String(button.getAttribute('data-open-track'));

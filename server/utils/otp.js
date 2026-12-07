@@ -1,4 +1,14 @@
 const MAX_OTP_ENTRIES = 5000;
+const FLOW_CAPACITY = Object.freeze({ registrationLaunch:1200, registrationProof:800, activation:1500, login:1500 });
+const MAX_REGISTRATION_LAUNCH_PER_NETWORK=8;
+
+function flowOf(key) {
+  if (key.startsWith('regtg:')) return 'registrationLaunch';
+  if (/^(reg:|regchat:|regpoll:)/.test(key)) return 'registrationProof';
+  if (/^tgactivate(?:-chat|-user)?:/.test(key)) return 'activation';
+  return 'login';
+}
+const MAX_OTP_ENTRY_BYTES = 8192;
 const SWEEP_INTERVAL_MS = 10 * 1000;
 
 /**
@@ -11,26 +21,12 @@ class ExpiringOtpStore extends Map {
     this.nextSweepAt = 0;
   }
 
-  evictOldest() {
-    const oldest = this.keys().next();
-    if (oldest.done) return false;
-    super.delete(oldest.value);
-    return true;
-  }
-
-  prune(now = Date.now()) {
-    if (now < this.nextSweepAt && this.size < MAX_OTP_ENTRIES) return;
-
+  prune(now = Date.now(), force = false) {
+    if (!force && now < this.nextSweepAt && this.size < MAX_OTP_ENTRIES) return;
     for (const [key, entry] of super.entries()) {
-      if (Number.isFinite(entry?.expires) && now >= entry.expires) {
-        super.delete(key);
-      }
+      if (Number.isFinite(entry?.expires) && now >= entry.expires) super.delete(key);
     }
     this.nextSweepAt = now + SWEEP_INTERVAL_MS;
-
-    while (this.size >= MAX_OTP_ENTRIES) {
-      if (!this.evictOldest()) break;
-    }
   }
 
   get(key) {
@@ -53,14 +49,44 @@ class ExpiringOtpStore extends Map {
     return super.has(key);
   }
 
-  set(key, value) {
+  canFit(keys) {
     const now = Date.now();
     this.prune(now);
-    if (super.has(key)) super.delete(key);
-    while (this.size >= MAX_OTP_ENTRIES) {
-      if (!this.evictOldest()) break;
+    const distinct = new Set(keys);
+    const fits = () => {
+      const added = [...distinct].filter(key => !super.has(key));
+      if (this.size + added.length > MAX_OTP_ENTRIES) return false;
+      const counts = {registrationLaunch:0,registrationProof:0,activation:0,login:0};
+      for (const key of added) counts[flowOf(key)]++;
+      for (const key of super.keys()) counts[flowOf(key)]++;
+      return Object.keys(FLOW_CAPACITY).every(flow => counts[flow] <= FLOW_CAPACITY[flow]);
+    };
+    if (fits()) return true;
+    this.prune(now, true);
+    return fits();
+  }
+
+  tryRegistrationLaunch(key,value,network) {
+    this.prune(Date.now(),true);
+    let count=0;
+    for (const [storedKey,entry] of super.entries()) {
+      if (storedKey.startsWith('regtg:') && entry.network===network) count++;
     }
-    super.set(key, value);
+    if (count>=MAX_REGISTRATION_LAUNCH_PER_NETWORK) return false;
+    return this.trySetMany([[key,{...value,network}]]);
+  }
+
+  // Allocate all keys for a logical operation or none. Never evict live state.
+  trySetMany(entries) {
+    if (entries.some(([key,value]) => typeof key !== 'string' ||
+      Buffer.byteLength(key,'utf8') + Buffer.byteLength(JSON.stringify(value) ?? '','utf8') > MAX_OTP_ENTRY_BYTES)) return false;
+    if (!this.canFit(entries.map(([key]) => key))) return false;
+    for (const [key, value] of entries) super.set(key, value);
+    return true;
+  }
+
+  set(key, value) {
+    if (!this.trySetMany([[key, value]])) throw new RangeError('OTP store capacity reached');
     return this;
   }
 }

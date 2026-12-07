@@ -71,16 +71,19 @@ function preorderStart(order, now) {
   const day = Number(dayText), month = Number(monthText);
   const hour = Number(hourText), minute = Number(minuteText);
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
-  const currentYear = localYear(now);
-  const candidates = [currentYear, currentYear + 1].map(year => {
-    const value = Date.UTC(year, month - 1, day, hour, minute) - KALININGRAD_OFFSET_MS;
-    const date = new Date(value);
+  // The server stores DD.MM without a year and permits only today/tomorrow.
+  // Infer the year from the immutable creation time, not the current clock.
+  const created = parseTime(order.created);
+  const anchor = created ?? parseTime(order.status_changed_at) ?? parseTime(order.updated) ?? now.getTime();
+  const anchorYear = localYear(new Date(anchor));
+  const candidates = [anchorYear - 1, anchorYear, anchorYear + 1].map(year => {
+    const localValue = Date.UTC(year, month - 1, day, hour, minute);
+    const date = new Date(localValue);
     return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-      ? value : null;
+      ? localValue - KALININGRAD_OFFSET_MS : null;
   }).filter(value => value !== null);
   if (!candidates.length) return null;
-  const created = parseTime(order.created);
-  return candidates.sort((a, b) => created === null ? a - b : Math.abs(a - created) - Math.abs(b - created))[0];
+  return candidates.sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor))[0];
 }
 
 export function getOrderReminderState(order, nowValue = Date.now(), intensity = 2) {

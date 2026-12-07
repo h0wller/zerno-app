@@ -3,13 +3,15 @@ import { validateTgInitData, isTgAuthFresh } from '../utils/tg-auth.js';
 import crypto from 'crypto';
 import { db } from '../db/connection.js';
 import { cust, addHist, logEv, issueToken } from '../domain/helpers.js';
-import { createCustomer } from '../domain/customers.js';
+import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { linkTelegram } from '../domain/telegram-link.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { hashPin, safeEqual } from '../utils/security.js';
-import { lockedSeconds, registerFail, clearLock, getOtpSendState, getOtpSendBlockReason, recordOtpSend } from '../utils/auth-rate-limits.js';
+import { lockedSeconds, registerFail, clearLock, getOtpSendState, getOtpSendBlockReason, recordOtpSend, reserveOtpClientAttempt } from '../utils/auth-rate-limits.js';
 import { otpStore, isOtpLive, consumeOtp } from '../utils/otp.js';
+import { clientNetwork } from '../utils/client-network.js';
+import { issueRegistrationFallback } from '../utils/registration-fallback.js';
 import { nowISO } from '../utils/id-time.js';
 import { sendSms } from '../services/sms.js';
 import { tgSend, TG_TOKEN, APP_URL } from '../services/telegram.js';
@@ -20,6 +22,14 @@ import { validate, RegisterSchema, LoginSchema, SetupPinSchema, ActivateCodeSche
 import { TG_BOT_USERNAME, ADMIN_CODE, CASHIER_CODE, DISPATCH_CODE, SMS_AUTH_ENABLED } from '../config.js';
 
 export const authRouter = express.Router();
+
+function newCashierActivationCode() {
+  let code;
+  do {
+    code = String(crypto.randomInt(10000000,100000000));
+  } while (db.prepare('SELECT 1 FROM customers WHERE actcode=? AND verified=0').get(code));
+  return code;
+}
 
 function createCustomerWithSource(res, name, phone, pin, source) {
   const result = createCustomer(name, phone, pin);
@@ -46,6 +56,16 @@ function respondOtpSendBlock(res, reason) {
   return true;
 }
 
+function reserveOtpAttempt(req,res,flow) {
+  if (reserveOtpClientAttempt(req,flow)) return true;
+  res.status(429).json({error:'Слишком много запросов. Попробуйте позже.',code:'OTP_ATTEMPT_LIMIT'});
+  return false;
+}
+
+function otpCapacityUnavailable(res) {
+  return res.status(503).json({error:'Сервис подтверждения временно занят. Попробуйте позже.',code:'OTP_CAPACITY_FULL'});
+}
+
 // Isolated test seam: never registered in production.
 if (process.env.NODE_ENV === 'test') {
   authRouter.post('/__test/otp', (req, res) => {
@@ -55,7 +75,7 @@ if (process.env.NODE_ENV === 'test') {
     if ((!key.startsWith('reg:') && !/^[+0-9\s-]{10,24}$/.test(key)) || !code || !Number.isFinite(expiresInMs)) {
       return res.status(400).json({ error: 'Invalid test OTP fixture' });
     }
-    otpStore.set(key, { code, expires: Date.now() + expiresInMs });
+    if (!otpStore.trySetMany([[key, { code, expires: Date.now() + expiresInMs }]])) return otpCapacityUnavailable(res);
     return res.json({ ok: true });
   });
 
@@ -111,100 +131,54 @@ authRouter.post('/api/auth/tg-link', (req, res) => {
   const tgId = String(valid.user.id);
   const tgName = [valid.user.first_name, valid.user.last_name].filter(Boolean).join(' ') || valid.user.username || 'Гость';
 
-  // 1. Проверяем, есть ли уже профиль с таким Telegram ID
-  const linkedRows = db.prepare('SELECT id FROM customers WHERE tg=?').all(tgId);
+  const linkedRows = db.prepare('SELECT id FROM customers WHERE tg=? LIMIT 2').all(tgId);
   if (linkedRows.length > 1) {
     return res.status(409).json({ error: 'Этот Telegram привязан к нескольким профилям. Обратитесь к администратору.' });
   }
-  let c = linkedRows.length === 1 ? db.prepare('SELECT * FROM customers WHERE id=?').get(linkedRows[0].id) : null;
-  if (c) {
-    addHist(c.id, 'Вход через Telegram Mini App', 'Telegram');
-    return res.json({ token: issueToken(c.id), customer: cust(c), isNew: false });
+  if (linkedRows.length === 1) {
+    // Launch data can be copied into an ordinary browser. Authentication requires
+    // a separate one-time code delivered to the verified Telegram identity (or existing PIN).
+    return res.json({ needLogin: true });
   }
-
-  // 2. Если профиля нет по TG — проверяем, передан ли номер
   const rawPhone = String(req.body.phone || '').trim();
   if (!rawPhone) {
-    return res.json({
-      needPhone: true,
-      tgUser: {
-        id: tgId,
-        name: tgName,
-        username: valid.user.username || null
-      }
-    });
+    return res.json({ needPhone: true, tgUser: { id: tgId, name: tgName, username: valid.user.username || null } });
   }
-
   const p = fmtPhone(rawPhone);
-  if (ph10(p).length < 10) {
-    return res.status(400).json({ error: 'Введите номер полностью' });
-  }
-  // Не полагаемся только на UI: согласие обязательно для привязки/создания профиля по номеру.
+  if (ph10(p).length !== 10) return res.status(400).json({ error: 'Введите номер полностью' });
   if (req.body.consent !== 1 && req.body.consent !== true) {
     return res.status(400).json({ error: 'Нужно согласие с политикой конфиденциальности' });
   }
-
-  // Номер не доказан: привязка и создание профиля по номеру возможны только после подтверждения контактом в боте
-  // от того же Telegram-аккаунта (см. webhook: tgChat совпадает с этим tgId).
-  const confirmed = otpStore.get('reg:' + p);
-  const botOk = isOtpLive(confirmed) && !!confirmed.confirmed && String(confirmed.tgChat) === tgId;
-  if (!botOk) {
-    const botToken = crypto.randomBytes(6).toString('hex');
-    otpStore.set('regtg:' + botToken, { phone: p, name: String(req.body.name || '').trim(), expires: Date.now() + 10 * 60 * 1000 });
-    otpStore.set('reg:' + p, { code: null, confirmed: false, expires: Date.now() + 10 * 60 * 1000 });
-    registerFail(req, 'reg-otp-send', p);
-    return res.json({ needBotConfirm: true, tgUrl: `https://t.me/${TG_BOT_USERNAME}?start=reg_${botToken}` });
+  const now = Date.now();
+  const wait = Math.max(lockedSeconds(req,'reg',p),lockedSeconds(req,'reg-otp-send',p));
+  if (wait > 0) return res.status(429).json({ error: 'Слишком часто. Пауза ' + wait + ' сек.' });
+  if (respondOtpSendBlock(res,getOtpSendBlockReason(getOtpSendState('register',p),now))) return;
+  if (!reserveOtpAttempt(req,res,'registration')) return;
+  const botToken = crypto.randomBytes(16).toString('hex');
+  // The actual contact share must come from the same Telegram identity. Never
+  // accept a requester-selected PIN/name or hand a session to the launch browser.
+  const challenge={phone:p,expectedTelegramId:tgId,src:req.body.src===QR_SOURCE?QR_SOURCE:'',expires:now+10*60*1000};
+  let start='reg_'+botToken;
+  if (!otpStore.tryRegistrationLaunch('regtg:'+botToken,challenge,clientNetwork(req))) {
+    const fallback=issueRegistrationFallback(challenge,now);
+    if (!fallback) return otpCapacityUnavailable(res);
+    start='r2_'+fallback.token;
   }
-  otpStore.delete('reg:' + p);
-  clearLock(req, 'reg', p);
-  clearLock(req, 'reg-otp-send', p);
-
-  // 3. Ищем существующего клиента по номеру телефона
-  c = db.prepare('SELECT * FROM customers WHERE phone=?').get(p);
-  if (c) {
-    const linked = linkTelegram(db, c.id, tgId);
-    if (!linked.ok) return res.status(409).json({ error: 'Не удалось привязать Telegram к профилю. Возможно, он уже связан с другим аккаунтом.' });
-    db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(c.id);
-    if (!c.welcome) {
-      grantWelcome(c.id, 'Telegram');
-    }
-    grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
-    addHist(c.id, 'Telegram привязан через Mini App', 'Telegram');
-    const updated = db.prepare('SELECT * FROM customers WHERE id=?').get(c.id);
-    return res.json({ token: issueToken(c.id), customer: cust(updated), isNew: false });
-  }
-
-  // 4. Создаем нового клиента сразу верифицированным через Telegram
-  const finalName = String(req.body.name || '').trim() || tgName;
-  const pin = String(req.body.pin || '').trim();
-  const r = createCustomerWithSource(res, finalName, p, pin, req.body.src);
-  if (!r) return;
-  const linked = linkTelegram(db, r.customer.id, tgId);
-  if (!linked.ok) {
-    db.prepare('DELETE FROM customers WHERE id=?').run(r.customer.id);
-    return res.status(409).json({ error: 'Не удалось привязать Telegram к новому профилю. Попробуйте войти снова.' });
-  }
-  db.prepare('UPDATE customers SET verified=1, consent=? WHERE id=?')
-    .run(nowISO() + ' v1', r.customer.id);
-  grantWelcome(r.customer.id, 'Telegram');
-  grantBonus(r.customer.id, req.body.src === QR_SOURCE ? 'qr' : 'signup');
-  addHist(r.customer.id, 'Регистрация через Telegram Mini App', 'Telegram');
-
-  const newCust = db.prepare('SELECT * FROM customers WHERE id=?').get(r.customer.id);
-  return res.json({ token: issueToken(r.customer.id), customer: cust(newCust), isNew: true });
+  recordOtpSend('register',p,now);
+  registerFail(req,'reg-otp-send',p);
+  return res.json({needBotConfirm:true,tgUrl:'https://t.me/'+TG_BOT_USERNAME+'?start='+start});
 });
 
 authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   const p = fmtPhone(req.body.phone || '');
   const reqPin = String(req.body.pin || '').trim();
   const reqSource = req.body.src === QR_SOURCE ? QR_SOURCE : '';
-  if ((req.body.returnTo || req.body.pin) && req.body.consent !== 1 && req.body.consent !== true) {
+  if (req.body.consent !== 1 && req.body.consent !== true) {
     return res.status(400).json({ error: 'Нужно согласие с политикой конфиденциальности' });
   }
   if (reqPin && !/^\d{4}$/.test(reqPin)) return res.status(400).json({ error: 'PIN — ровно 4 цифры' });
   const returnUrl = req.body.returnTo ? normalizeAppReturnUrl(req.body.returnTo) : null;
   if (req.body.returnTo && !returnUrl) return res.status(400).json({ error: 'Некорректный адрес возврата в приложение' });
-  if (returnUrl && !/^\d{4}$/.test(reqPin)) return res.status(400).json({ error: 'Для регистрации через Telegram задайте PIN из четырёх цифр' });
   const via = req.body.via === 'sms' ? 'sms' : 'tg';
   if (ph10(p).length < 10) return res.status(400).json({ error: 'Введите номер полностью' });
   if (via === 'sms' && !SMS_AUTH_ENABLED) {
@@ -220,30 +194,39 @@ authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   const sendBlockReason = getOtpSendBlockReason(getOtpSendState('register', p), now);
   if (respondOtpSendBlock(res, sendBlockReason)) return;
 
+  if (!reserveOtpAttempt(req,res,'registration')) return;
   if (via === 'tg') {
     const token = crypto.randomBytes(16).toString('hex');
-    const pollToken = crypto.randomBytes(32).toString('hex');
-    const reqName = String(req.body.name || '').trim();
-    otpStore.set('regtg:' + token, {
-      phone: p, name: reqName, pin: reqPin, src: reqSource, returnUrl, pollToken, expires: Date.now() + 10 * 60 * 1000
-    });
-    otpStore.set('reg:' + p, { code: null, confirmed: false, expires: now + 10 * 60 * 1000 });
+    let pollToken = crypto.randomBytes(32).toString('hex');
+    let start='reg_'+token;
+    let expires=now+10*60*1000;
+    const challenge={phone:p,src:reqSource,returnUrl,pollToken,expires};
+    // Unverified launches have no access to the bot-proof reservation. When the
+    // metadata cache is full, issue an encrypted self-contained invitation.
+    if (!otpStore.tryRegistrationLaunch('regtg:'+token,challenge,clientNetwork(req))) {
+      const fallback=issueRegistrationFallback(challenge,now);
+      if (!fallback) return otpCapacityUnavailable(res);
+      start='r2_'+fallback.token;
+      pollToken=fallback.pollToken;
+      expires=fallback.expires;
+    }
     recordOtpSend('register', p, now);
     registerFail(req, 'reg-otp-send', p);
     return res.json({
       ok: true,
       pollToken,
-      tgUrl: `https://t.me/${TG_BOT_USERNAME}?start=reg_${token}`,
-      expiresAt: new Date(now + 10 * 60 * 1000).toISOString()
+      tgUrl: `https://t.me/${TG_BOT_USERNAME}?start=${start}`,
+      expiresAt: new Date(expires).toISOString()
     });
   }
 
   const code = String(crypto.randomInt(1000, 10000));
+  if (!otpStore.canFit(['reg:' + p])) return otpCapacityUnavailable(res);
   const delivery = await sendSms(p, `…и кофе 🌊 Код регистрации: ${code}`);
   if (!delivery?.ok) {
     return res.status(503).json({ error: 'Не удалось отправить SMS. Попробуйте позже.' });
   }
-  otpStore.set('reg:' + p, { code, via: 'sms', expires: now + 5 * 60 * 1000 });
+  if (!otpStore.trySetMany([['reg:' + p, { code, via: 'sms', expires: now + 5 * 60 * 1000 }]])) return otpCapacityUnavailable(res);
   recordOtpSend('register', p, now);
   registerFail(req, 'reg-otp-send', p);
   res.json({ ok: true, via: 'sms' });
@@ -261,7 +244,7 @@ authRouter.post('/api/auth/check-reg', (req, res) => {
     return res.json({ confirmed: false });
   }
   otpStore.delete('regpoll:' + pollToken);
-  return res.json({ confirmed: true, token: st.token, customer: st.customer });
+  return res.json({ confirmed: true });
 });
 
 authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
@@ -269,6 +252,7 @@ authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
   if (req.body.consent !== 1 && req.body.consent !== true) {
     return res.status(400).json({ error: 'Нужно согласие с политикой конфиденциальности' });
   }
+  if ((!SMS_AUTH_ENABLED || !req.body.code) && !reserveOtpAttempt(req,res,'pending-create')) return;
   const p = fmtPhone(req.body.phone || '');
   const ex = db.prepare('SELECT * FROM customers WHERE phone=?').get(p);
   if (ex) {
@@ -309,10 +293,7 @@ authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
     addHist(r.customer.id, 'Подтверждение по SMS', 'Система');
     db.prepare('UPDATE customers SET consent=? WHERE id=?').run(nowISO() + ' v1', r.customer.id);
   } else {
-    let ac;
-    do {
-      ac = String(Math.floor(1000 + Math.random() * 9000));
-    } while (db.prepare('SELECT 1 FROM customers WHERE actcode=? AND verified=0').get(ac));
+    const ac = newCashierActivationCode();
     db.prepare('UPDATE customers SET actcode=? WHERE id=?').run(ac, r.customer.id);
     const staff = db.prepare("SELECT id FROM customers WHERE role IN ('cashier','admin')").all();
     for (const s of staff) {
@@ -325,7 +306,8 @@ authRouter.post('/api/auth/register', validate(RegisterSchema), (req, res) => {
   res.json({ token: issueToken(r.customer.id), customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(r.customer.id)) });
 });
 function normalizeAppReturnUrl(value) {
-  const raw = String(value || '').trim();
+  if (typeof value !== 'string' || Buffer.byteLength(value,'utf8') > 2048) return null;
+  const raw = value.trim();
   if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) {
     return null;
   }
@@ -336,8 +318,16 @@ function normalizeAppReturnUrl(value) {
   try {
     const target = new URL(raw, APP_URL);
     if (target.origin !== new URL(APP_URL).origin) return null;
-    ['auth_token', 'access_token', 'token', 'pollToken'].forEach(key => target.searchParams.delete(key));
-    return target.toString();
+    ['auth_token', 'access_token', 'token', 'pollToken','tgWebAppData'].forEach(key => target.searchParams.delete(key));
+    const hashParams = new URLSearchParams(target.hash.slice(1));
+    if (hashParams.has('tgWebAppData') || hashParams.has('auth_token') || hashParams.has('access_token')) {
+      for (const key of [...hashParams.keys()]) {
+        if (key.startsWith('tgWebApp') || ['auth_token','access_token','token','pollToken'].includes(key)) hashParams.delete(key);
+      }
+      target.hash = hashParams.toString();
+    }
+    const normalized = target.toString();
+    return Buffer.byteLength(normalized,'utf8') <= 4096 ? normalized : null;
   } catch (_) {
     return null;
   }
@@ -364,19 +354,17 @@ authRouter.post('/api/auth/tg-link/request', userGuard, (req, res) => {
     return res.status(503).json({ error: 'Telegram-бот пока не настроен' });
   }
 
+  if (!reserveOtpAttempt(req,res,'activation')) return;
   const userKey = 'tgactivate-user:' + customerId;
   const previous = otpStore.get(userKey);
   if (previous?.token) otpStore.delete('tgactivate:' + previous.token);
 
   const token = crypto.randomBytes(24).toString('hex');
   const expires = Date.now() + 10 * 60 * 1000;
-  otpStore.set('tgactivate:' + token, {
-    customerId,
-    phone: fmtPhone(customer.phone),
-    returnUrl,
-    expires
-  });
-  otpStore.set(userKey, { token, expires });
+  if (!otpStore.trySetMany([
+    ['tgactivate:' + token, {customerId, phone:fmtPhone(customer.phone), returnUrl, expires}],
+    [userKey, {token, expires}]
+  ])) return otpCapacityUnavailable(res);
 
   const tgUrl = 'https://t.me/' + TG_BOT_USERNAME + '?start=activate_' + token;
   return res.json({ ok: true, tgUrl, expiresAt: new Date(expires).toISOString() });
@@ -388,19 +376,25 @@ authRouter.post('/api/auth/activate-guest', userGuard,(req, res) => {
     return res.status(429).json({ error: `Слишком много попыток. Пауза ${wait} сек.` });
   }
   const code = String(req.body.code || '').trim();
-  if (!/^\d{4}$/.test(code)) return res.status(400).json({ error: 'Код — 4 цифры' });
+  if (!/^\d{8}$/.test(code)) return res.status(400).json({ error: 'Код кассира — 8 цифр. Если у вас старый код, попросите кассира обновить его.' });
+  if (!reserveOtpAttempt(req,res,'cashier-proof')) return;
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id);
   if (c.verified) return res.status(409).json({ error: 'Профиль уже активирован' });
   if (!c.actcode || c.actcode !== code) {
     registerFail(req, 'act', req.user.id);
     return res.status(403).json({ error: 'Неверный код активации' });
   }
+  if (c.role !== 'guest') return res.status(403).json({error:'Активация доступна только гостям'});
+  const token = db.transaction(() => {
+    const current = db.prepare('SELECT actcode FROM customers WHERE id=?').get(c.id);
+    if (!current || current.actcode !== code || !verifyPendingGuestOwnership(db,c.id)) return null;
+    return issueToken(c.id);
+  }).immediate();
+  if (!token) return res.status(409).json({error:'Профиль уже активирован'});
   clearLock(req, 'act', req.user.id);
-  db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
   addHist(c.id, '✅ Профиль активирован на кассе', 'Кассир');
-  // Приветственный бонус — как и при активации сотрудником (/api/staff/activate-guest).
   grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(c.id)) });
+  res.json({token,needPin:true,customer:cust(db.prepare('SELECT * FROM customers WHERE id=?').get(c.id))});
 });
 
 authRouter.post('/api/auth/login', validate(LoginSchema), (req, res) => {
@@ -427,7 +421,8 @@ authRouter.post('/api/auth/login', validate(LoginSchema), (req, res) => {
     clearLock(req, 'login', p);
     clearLock(req, 'otp-send', p);
     if (!c.verified) {
-      db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
+      if (c.role === 'guest') verifyPendingGuestOwnership(db,c.id);
+      else db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
       addHist(c.id, 'Подтверждение номера по одноразовому коду', 'Система');
       grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
     }
@@ -489,6 +484,8 @@ authRouter.post('/api/auth/request-otp', async (req, res) => {
   if (respondOtpSendBlock(res, sendBlockReason)) return;
 
   const code = String(crypto.randomInt(1000, 10000));
+  if (!reserveOtpAttempt(req,res,'login')) return;
+  if (!otpStore.canFit([p])) return otpCapacityUnavailable(res);
   let via = 'telegram';
   let delivery = c.tg
     ? await tgSend(c.tg, `🔑 Код для входа в приложение: ${code}\nДействует 5 минут. Никому не сообщайте!`)
@@ -505,7 +502,7 @@ authRouter.post('/api/auth/request-otp', async (req, res) => {
     return res.status(503).json({ error });
   }
 
-  otpStore.set(p, { code, via, expires: now + 5 * 60 * 1000 });
+  if (!otpStore.trySetMany([[p, { code, via, expires: now + 5 * 60 * 1000 }]])) return otpCapacityUnavailable(res);
   recordOtpSend('login', p, now);
   registerFail(req, 'otp-send', p);
   res.json({ ok: true, via });
@@ -537,8 +534,20 @@ authRouter.post('/api/auth/activate', userGuard, validate(ActivateCodeSchema), (
 authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
   const c = db.prepare('SELECT * FROM customers WHERE id=?').get(String(req.body.id || ''));
   if (!c) return res.status(404).json({ error: 'Гость не найден' });
+  if (c.role !== 'guest') return res.status(403).json({error:'Активация доступна только гостям'});
   if (c.verified) return res.status(409).json({ error: 'Уже активирован' });
-  db.prepare('UPDATE customers SET verified=1, actcode=NULL WHERE id=?').run(c.id);
+  const pin = String(req.body.pin || '').trim();
+  if (!/^\d{4}$/.test(pin)) return res.status(400).json({error:'Попросите гостя выбрать новый PIN из 4 цифр'});
+  const freshHash = hashPin(pin);
+  const activated = db.transaction(() => {
+    const current = db.prepare('SELECT pin FROM customers WHERE id=?').get(c.id);
+    if (!current || current.pin === freshHash) return 'same-pin';
+    if (!verifyPendingGuestOwnership(db,c.id)) return 'conflict';
+    db.prepare('UPDATE customers SET pin=? WHERE id=?').run(freshHash,c.id);
+    return 'ok';
+  }).immediate();
+  if (activated === 'same-pin') return res.status(400).json({error:'Новый PIN должен отличаться от прежнего'});
+  if (activated !== 'ok') return res.status(409).json({error:'Уже активирован'});
   addHist(c.id, '✅ Профиль активирован сотрудником', 'Сотрудник');
   grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
   logEv(req.user.name, `активировал гостя ${c.name}`);
@@ -546,9 +555,18 @@ authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
 });
 
 authRouter.get('/api/staff/pending', pendingGuard, (req, res) => {
-  res.json({
-    pending: db.prepare('SELECT id,name,phone,actcode,created_at FROM customers WHERE verified=0 AND actcode IS NOT NULL ORDER BY created_at DESC LIMIT 20').all()
-  });
+  const pending = db.transaction(() => {
+    const rows = db.prepare("SELECT id,name,phone,actcode,created_at FROM customers WHERE role='guest' AND verified=0 AND actcode IS NOT NULL ORDER BY created_at DESC LIMIT 20").all();
+    // Upgrade old 4-digit invitations only at the trusted staff boundary.
+    for (const row of rows) {
+      if (!/^\d{8}$/.test(row.actcode)) {
+        row.actcode = newCashierActivationCode();
+        db.prepare('UPDATE customers SET actcode=? WHERE id=? AND verified=0').run(row.actcode,row.id);
+      }
+    }
+    return rows;
+  }).immediate();
+  res.json({pending});
 });
 
 // Настройка бонусов (только админ): регистрация, регистрация по QR, установка приложения.
@@ -612,7 +630,9 @@ authRouter.delete('/api/me', userGuard, (req, res) => {
   if (['admin', 'cashier', 'dispatch'].includes(req.user.role)) {
     return res.status(403).json({ error: 'Сотрудник не может удалить профиль. Сначала снимите права.' });
   }
-  db.transaction(() => {
+  const deleted = db.transaction(() => {
+    // Preserve fulfillment and ownership until staff completes or cancels the order.
+    if (db.prepare("SELECT 1 FROM orders WHERE cid=? AND status NOT IN ('done','cancel') LIMIT 1").get(cid)) return false;
     db.prepare("DELETE FROM tokens WHERE kind='user' AND ref=?").run(cid);
     db.prepare('DELETE FROM subs WHERE cid=?').run(cid);
     db.prepare('DELETE FROM fcm WHERE cid=?').run(cid);
@@ -625,7 +645,9 @@ authRouter.delete('/api/me', userGuard, (req, res) => {
     db.prepare(`DELETE FROM chat_access WHERE key IN (${chatPlaceholders})`).run(...chatKeys);
     db.prepare("UPDATE orders SET cid='', name='', phone='', addr='', comment='' WHERE cid=?").run(cid);
     db.prepare('DELETE FROM customers WHERE id=?').run(cid);
-  })();
+    return true;
+  }).immediate();
+  if (!deleted) return res.status(409).json({ code: 'ACTIVE_ORDERS_EXIST', error: 'У вас есть незавершённые заказы. Дождитесь выполнения или обратитесь в поддержку для отмены заказа перед удалением профиля.' });
   res.json({ ok: true });
 });
 

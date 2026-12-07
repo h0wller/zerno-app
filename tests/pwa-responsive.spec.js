@@ -105,35 +105,45 @@ test.describe('PWA Responsive Layout Audit', () => {
           });
 
           test('Оверлеи (#panel) помещаются во вьюпорт', async ({ page }) => {
+            const customer = { id: 'responsive-guest', name: 'Тестер', phone: '+79999991111', role: 'guest', verified: 1, stamps: 2 };
+            await page.addInitScript(() => {
+              localStorage.setItem('zt_brand', 'coffee');
+              localStorage.setItem('zt_inst_hide', '1');
+              sessionStorage.setItem('splashDone', '1');
+            });
+            await page.route('**/api/me', route => route.fulfill({ json: { customer } }));
             await page.goto(pg.url, { waitUntil: 'domcontentloaded' });
+            await page.waitForFunction(() => typeof window.openPanel === 'function' && typeof window.setUser === 'function' && document.documentElement.getAttribute('data-staff-ready') === '1');
+            await page.evaluate(user => {
+              window.setUser('responsive-guest-token', user);
+              window.__profileMeReady?.();
+              window.renderProfile?.();
+            }, customer);
             await ensureNoModal(page);
-
-            const panelToggle = page.locator('#profileTopBtn');
-            await panelToggle.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-
-            if (await panelToggle.isVisible().catch(() => false)) {
-              await panelToggle.click({ force: true });
-              await page.waitForTimeout(400);
-
-              const panelFits = await page.evaluate(() => {
-                const panel = document.getElementById('panel');
-                if (!panel || !panel.classList.contains('open')) return { ok: true, reason: 'not open' };
-                const rect = panel.getBoundingClientRect();
-                return {
-                  ok: rect.right <= window.innerWidth + 1 && rect.bottom <= window.innerHeight + 1,
-                  rect: { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left },
-                  viewport: { w: window.innerWidth, h: window.innerHeight }
-                };
-              });
-
-              expect(panelFits.ok,
-                `Шторка #panel выходит за вьюпорт: ${JSON.stringify(panelFits.rect)}`
-              ).toBe(true);
-
-              await page.evaluate(() => {
-                const p = document.getElementById('panel');
-                if (p) p.classList.remove('open');
-              });
+            await page.waitForFunction(() => {
+              const sheets = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+                .filter(link => link.href.includes('/app/ui/theme/'));
+              return sheets.length > 0 && sheets.every(link => link.media !== 'print' && link.sheet !== null);
+            });
+            const panel = page.locator('#panel');
+            if (vp.width <= 1180) {
+              const panelToggle = page.locator('#profileTopBtn');
+              await expect(panelToggle).toBeVisible();
+              await panelToggle.click();
+              await expect(panel).toHaveClass(/open/);
+              await expect.poll(() => panel.evaluate(node => {
+                const rect = node.getBoundingClientRect();
+                return rect.left >= -1 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1;
+              })).toBe(true);
+              await page.evaluate(() => window.closePanel());
+              await expect(panel).not.toHaveClass(/open/);
+            } else {
+              // Desktop uses an inline profile sidebar, not the off-canvas drawer.
+              await expect(panel).toBeVisible();
+              await expect.poll(() => panel.evaluate(node => {
+                const rect = node.getBoundingClientRect();
+                return rect.width > 0 && rect.left >= -1 && rect.right <= innerWidth + 1;
+              })).toBe(true);
             }
           });
 

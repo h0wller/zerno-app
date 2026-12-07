@@ -101,9 +101,12 @@ export function getDeliveryDays(now = new Date(), count = DELIVERY_SCHEDULE.slot
   });
 }
 
+export const MAX_DELIVERY_SLOT_BYTES = 64;
+
 export function validateDeliverySlot(slot, now = new Date()) {
-  const match = String(slot || '').trim().match(
-    /^(\d{2})\.(\d{2})\s*\|\s*(\d{2}):(\d{2})[–-](\d{2}):(\d{2})$/,
+  if (typeof slot !== 'string' || Buffer.byteLength(slot,'utf8') > MAX_DELIVERY_SLOT_BYTES) return {valid:false,reason:'length'};
+  const match = slot.trim().match(
+    /^(\d{2})\.(\d{2})[ \t]{0,4}\|[ \t]{0,4}(\d{2}):(\d{2})[–-](\d{2}):(\d{2})$/,
   );
   if (!match) return { valid: false, reason: 'format' };
 
@@ -162,6 +165,7 @@ export function validateDeliverySlot(slot, now = new Date()) {
 
   return {
     valid: true,
+    slot: `${dayText}.${monthText} | ${startHourText}:${startMinuteText}–${endHourText}:${endMinuteText}`,
     date: `${target.year}-${pad(month)}-${pad(day)}`,
     datePart: `${pad(day)}.${pad(month)}`,
     dayOffset: target.dayOffset,

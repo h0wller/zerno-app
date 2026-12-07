@@ -244,7 +244,7 @@ test('cashier activation code verifies a pending profile and grants the welcome 
     'SELECT actcode, verified FROM customers WHERE id=?'
   ).get(pending.json.customer.id);
   assert.equal(pendingRow?.verified, 0);
-  assert.match(pendingRow?.actcode || '', /^\d{4}$/);
+  assert.match(pendingRow?.actcode || '', /^\d{8}$/);
 
   const activation = await api(
     '/api/auth/activate-guest',
@@ -266,8 +266,14 @@ test('cashier activation code verifies a pending profile and grants the welcome 
   ).get(pending.json.customer.id).count;
   assert.equal(grants(), 1);
 
+  assert.ok(activation.json.token);
+  assert.notEqual(activation.json.token,pending.json.token);
+  assert.equal(activation.json.needPin,true);
+  assert.equal((await fetch(base+'/api/me',{headers:{authorization:'Bearer '+pending.json.token}})).status,401);
+  assert.equal((await api('/api/auth/login',{phone,pin:'1357'})).status,409);
+  assert.equal((await api('/api/auth/setup-pin',{pin:'7531'},activation.json.token)).status,200);
   const deliveryResponse = await fetch(base + '/api/me/free-delivery', {
-    headers: { authorization: 'Bearer ' + pending.json.token }
+    headers: { authorization: 'Bearer ' + activation.json.token }
   });
   assert.equal(deliveryResponse.status, 200);
   const delivery = await deliveryResponse.json();
@@ -276,7 +282,7 @@ test('cashier activation code verifies a pending profile and grants the welcome 
   const duplicateActivation = await api(
     '/api/auth/activate-guest',
     { code: pendingRow.actcode },
-    pending.json.token
+    activation.json.token
   );
   assert.equal(duplicateActivation.status, 409);
   assert.equal(grants(), 1);
@@ -312,7 +318,7 @@ test('cashier activation does not invent a welcome gift when bonus_cfg disables 
     const pendingRow = inspectDb.prepare(
       'SELECT actcode FROM customers WHERE id=?'
     ).get(pending.json.customer.id);
-    assert.match(pendingRow?.actcode || '', /^\d{4}$/);
+    assert.match(pendingRow?.actcode || '', /^\d{8}$/);
 
     const activation = await api(
       '/api/auth/activate-guest',
@@ -330,7 +336,7 @@ test('cashier activation does not invent a welcome gift when bonus_cfg disables 
     assert.equal(grants, 0);
 
     const deliveryResponse = await fetch(base + '/api/me/free-delivery', {
-      headers: { authorization: 'Bearer ' + pending.json.token }
+      headers: { authorization: 'Bearer ' + activation.json.token }
     });
     assert.equal(deliveryResponse.status, 200);
     assert.equal((await deliveryResponse.json()).code, null);
@@ -489,6 +495,17 @@ test('pending guest activates through a one-time Telegram pairing link using the
   }));
   assert.equal(String(activated?.tg), String(chatId));
   assert.equal(activated?.actcode, null);
+  const oldSession = await fetch(base + '/api/me', {headers:{authorization:'Bearer '+pending.json.token}});
+  assert.equal(oldSession.status,401);
+  assert.equal((await api('/api/auth/login',{phone,pin:'2468'})).status,409);
+  assert.equal((await api('/api/auth/request-otp',{phone})).status,200);
+  const loginMessage = await waitForTelegramMessage(message=>String(message.chat_id)===String(chatId) &&
+    /Код для входа в приложение: [0-9]{4}/.test(message.text || ''));
+  const code = loginMessage.text.match(/Код для входа в приложение: ([0-9]{4})/)[1];
+  const login = await api('/api/auth/login',{phone,otp:code});
+  assert.equal(login.status,200,JSON.stringify(login.json));
+  assert.equal(login.json.customer.id,pending.json.customer.id);
+  assert.equal(login.json.needPin,true);
   const bonusGrants = () => inspectDb.prepare(
     "SELECT COUNT(*) AS count FROM bonus_grants WHERE cid=? AND kind IN ('signup','qr')"
   ).get(pending.json.customer.id).count;
@@ -566,7 +583,7 @@ test('cashier-created guests get a PIN immediately and duplicate registration re
 
   const pendingPhone = '+7 900 000-09-91';
   const pending = await api('/api/auth/register', {
-    name: 'Existing Pending Guest', phone: pendingPhone, consent: true
+    name: 'Existing Pending Guest', phone: pendingPhone, pin: '8642', consent: true
   });
   assert.equal(pending.status, 200, JSON.stringify(pending.json));
   assert.equal(pending.json.customer?.verified, 0);
@@ -579,6 +596,10 @@ test('cashier-created guests get a PIN immediately and duplicate registration re
   assert.equal(activated.json.reused, true);
   assert.equal(activated.json.pinSet, true);
 
+  assert.equal(activated.json.pinPreserved,false);
+  assert.equal((await api('/api/auth/login', { phone: pendingPhone, pin: '8642' })).status,403);
+  const oldSession = await fetch(base + '/api/me', {headers:{authorization:'Bearer '+pending.json.token}});
+  assert.equal(oldSession.status,401);
   const activatedLogin = await api('/api/auth/login', { phone: pendingPhone, pin: '2468' });
   assert.equal(activatedLogin.status, 200, JSON.stringify(activatedLogin.json));
 });
@@ -591,9 +612,9 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   });
   assert.equal(missingConsent.status, 400);
   const missingPin = await api('/api/auth/request-reg-otp', {
-    name: 'Telegram Poll Guest', phone, consent: true, returnTo, via: 'tg'
+    phone: '+7 900 000-01-95', consent: true, returnTo, via: 'tg'
   });
-  assert.equal(missingPin.status, 400);
+  assert.equal(missingPin.status, 200);
   const unsafeReturn = await api('/api/auth/request-reg-otp', {
     name: 'Telegram Poll Guest', phone, pin: '1357', consent: true,
     returnTo: 'https://evil.example/collect', via: 'tg'
@@ -679,13 +700,25 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   const validPoll = await api('/api/auth/check-reg', { pollToken: requested.json.pollToken });
   assert.equal(validPoll.status, 200, JSON.stringify(validPoll.json));
   assert.equal(validPoll.json.confirmed, true);
-  assert.ok(validPoll.json.token);
-  assert.equal(validPoll.json.customer?.phone, phone);
-  assert.equal(validPoll.json.customer?.verified, 1);
-  const completedRow = inspectDb.prepare('SELECT pin, src FROM customers WHERE phone=?').get(phone);
-  assert.ok(completedRow?.pin);
+  assert.deepEqual(validPoll.json, {confirmed:true});
+  const completedRow = inspectDb.prepare('SELECT id,pin,src,verified FROM customers WHERE phone=?').get(phone);
+  assert.equal(completedRow?.pin, '');
+  assert.equal(completedRow?.verified, 1);
   assert.equal(completedRow?.src, 'qr');
-  const customerId = validPoll.json.customer.id;
+  const customerId = completedRow.id;
+  assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(customerId).n,0);
+  assert.equal((await api('/api/auth/login', {phone,pin:'1357'})).status,409);
+  const loginRequest = await api('/api/auth/request-otp',{phone});
+  assert.equal(loginRequest.status,200,JSON.stringify(loginRequest.json));
+  const delivered = await waitForTelegramMessage(message =>
+    String(message.chat_id)===String(chatId) && /Код для входа в приложение: [0-9]{4}/.test(message.text || ''));
+  const code = delivered.text.match(/Код для входа в приложение: ([0-9]{4})/)[1];
+  const login = await api('/api/auth/login',{phone,otp:code});
+  assert.equal(login.status,200,JSON.stringify(login.json));
+  assert.equal(login.json.customer.id,customerId);
+  assert.equal(login.json.needPin,true);
+  assert.ok(login.json.token);
+  assert.equal((await api('/api/auth/login',{phone,otp:code})).status,403);
   assert.deepEqual(
     inspectDb.prepare('SELECT kind FROM bonus_grants WHERE cid=?').all(customerId).map(row => row.kind),
     ['qr']
@@ -831,6 +864,10 @@ test('OTP login rejects wrong and expired codes, then consumes a valid code once
   const valid = await api('/api/auth/login', { phone, otp: '5731' });
   assert.equal(valid.status, 200, JSON.stringify(valid.json));
   assert.ok(valid.json.token);
+  assert.equal(valid.json.needPin,true);
+  const oldSession = await fetch(base + '/api/me',{headers:{authorization:'Bearer '+registered.json.token}});
+  assert.equal(oldSession.status,401);
+  assert.equal((await api('/api/auth/login',{phone,pin:'1234'})).status,409);
 
   const replay = await api('/api/auth/login', { phone, otp: '5731' });
   assert.equal(replay.status, 403);
@@ -1193,4 +1230,119 @@ test('Telegram phone linking requires explicit consent and accepts true or numer
   });
   assert.equal(numericOne.status, 200, JSON.stringify(numericOne.json));
   assert.equal(numericOne.json.needBotConfirm, true);
+});
+
+test('Telegram registration and signed launch never mint a session without fresh owner proof', async () => {
+  const phone = '+7 900 000-01-94';
+  const chatId = 900000194;
+  const requested = await api('/api/auth/request-reg-otp', {
+    name: 'Mini App Link Guest', phone, pin: '2468', consent: true, via: 'tg'
+  });
+  assert.equal(requested.status, 200, JSON.stringify(requested.json));
+  const start = new URL(requested.json.tgUrl).searchParams.get('start');
+  assert.equal((await webhook({
+    message: {chat:{id:chatId,type:'private'},from:{id:chatId},text:'/start '+start}
+  })).status,200);
+  assert.equal((await webhook({
+    message:{chat:{id:chatId,type:'private'},from:{id:chatId,first_name:'Mini App Link Guest'},
+      contact:{phone_number:phone,user_id:chatId}}
+  })).status,200);
+  const confirmation = await waitForTelegramMessage(message =>
+    String(message.chat_id)===String(chatId) && /Профиль готов,/.test(message.text || ''));
+  const buttons = confirmation.reply_markup.inline_keyboard.flat();
+  assert.equal(buttons.length,2);
+  const links = buttons.map(button => new URL(button.web_app.url));
+  assert.deepEqual(links.map(url=>url.searchParams.get('brand')),['coffee','delivery']);
+  for (const url of links) {
+    for (const name of ['auth_token','token','access_token','pollToken']) assert.equal(url.searchParams.has(name),false);
+  }
+  const signed = await api('/api/auth/tg-link',{initData:signTelegramInitData(chatId)});
+  assert.equal(signed.status,200,JSON.stringify(signed.json));
+  assert.deepEqual(signed.json,{needLogin:true});
+  const replay = await api('/api/auth/tg-link',{initData:signTelegramInitData(chatId),phone,consent:true,pin:'2468'});
+  assert.deepEqual(replay.json,{needLogin:true});
+  const poll = await api('/api/auth/check-reg',{pollToken:requested.json.pollToken});
+  assert.equal(poll.status,200);
+  assert.deepEqual(poll.json,{confirmed:true});
+  const account=inspectDb.prepare('SELECT id,pin FROM customers WHERE phone=?').get(phone);
+  assert.equal(account.pin,'');
+  assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(account.id).n,0);
+  assert.equal((await api('/api/auth/login',{phone,pin:'2468'})).status,409);
+});
+
+
+test('generic Telegram contact verification revokes the pending guest credentials', async () => {
+  const phone = '+7 900 000-09-92';
+  const chatId = 900000992;
+  const pending = await api('/api/auth/register',{name:'Unverified Contact Guest',phone,pin:'8642',consent:true});
+  assert.equal(pending.status,200,JSON.stringify(pending.json));
+  assert.equal(pending.json.customer.verified,0);
+  const result = await webhook({message:{chat:{id:chatId,type:'private'},from:{id:chatId},contact:{phone_number:phone,user_id:chatId}}});
+  assert.equal(result.status,200);
+  await waitForTelegramMessage(message => String(message.chat_id)===String(chatId) && /Прежний PIN сброшен/.test(message.text||''));
+  const current = inspectDb.prepare('SELECT verified,pin FROM customers WHERE id=?').get(pending.json.customer.id);
+  assert.equal(current.verified,1);
+  assert.equal(current.pin,'');
+  const oldLogin = await api('/api/auth/login',{phone,pin:'8642'});
+  assert.equal(oldLogin.status,409);
+  assert.equal((await fetch(base+'/api/me',{headers:{authorization:'Bearer '+pending.json.token}})).status,401);
+});
+
+
+test('cashier cannot set credentials for a staff account matched by phone', async () => {
+  const cashierPhone='+79080001001', adminPhone='+79080001002';
+  const cashier=await api('/api/auth/register',{name:'Cashier Guard',phone:cashierPhone,pin:'1946',consent:true});
+  const admin=await api('/api/auth/register',{name:'Admin Guard',phone:adminPhone,pin:'1947',consent:true});
+  assert.equal(cashier.status,200); assert.equal(admin.status,200);
+  inspectDb.prepare("UPDATE customers SET role='cashier',verified=1 WHERE id=?").run(cashier.json.customer.id);
+  inspectDb.prepare("UPDATE customers SET role='admin',verified=1,pin='' WHERE id=?").run(admin.json.customer.id);
+  const denied=await api('/api/staff/customers',{name:'Admin Guard',phone:adminPhone,pin:'8642'},cashier.json.token);
+  assert.equal(denied.status,403);
+  assert.equal(inspectDb.prepare('SELECT pin FROM customers WHERE id=?').get(admin.json.customer.id).pin,'');
+  assert.equal((await api('/api/auth/login',{phone:adminPhone,pin:'8642'})).status,409);
+});
+
+test('both Telegram challenge endpoints reject oversized return paths before allocating state', async () => {
+  const phone='+79080001003';
+  const bad='/?q='+ 'x'.repeat(2048);
+  const reg=await api('/api/auth/request-reg-otp',{phone,consent:true,via:'tg',returnTo:bad});
+  assert.equal(reg.status,400);
+  const pending=await api('/api/auth/register',{name:'Return Path Guest',phone,pin:'1948',consent:true});
+  assert.equal(pending.status,200);
+  assert.equal((await api('/api/auth/tg-link/request',{returnTo:bad},pending.json.token)).status,400);
+  assert.equal((await api('/api/auth/tg-link/request',{returnTo:'/?brand=coffee'},pending.json.token)).status,200);
+});
+
+test('registration attempt budget is shared across rotating phone numbers and both launch entrypoints', async () => {
+  const suffix = Date.now().toString().slice(-5);
+  let denied = false;
+  let fallbackVerified=false;
+  for(let i=0;i<31;i++){
+    const phone = '+7908'+suffix+i.toString().padStart(2,'0');
+    const result = await api('/api/auth/request-reg-otp',{phone,consent:true,via:'tg'});
+    if(result.status===429){
+      assert.equal(result.json.code,'OTP_ATTEMPT_LIMIT');
+      denied=true;
+      break;
+    }
+    assert.equal(result.status,200,JSON.stringify(result.json));
+    const start=new URL(result.json.tgUrl).searchParams.get('start');
+    if (!fallbackVerified && start.startsWith('r2_')) {
+      const chatId=900099887;
+      assert.equal((await webhook({message:{chat:{id:chatId,type:'private'},from:{id:chatId},text:'/start '+start}})).status,200);
+      assert.deepEqual((await api('/api/auth/check-reg',{pollToken:result.json.pollToken})).json,{confirmed:false});
+      assert.equal((await webhook({message:{chat:{id:chatId,type:'private'},from:{id:chatId,first_name:'Fallback Guest'},contact:{phone_number:phone,user_id:chatId}}})).status,200);
+      await waitForTelegramMessage(m=>String(m.chat_id)===String(chatId)&&/Профиль готов,/.test(m.text||''));
+      assert.deepEqual((await api('/api/auth/check-reg',{pollToken:result.json.pollToken})).json,{confirmed:true});
+      const account=inspectDb.prepare('SELECT id,verified FROM customers WHERE phone=?').get('+7 '+phone.slice(2,5)+' '+phone.slice(5,8)+'-'+phone.slice(8,10)+'-'+phone.slice(10));
+      assert.ok(account?.verified);
+      assert.equal(inspectDb.prepare("SELECT COUNT(*) n FROM tokens WHERE ref=? AND kind='user'").get(account.id).n,0);
+      fallbackVerified=true;
+    }
+  }
+  assert.equal(denied,true);
+  assert.equal(fallbackVerified,true,'registration proceeds through encrypted fallback even when the network metadata cache is full');
+  const linked = await api('/api/auth/tg-link',{phone:'+79089999888',consent:true,initData:signTelegramInitData(900099888)});
+  assert.equal(linked.status,429);
+  assert.equal(linked.json.code,'OTP_ATTEMPT_LIMIT');
 });

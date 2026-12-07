@@ -34,3 +34,16 @@ export function createCustomer(name, phone, pin, createdBy = 'Приложени
     return { customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(id)) };
   }).immediate();
 }
+
+/** First verified ownership must not inherit credentials created before proof. */
+export function verifyPendingGuestOwnership(database, customerId) {
+  return database.transaction(() => {
+    const changed = database.prepare("UPDATE customers SET verified=1,actcode=NULL,pin='' WHERE id=? AND verified=0 AND role='guest'").run(customerId).changes;
+    if (changed) {
+      database.prepare("DELETE FROM tokens WHERE ref=? AND kind='user'").run(customerId);
+      database.prepare('DELETE FROM subs WHERE cid=?').run(customerId);
+      database.prepare('DELETE FROM fcm WHERE cid=?').run(customerId);
+    }
+    return changed;
+  }).immediate();
+}

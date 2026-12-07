@@ -423,14 +423,18 @@ test('employee activation verifies a pending guest and unlocks order creation', 
   const activation = await request('/staff/activate-guest', {
     method: 'POST',
     token: adminToken,
-    body: { id: guestId },
+    body: { id: guestId, pin:'7531' },
   });
   assert.equal(activation.status, 200, JSON.stringify(activation.json));
   assert.equal(db.prepare('SELECT verified FROM customers WHERE id=?').get(guestId).verified, 1);
 
+  const rejected = await request('/orders',{method:'POST',token:guestToken,body:orderBody('ord_staff_activated_guest_004',1)});
+  assert.equal(rejected.status,401);
+  const login = await request('/auth/login',{method:'POST',body:{phone:'+7 900 200-01-04',pin:'7531'}});
+  assert.equal(login.status,200,JSON.stringify(login.json));
   const order = await request('/orders', {
     method: 'POST',
-    token: guestToken,
+    token: login.json.token,
     body: orderBody('ord_staff_activated_guest_004', 1),
   });
   assert.equal(order.status, 200, JSON.stringify(order.json));
@@ -521,4 +525,189 @@ test('individual delay rejects a historical regular order even when addressed by
 
   assert.equal(response.status, 409, JSON.stringify(response.json));
   assert.equal(db.prepare('SELECT eta FROM orders WHERE id=?').get(order.id).eta, '');
+});
+
+test('dispatcher queue retains all unfinished orders regardless of age or backlog', async () => {
+  const token = await registerVerified('Queue Dispatcher', '+7 900 200-03-21');
+  await activateStaff(token, 'integration-order-verification-dispatch-2026');
+  const customerId = customerIdForToken(token);
+  const old = '2000-01-01T10:00:00.000Z';
+  const recent = new Date().toISOString();
+  const insert = db.prepare(`INSERT INTO orders
+    (id,no,cid,name,method,items,gifts,status,created,updated,status_changed_at,by_staff)
+    VALUES(?,?,?,?,?,'[]','[]',?,?,?,?,?)`);
+  const seed = (no, status, date, staff = 0) =>
+    insert.run('queue-' + no, no, customerId, 'Queue test', 'delivery', status, date, date, date, staff);
+  db.transaction(() => {
+    seed(1, 'cook', old);
+    for (let no = 2; no <= 57; no++) seed(no, 'new', recent, no % 2);
+    seed(58, 'done', recent);
+    seed(59, 'cancel', recent);
+    seed(60, 'done', old);
+  })();
+
+  const active = await request('/orders', { token });
+  assert.equal(active.status, 200);
+  assert.deepEqual(active.json.orders.map(o => o.no), Array.from({ length: 50 }, (_, i) => 57 - i));
+  assert.equal(active.json.nextBeforeNo, 8);
+  const next = await request('/orders?beforeNo=' + active.json.nextBeforeNo, { token });
+  assert.equal(next.status, 200);
+  assert.deepEqual(next.json.orders.map(o => o.no), [7,6,5,4,3,2,1]);
+  assert.equal(next.json.orders.find(o => o.no === 1).status, 'cook');
+  assert.equal(next.json.nextBeforeNo, null);
+
+  const fresh = await request('/orders?status=new', { token });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.json.orders.length, 50);
+  const freshNext = await request('/orders?status=new&beforeNo=' + fresh.json.nextBeforeNo, { token });
+  assert.deepEqual(freshNext.json.orders.map(o => o.no), [7,6,5,4,3,2]);
+  assert.equal(freshNext.json.nextBeforeNo, null);
+  assert.ok(fresh.json.orders.every(o => o.status === 'new'));
+
+  const guests = await request('/orders?staff=0', { token });
+  assert.equal(guests.status, 200);
+  assert.deepEqual(guests.json.orders.map(o => o.no), [56,54,52,50,48,46,44,42,40,38,36,34,32,30,28,26,24,22,20,18,16,14,12,10,8,6,4,2,1]);
+  const staff = await request('/orders?staff=1', { token });
+  assert.equal(staff.status, 200);
+  assert.equal(staff.json.orders.length, 28);
+
+  // The explicitly requested legacy recent/history view stays bounded.
+  const legacy = await request('/orders?done=0', { token });
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.json.orders.length, 50);
+  assert.ok(legacy.json.orders.some(o => o.status === 'done'));
+  assert.ok(legacy.json.orders.every(o => o.no !== 1 && o.no !== 60));
+  const history = await request('/orders?status=done', { token });
+  assert.equal(history.status, 200);
+  assert.deepEqual(history.json.orders.map(o => o.no), [60,58]);
+});
+
+test('customer exact order lookup reaches older orders and never returns another owner\'s order', async () => {
+  const owner = await registerVerified('Exact Owner', '+7 900 200-03-22');
+  const other = await registerVerified('Exact Other', '+7 900 200-03-23');
+  const ownerId = customerIdForToken(owner);
+  const otherId = customerIdForToken(other);
+  const insert = db.prepare(`INSERT INTO orders(id,no,cid,name,method,items,gifts,status,created,updated)
+    VALUES(?,?,?,?,?,'[]','[]','done',?,?)`);
+  const now = new Date().toISOString();
+  for (let no = 1; no <= 22; no++) insert.run('exact-' + no, no, ownerId, 'Test', 'pickup', now, now);
+  insert.run('exact-other', 23, otherId, 'Test', 'pickup', now, now);
+  const recent = await request('/orders/mine', { token: owner });
+  assert.equal(recent.json.orders.length, 20);
+  assert.ok(recent.json.orders.every(order => order.no !== 1));
+  for (const query of ['no=1', 'id=exact-1']) {
+    const found = await request('/orders/mine?' + query, { token: owner });
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.json.orders.map(o => o.id), ['exact-1']);
+    const foreign = await request('/orders/mine?' + query, { token: other });
+    assert.equal(foreign.status, 200);
+    assert.deepEqual(foreign.json.orders, []);
+  }
+  for (const query of ['no=0', 'no=1x', 'no=1&no=2', 'no=1&id=exact-1', 'id=']) {
+    assert.equal((await request('/orders/mine?' + query, { token: owner })).status, 400, query);
+  }
+  assert.equal((await request('/orders/mine?no=1')).status, 401);
+});
+
+test('active order quota preserves idempotent replay and releases terminal capacity', async () => {
+  const token = await registerVerified('Quota Guest', '+7 900 200-03-24');
+  const cid = customerIdForToken(token);
+  const now = new Date().toISOString();
+  const insert = db.prepare(`INSERT INTO orders(id,no,cid,name,method,items,gifts,status,created,updated)
+    VALUES(?,?,?,?,?,'[]','[]','new',?,?)`);
+  for (let n = 1; n <= 19; n++) insert.run('quota-' + n, n, cid, 'Quota', 'pickup', now, now);
+  const body = orderBody('quota-last-001');
+  const first = await request('/orders', { method: 'POST', token, body });
+  assert.equal(first.status, 200);
+  const rejected = await request('/orders', { method: 'POST', token, body: orderBody('quota-next-001') });
+  assert.equal(rejected.status, 409);
+  assert.equal(rejected.json.code, 'ACTIVE_ORDER_LIMIT');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders WHERE cid=?').get(cid).n, 20);
+  const replay = await request('/orders', { method: 'POST', token, body });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.json.order.id, first.json.order.id);
+  db.prepare("UPDATE orders SET status='done' WHERE id='quota-1'").run();
+  const after = await request('/orders', { method: 'POST', token, body: orderBody('quota-next-001') });
+  assert.equal(after.status, 200);
+});
+
+test('modifier limit rejects invalid cart before order insertion', async () => {
+  const token = await registerVerified('Modifier Limit', '+7 900 200-03-26');
+  const body = orderBody('modifier-limit-001');
+  body.items[0].modifiers = Array.from({length: 21}, () => ({ id: 'idempotency-pizza' }));
+  const rejected = await request('/orders', { method: 'POST', token, body });
+  assert.equal(rejected.status, 400);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n, 0);
+  body.items[0].modifiers = [];
+  const accepted = await request('/orders', { method: 'POST', token, body });
+  assert.equal(accepted.status, 200);
+});
+
+test('account deletion waits for active fulfillment without losing customer or order', async () => {
+  const token = await registerVerified('Deletion Guest', '+7 900 200-03-27');
+  const cid = customerIdForToken(token);
+  const created = await request('/orders', { method: 'POST', token, body: orderBody('delete-active-001') });
+  assert.equal(created.status, 200);
+  const order = created.json.order;
+  const blocked = await request('/me', { method: 'DELETE', token });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json.code, 'ACTIVE_ORDERS_EXIST');
+  assert.equal(db.prepare('SELECT cid FROM orders WHERE id=?').get(order.id).cid, cid);
+  assert.equal((await request('/me', { token })).status, 200);
+  db.prepare("UPDATE orders SET status='done' WHERE id=?").run(order.id);
+  assert.equal((await request('/me', { method: 'DELETE', token })).status, 200);
+  assert.equal(db.prepare('SELECT cid FROM orders WHERE id=?').get(order.id).cid, '');
+  assert.equal((await request('/me', { token })).status, 401);
+});
+
+test('oversized delivery addresses are rejected and historical oversized rows are flagged in list responses', async () => {
+  const token = await registerVerified('Address Guest', '+7 900 200-03-28');
+  const staff = await registerVerified('Address Dispatcher', '+7 900 200-03-29');
+  await activateStaff(staff, 'integration-order-verification-dispatch-2026');
+  const body = orderBody('address-limit-001');
+  for (const extra of [
+    {street:'x'.repeat(121),house:'1'},
+    {street:'Советская',house:'1'.repeat(21)},
+    {addr:'x'.repeat(501)}
+  ]) {
+    const rejected = await request('/orders', {method:'POST',token,body:{...body,...extra}});
+    assert.equal(rejected.status,400,JSON.stringify(rejected.json));
+    assert.equal(rejected.json.code,'ADDRESS_TOO_LONG');
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0);
+  const created = await request('/orders',{method:'POST',token,body});
+  assert.equal(created.status,200);
+  const id = created.json.order.id;
+  const legacy = 'x'.repeat(501);
+  db.prepare('UPDATE orders SET addr=? WHERE id=?').run(legacy,id);
+  const queue = await request('/orders',{token:staff});
+  const found = queue.json.orders.find(o=>o.id===id);
+  assert.ok(found.addr.length<=500);
+  assert.equal(found.address_truncated,true);
+  const mine = await request('/orders/mine?id='+encodeURIComponent(id),{token});
+  assert.equal(mine.json.orders[0].address_truncated,true);
+  assert.equal(db.prepare('SELECT addr FROM orders WHERE id=?').get(id).addr,legacy);
+});
+
+test('oversized delivery slots are rejected and legacy slot values remain bounded in public and staff reads',async()=>{
+  const token=await registerVerified('Slot Guest','+7 900 200-03-30');
+  const staff=await registerVerified('Slot Dispatcher','+7 900 200-03-31');
+  await activateStaff(staff,'integration-order-verification-dispatch-2026');
+  const long='26.10'+' '.repeat(10000)+'|20:30–21:00';
+  const rejected=await request('/orders',{method:'POST',token,body:{...orderBody('slot-limit-001'),slot:long}});
+  assert.equal(rejected.status,400);
+  assert.equal(rejected.json.code,'SLOT_TOO_LONG');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0);
+  const created=await request('/orders',{method:'POST',token,body:orderBody('slot-limit-002')});
+  assert.equal(created.status,200);
+  const id=created.json.order.id;
+  db.prepare('UPDATE orders SET slot=?,is_preorder=1 WHERE id=?').run(long,id);
+  const queue=await request('/orders',{token:staff});
+  assert.ok(queue.json.orders.find(o=>o.id===id).slot.length<=64);
+  const mine=await request('/orders/mine?id='+id,{token});
+  assert.ok(mine.json.orders[0].slot.length<=64);
+  const delivery=await request('/delivery/info');
+  assert.equal(delivery.status,200);
+  assert.ok(delivery.json.busySlots.every(s=>s.length<=64));
+  assert.equal(db.prepare('SELECT slot FROM orders WHERE id=?').get(id).slot,long);
 });

@@ -123,6 +123,35 @@ CREATE TABLE IF NOT EXISTS fcm(
   const mcols = db.prepare('PRAGMA table_info(chat_meta)').all().map(c => c.name);
   if (mcols.length && !mcols.includes('staff_in')) db.exec('ALTER TABLE chat_meta ADD COLUMN staff_in INTEGER DEFAULT 0');
   if (mcols.length && !mcols.includes('ctx')) db.exec(`ALTER TABLE chat_meta ADD COLUMN ctx TEXT DEFAULT 'coffee'`);
+  if (!mcols.includes('last_staff_notify_at')) db.exec('ALTER TABLE chat_meta ADD COLUMN last_staff_notify_at INTEGER NOT NULL DEFAULT 0');
+  if (!mcols.includes('staff_ever')) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE chat_meta ADD COLUMN staff_ever INTEGER NOT NULL DEFAULT 0');
+      db.exec(`UPDATE chat_meta SET staff_ever=1 WHERE staff_in=1 OR closed=1 OR EXISTS(
+        SELECT 1 FROM chat WHERE chat.key=chat_meta.key AND (human=1 OR who IN ('staff','system'))
+      )`);
+    }).immediate();
+  }
+  const accessCols = db.prepare('PRAGMA table_info(chat_access)').all().map(c => c.name);
+  if (!accessCols.includes('last_activity_at')) {
+    db.transaction(() => {
+      db.exec("ALTER TABLE chat_access ADD COLUMN last_activity_at TEXT NOT NULL DEFAULT ''");
+      db.exec(`UPDATE chat_access SET last_activity_at=COALESCE(
+        (SELECT MAX(ts) FROM chat WHERE chat.key=chat_access.key), created_at
+      )`);
+    }).immediate();
+  }
+
+  if (!accessCols.includes('client_hash')) db.exec("ALTER TABLE chat_access ADD COLUMN client_hash TEXT NOT NULL DEFAULT ''");
+  const rateCols = db.prepare('PRAGMA table_info(chat_rate_limits)').all().map(c=>c.name);
+  if (!rateCols.includes('client_hash')) {
+    db.transaction(()=>{
+      db.exec("ALTER TABLE chat_rate_limits ADD COLUMN client_hash TEXT NOT NULL DEFAULT ''");
+      // The old opaque keys have no recoverable client identity; these are only
+      // minute-window counters, not conversation or customer data.
+      db.exec('DELETE FROM chat_rate_limits');
+    }).immediate();
+  }
 
   const tcols = db.prepare('PRAGMA table_info(customers)').all().map(c => c.name);
   if (tcols.length && !tcols.includes('tg')) db.exec('ALTER TABLE customers ADD COLUMN tg TEXT');
@@ -209,12 +238,20 @@ CREATE TABLE IF NOT EXISTS fcm(
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_orders_cid ON orders(cid);
+    CREATE INDEX IF NOT EXISTS idx_orders_active_no ON orders(no DESC, id DESC) WHERE status NOT IN ('done','cancel');
+    CREATE INDEX IF NOT EXISTS idx_orders_active_cid ON orders(cid) WHERE status NOT IN ('done','cancel');
+    CREATE INDEX IF NOT EXISTS idx_orders_status_no ON orders(status, no DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created);
     CREATE INDEX IF NOT EXISTS idx_orders_history_created ON orders(created, no DESC) WHERE status IN ('done', 'cancel');
     CREATE INDEX IF NOT EXISTS idx_orders_history_no ON orders(no DESC) WHERE status IN ('done', 'cancel');
     CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_order_id ON orders(cid, client_order_id) WHERE client_order_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_history_cid ON history(cid);
     CREATE INDEX IF NOT EXISTS idx_chat_key ON chat(key);
+    CREATE INDEX IF NOT EXISTS idx_chat_waiting_key ON chat(key) WHERE who='guest' AND human=1;
+    CREATE INDEX IF NOT EXISTS idx_chat_meta_active_ctx ON chat_meta(ctx, closed);
+    CREATE INDEX IF NOT EXISTS idx_chat_access_activity ON chat_access(last_activity_at);
+    CREATE INDEX IF NOT EXISTS idx_chat_access_client ON chat_access(client_hash);
+    CREATE INDEX IF NOT EXISTS idx_chat_rate_limits_client ON chat_rate_limits(client_hash);
     CREATE TABLE IF NOT EXISTS bonus_grants(cid TEXT, kind TEXT, ts TEXT, PRIMARY KEY(cid, kind));
   `);
 

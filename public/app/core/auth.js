@@ -267,13 +267,16 @@
   }
 
   async function performAccountDeletion() {
-    await unsubscribePushSubscription(false);
     try {
       await api('/me', { method: 'DELETE' });
     } catch (error) {
-      alert('Не удалось удалить профиль. Попробуйте позже или напишите на почту из политики конфиденциальности.');
+      alert(error?.data?.code === 'ACTIVE_ORDERS_EXIST'
+        ? error.message
+        : 'Не удалось удалить профиль. Попробуйте позже или напишите на почту из политики конфиденциальности.');
       return false;
     }
+    // A rejected deletion must not disable delivery notifications on this device.
+    await unsubscribePushSubscription(false);
     resetAuthenticatedUser();
     alert('Профиль удалён.');
     openAuth();
@@ -282,22 +285,22 @@
   window.performAccountDeletion = performAccountDeletion;
 
   document.addEventListener('DOMContentLoaded', function () {
-    async function checkTgAutoLogin() {
+    async function checkTgLaunch() {
       if (localStorage.getItem('zt_user')) return;
       var tg = window.Telegram && window.Telegram.WebApp;
       var initData = tg && tg.initData;
       if (!initData) return;
+      var revision = Number(window.__authSessionRevision) || 0;
       try {
         if (typeof tg.ready === 'function') tg.ready();
         var r = await api('/auth/tg-link', {
           method: 'POST',
           body: { initData: initData }
         });
-        if (r && r.token && r.customer) {
-          window.setUser(r.token, r.customer);
-          if (typeof renderAll === 'function') renderAll();
-          if (typeof toast === 'function') toast('Вход выполнен через Telegram', '🤖');
-          closeAuth();
+        if ((Number(window.__authSessionRevision) || 0) !== revision || localStorage.getItem('zt_user')) return;
+        if (r && r.needLogin) {
+          openAuth(true);
+          toast('Для входа подтвердите номер кодом из Telegram или используйте свой PIN.', '🔑');
         } else if (r && r.needPhone) {
           window.__tgInitData = initData;
           window.__tgUser = r.tgUser;
@@ -306,7 +309,7 @@
         }
       } catch (_) {}
     }
-    checkTgAutoLogin();
+    checkTgLaunch();
 
     var toLogin = document.getElementById('toLogin');
     if (toLogin) toLogin.onclick = function () { authSwap(true); };
@@ -440,7 +443,7 @@
         } finally {
           otpBtn.disabled = false;
           otpBtn.removeAttribute('aria-busy');
-          otpBtn.textContent = '🔑 Не помню PIN — получить код';
+          otpBtn.textContent = '🔑 Получить код для входа';
           endAuthOperation();
         }
       };

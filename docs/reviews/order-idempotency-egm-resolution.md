@@ -8,7 +8,8 @@
 - The request fingerprint is SHA-256 over canonical JSON with object keys sorted recursively and `client_order_id` excluded.
 - Same customer + same key + same fingerprint returns the existing order with HTTP 200.
 - Same customer + same key + different fingerprint returns HTTP 409 with `IDEMPOTENCY_KEY_REUSED` and the already-created order. The client opens that order, preserves the current cart, and clears the stale attempt key so a deliberate new checkout can use a new key.
-- Different keys remain distinct orders. Requests from older clients without a key remain supported.
+- Different keys remain distinct orders. Requests from older clients without a key remain supported, subject to the same active-order quota.
+- Active orders are limited to 20 per guest account and 100 per staff account; terminal orders release capacity. The quota is checked inside the immediate creation transaction, after replay detection. Replays are exempt; rejection does not consume a key or promo.
 
 ## Atomicity and persistence
 
@@ -21,6 +22,7 @@
 ## Client retry lifecycle
 
 - The client stores one pending key in local storage per customer.
+- Checkout captures the current token, customer ID and session revision before asynchronous validation. A changed identity prevents submission or application of the old result. A response for an already-submitted order in an obsolete session leaves the original customer's pending key for reconciliation; it must not clear the new customer's draft, cart, or key.
 - Network errors and reloads retain the key, so an uncertain retry cannot silently become a second order.
 - A confirmed success clears the key.
 - If the same key is presented with changed checkout data, the server returns the original order as a conflict. The client surfaces that order and leaves the edited cart intact before allowing a new attempt.

@@ -255,3 +255,100 @@ for (const viewport of [
     expect(bounds.width).toBeLessThanOrEqual(400 + 1);
   });
 }
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: cancelled touch restores the profile drawer and backdrop`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      localStorage.setItem('zt_inst_hide', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.goto('/?brand=' + brand);
+    await page.waitForFunction(() => typeof window.openPanel === 'function');
+    await page.waitForFunction(() => {
+      const sheets = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+        .filter(link => link.href.includes('/app/ui/theme/'));
+      return sheets.length > 0 && sheets.every(link => link.media !== 'print' && link.sheet !== null);
+    });
+    await page.evaluate(() => window.openPanel());
+    const panel = page.locator('#panel');
+    await expect(panel).toHaveClass(/open/);
+    await expect.poll(() => panel.evaluate(node =>
+      Math.abs(node.getBoundingClientRect().right - innerWidth)
+    )).toBeLessThanOrEqual(1);
+    const client = await page.context().newCDPSession(page);
+    const rect = await panel.boundingBox();
+    const x = Math.ceil(rect.x + 15);
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x, y: 300, id: 1 }],
+    });
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{ x: x + 80, y: 300, id: 1 }],
+    });
+    await expect.poll(() => panel.evaluate(node => node.style.transform)).toContain('translateX(');
+    await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await client.detach();
+    await expect(panel).toHaveClass(/open/);
+    await expect.poll(() => panel.evaluate(node => node.style.transform)).toBe('');
+    await expect.poll(() => page.locator('#overlay').evaluate(node => node.style.opacity)).toBe('');
+    await expect.poll(() => panel.evaluate(node =>
+      Math.abs(node.getBoundingClientRect().right - innerWidth)
+    )).toBeLessThanOrEqual(1);
+  });
+}
+
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`${brand}: a pending swipe cannot close a reopened profile`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      localStorage.setItem('zt_inst_hide', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.goto('/?brand=' + brand);
+    await page.waitForFunction(() => typeof window.openPanel === 'function' && typeof window.closePanel === 'function');
+    await page.waitForFunction(() => {
+      const sheets = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+        .filter(link => link.href.includes('/app/ui/theme/'));
+      return sheets.length > 0 && sheets.every(link => link.media !== 'print' && link.sheet !== null);
+    });
+    await page.evaluate(() => window.openPanel());
+    const panel = page.locator('#panel');
+    await expect(panel).toHaveClass(/open/);
+    await expect.poll(() => panel.evaluate(node =>
+      Math.abs(node.getBoundingClientRect().right - innerWidth)
+    )).toBeLessThanOrEqual(1);
+
+    // Keep the entire gesture and external close/reopen within the same task.
+    // Synthetic touch events here exercise the owner lifecycle, not native iOS input.
+    await page.clock.install();
+    await page.evaluate(() => {
+      const node = document.getElementById('panel');
+      function dispatch(type, x) {
+        const touches = type === 'touchend' ? [] : [
+          new Touch({ identifier: 1, target: node, clientX: x, clientY: 100 }),
+        ];
+        node.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches }));
+      }
+      dispatch('touchstart', 50);
+      dispatch('touchmove', 220);
+      dispatch('touchend', 220);
+      window.closePanel();
+      window.openPanel();
+    });
+    // The old delayed close ran after 330ms; observe past that deadline.
+    await page.clock.runFor(450);
+    await expect(panel).toHaveClass(/open/);
+    await expect.poll(() => panel.evaluate(node => node.style.transform)).toBe('');
+    await expect(page.locator('#overlay')).toHaveClass(/show/);
+    await expect.poll(() => page.locator('#overlay').evaluate(node => node.style.opacity)).toBe('');
+    await expect.poll(() => panel.evaluate(node =>
+      Math.abs(node.getBoundingClientRect().right - innerWidth)
+    )).toBeLessThanOrEqual(1);
+    await testInfo.attach(`${brand}-profile-reopened-after-swipe`, {
+      body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png'
+    });
+  });
+}

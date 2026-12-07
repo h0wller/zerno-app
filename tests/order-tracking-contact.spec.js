@@ -322,3 +322,281 @@ test('карточка трекинга различает отмену и са�
   await expect(modal).toContainText('Доставка:');
   await expect(modal).toContainText('Советская, 10');
 });
+
+test('a late terminal response for a closed order cannot replace or stop tracking a newer order', async ({ page }) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const originalApi = window.api;
+    const first = { id: 'late-a', no: 901, status: 'new', method: 'delivery', total: 500, items: [] };
+    const second = { ...first, id: 'current-b', no: 902 };
+    window.__trackRace = { first, second, pending: [], current: second };
+    window.api = function (path, ...args) {
+      if (path !== '/orders/mine') return originalApi.call(this, path, ...args);
+      return new Promise(resolve => window.__trackRace.pending.push(resolve));
+    };
+    window.openOrderTrackModal(first);
+  });
+  const modal = page.locator('#orderTrackModal');
+  await expect(modal.locator('.ot-title')).toContainText('#901');
+  await page.clock.runFor(5000);
+  await expect.poll(() => page.evaluate(() => window.__trackRace.pending.length)).toBe(1);
+  await page.evaluate(async () => {
+    const race = window.__trackRace;
+    window.closeOrderTrackModal();
+    window.openOrderTrackModal(race.second);
+    race.pending.shift()({ orders: [{ ...race.first, status: 'done' }] });
+    await Promise.resolve();
+  });
+  await expect(modal.locator('.ot-title')).toContainText('#902');
+  await page.clock.runFor(5000);
+  await expect.poll(() => page.evaluate(() => window.__trackRace.pending.length)).toBe(1);
+  await page.evaluate(async () => {
+    const race = window.__trackRace;
+    race.pending.shift()({ orders: [{ ...race.second, status: 'way' }] });
+    await Promise.resolve();
+  });
+  await expect(modal.locator('.ot-title')).toContainText('#902');
+  await expect(modal).toContainText('Курьер выехал');
+});
+
+test('opening another order with identical details updates the order number', async ({ page }) => {
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const order = { id: 'same-a', no: 903, status: 'new', method: 'delivery', total: 500, items: [] };
+    window.openOrderTrackModal(order);
+    window.openOrderTrackModal({ ...order, id: 'same-b', no: 904 });
+  });
+  await expect(page.locator('#orderTrackModal .ot-title')).toContainText('#904');
+});
+
+test('delivery tracker distinguishes every actual status at mobile and landscape sizes', async ({ page }, testInfo) => {
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    for (const [status, index, label] of [['new', 0, 'Оформлен'], ['accept', 1, 'Принят'], ['cook', 2, 'Готовится'], ['way', 3, 'Курьер в пути'], ['done', 4, 'Доставлен']]) {
+      await page.evaluate(stage => window.openOrderTrackModal({
+        id: 'five-stage-order', no: 905, status: stage, method: 'delivery', total: 500, items: []
+      }), status);
+      const modal = page.locator('#orderTrackModal');
+      await expect(modal.locator('.ot-progress')).toHaveAttribute('data-step-idx', String(index));
+      await expect(modal.locator('.ot-step')).toHaveCount(5);
+      await expect(modal.locator('.ot-step.active .ot-lbl')).toHaveText(label);
+      await expect(modal.locator('.ot-step[aria-current="step"]')).toHaveCount(1);
+      const fits = await modal.locator('.ot-progress').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      expect(fits).toBe(true);
+      const geometry = await modal.evaluate(el => {
+        const badge = el.querySelector('.ot-head-badge').getBoundingClientRect();
+        const close = el.querySelector('[data-ot-close]').getBoundingClientRect();
+        const overlaps = badge.left < close.right && badge.right > close.left &&
+          badge.top < close.bottom && badge.bottom > close.top;
+        const steps = [...el.querySelectorAll('.ot-step')];
+        return {
+          overlaps,
+          rows: new Set(steps.map(step => Math.round(step.getBoundingClientRect().top))).size,
+          labelsFit: steps.every(step => {
+            const label = step.querySelector('.ot-lbl');
+            return label.scrollWidth <= label.clientWidth + 1;
+          }),
+          closeWidth: close.width, closeHeight: close.height,
+        };
+      });
+      expect(geometry.overlaps, 'status badge must not be covered by close button').toBe(false);
+      expect(geometry.labelsFit).toBe(true);
+      expect(geometry.closeWidth).toBeGreaterThanOrEqual(44);
+      expect(geometry.closeHeight).toBeGreaterThanOrEqual(44);
+      if (viewport.width <= 460) expect(geometry.rows, 'narrow timeline uses complete readable rows').toBe(5);
+      if (status === 'new') {
+        await expect(modal).toContainText('ожидает подтверждения');
+        await expect(modal).not.toContainText('около 45 минут');
+      }
+      if (status === 'accept' || status === 'cook') await testInfo.attach(
+        'tracking-' + viewport.width + '-' + status, { body: await page.screenshot(), contentType: 'image/png' });
+    }
+  }
+});
+
+test('terminal order tracker clears private content on account change', async ({ page }) => {
+  // Synthetic session identity is the subject of this test, not server auth.
+  await page.route('**/api/orders/mine**', route => route.fulfill({ json: { orders: [] } }));
+  await page.route('**/api/me', route => route.fulfill({ json: { customer: {
+    id: 'track-a', role: 'guest', name: 'A', verified: 1
+  } } }));
+  await page.route('**/api/chat/thread**', route => route.fulfill({ json: { msgs: [] } }));
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function' && typeof window.setUser === 'function');
+  await page.evaluate(() => {
+    window.setUser('track-account-a', { id: 'track-a', role: 'guest', name: 'A' });
+    window.openOrderTrackModal({ id: 'private-a', no: 906, status: 'done', method: 'delivery', addr: 'Private address A', items: [] });
+  });
+  await expect(page.locator('#orderTrackModal.show')).toContainText('Private address A');
+  await page.evaluate(() => window.setUser('track-account-b', { id: 'track-b', role: 'guest', name: 'B' }));
+  await expect(page.locator('#orderTrackModal.show')).toHaveCount(0);
+  await expect(page.locator('#orderTrackModal')).not.toContainText('Private address A');
+});
+
+test('live status update preserves the focused action within the tracker', async ({ page }) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const order = { id: 'focus-order', no: 907, status: 'new', method: 'delivery', total: 500, items: [] };
+    const previous = window.api;
+    window.api = (path, ...args) => path === '/orders/mine'
+      ? Promise.resolve({ orders: [{ ...order, status: 'accept' }] })
+      : previous(path, ...args);
+    window.openOrderTrackModal(order);
+    document.querySelector('#orderTrackModal [data-ot-chat]').focus();
+  });
+  await page.clock.runFor(5000);
+  await expect(page.locator('#orderTrackModal .ot-head-badge')).toContainText('подтверждён');
+  await expect(page.locator('#orderTrackModal [data-ot-chat]')).toBeFocused();
+  await expect(page.locator('#orderTrackModal')).toHaveAttribute('role', 'dialog');
+});
+
+test('real guest checkout, dispatcher support, fulfillment and customer history share one order', async ({ page, browser }, testInfo) => {
+  test.setTimeout(120000);
+  const digits = '9' + String(Math.floor(100000000 + Math.random() * 900000000));
+  const phone = '+7 ' + digits.slice(0, 3) + ' ' + digits.slice(3, 6) + '-' +
+    digits.slice(6, 8) + '-' + digits.slice(8, 10);
+  const otp = await page.request.post('/__test/otp', {
+    data: { key: 'reg:' + phone, code: '2468', expiresInMs: 300000 }
+  });
+  expect(otp.ok()).toBe(true);
+  const registration = await page.request.post('/api/auth/register', {
+    data: { name: 'Lifecycle guest', phone, pin: '1234', consent: true, code: '2468' }
+  });
+  const registrationText = await registration.text();
+  expect(registration.status(), registrationText).toBe(200);
+  const guest = JSON.parse(registrationText);
+  expect(guest.customer.verified).toBe(1);
+
+  const staffResponse = await page.request.post('/__test/staff-session', {
+    data: { role: 'dispatch', name: 'Lifecycle dispatcher' }
+  });
+  expect(staffResponse.ok()).toBe(true);
+  const staff = await staffResponse.json();
+  const staffContext = await browser.newContext({
+    baseURL: testInfo.project.use.baseURL,
+    viewport: { width: 1440, height: 900 }, serviceWorkers: 'block',
+    // Functional flow uses real controls with the existing accessibility motion preference.
+    // The dispatcher visual suite separately exercises normal-motion urgency animations.
+    reducedMotion: 'reduce'
+  });
+  try {
+    async function initSession(target, token) {
+      await target.addInitScript(value => {
+        localStorage.setItem('zt_user', value);
+        localStorage.setItem('zt_onb', '1');
+        localStorage.setItem('zt_inst_hide', '1');
+        localStorage.setItem('zt_dispatch_reminder_prefs', JSON.stringify({
+          sound: false, visual: true, volume: 0.2, intensity: 2
+        }));
+        sessionStorage.setItem('splashDone', '1');
+      }, token);
+    }
+    const dispatch = await staffContext.newPage();
+    await initSession(page, guest.token);
+    await initSession(dispatch, staff.token);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?brand=delivery');
+    await page.waitForFunction(id => window.me?.id === id && window.DMENU?.some(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0)), guest.customer.id);
+    // Seed the cart through its production owner using an actual server menu item.
+    await page.evaluate(() => {
+      const product = window.DMENU.filter(p => Array.isArray(p.opts) && p.opts.some(o => Number(o.p) > 0) && p.on !== 0)
+        .sort((a, b) => Math.max(...b.opts.map(o => Number(o.p) || 0)) - Math.max(...a.opts.map(o => Number(o.p) || 0)))[0];
+      if (!product) throw new Error('No available variant in delivery catalog');
+      const oi = product.opts.reduce((best, option, index) =>
+        Number(option.p) > Number(product.opts[best].p) ? index : best, 0);
+      const option = product.opts[oi];
+      window.replaceCartItems([]);
+      for (let i = 0; i < 3; i++) window.addDeliveryCartItem(product, { optionIndex: oi, option, price: Number(option.p) });
+    });
+    await page.locator('#cartFab').click();
+    await page.locator('#checkoutMethod').selectOption('delivery');
+    await page.locator('#checkoutPlace').selectOption('Янтарный');
+    await page.locator('#checkoutStreet').fill('Советская');
+    await page.locator('#checkoutHouse').fill('1');
+    await page.locator('#checkoutTimeModeSeg [data-tmode="slot"]').click();
+    const slot = page.locator('#checkoutSlot');
+    await expect.poll(() => slot.locator('option').evaluateAll(options =>
+      options.filter(o => !o.disabled && o.value.includes('|')).length
+    )).toBeGreaterThan(0);
+    const slotValue = await slot.locator('option').evaluateAll(options =>
+      options.filter(o => !o.disabled && o.value.includes('|')).at(-1).value);
+    await slot.selectOption(slotValue);
+    const checkout = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/orders' && response.request().method() === 'POST');
+    await page.locator('#checkoutBtn').click();
+    const created = await checkout;
+    const checkoutText = await created.text();
+    expect(created.ok(), checkoutText).toBe(true);
+    const { order } = JSON.parse(checkoutText);
+    expect(order.status).toBe('new');
+    const tracker = page.locator('#orderTrackModal');
+    await expect(tracker.locator('.ot-title')).toContainText('#' + order.no);
+    await expect(tracker.locator('.ot-progress')).toHaveAttribute('data-step-idx', '0');
+    await testInfo.attach('lifecycle-guest-created', { body: await page.screenshot(), contentType: 'image/png' });
+
+    await dispatch.goto('/?brand=delivery&tab=staff_orders');
+    await dispatch.waitForFunction(() => window.me?.role === 'dispatch' && window.mode === 'orders');
+    const card = dispatch.locator('.orderCard[data-oid="' + order.id + '"]');
+    await expect(card).toBeVisible();
+    await testInfo.attach('lifecycle-dispatch-new', { body: await dispatch.screenshot(), contentType: 'image/png' });
+
+    // The guest opens support directly from the actual order.
+    await tracker.locator('[data-ot-chat]').click();
+    await expect(page.locator('#chatInput')).toHaveValue(new RegExp('№' + order.no));
+    await page.locator('#chatInput').fill('позови сотрудника');
+    await page.locator('#chatInput').press('Enter');
+    const call = page.locator('.chatHint', { hasText: 'Позвать сотрудника' });
+    await expect(call).toBeVisible();
+    await call.click();
+    await page.locator('.chatHint.armed').click();
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState())).toBe('waiting');
+    const key = await page.evaluate(() => window.chatKey());
+    expect(key.endsWith(':d')).toBe(true);
+    await dispatch.evaluate(() => window.openStaffChat('delivery'));
+    await dispatch.locator('#scList [data-sck="' + key + '"]').click();
+    await expect(dispatch.locator('#scSend')).toBeEnabled();
+    await dispatch.locator('#scInput').fill('Заказ принят в работу');
+    await dispatch.locator('#scSend').click();
+    await expect(page.locator('#chatMsgs .msg.staff', { hasText: 'Заказ принят в работу' })).toBeVisible({ timeout: 20000 });
+    await testInfo.attach('lifecycle-guest-human-reply', { body: await page.screenshot(), contentType: 'image/png' });
+    await dispatch.locator('#scCloseThread').click();
+    await expect.poll(() => page.evaluate(() => window.getChatSupportState()), { timeout: 20000 }).toBe('closed');
+    await dispatch.locator('#scClose').click();
+    await page.locator('#chatClose').click();
+    await page.evaluate(async id => {
+      const result = await window.api('/orders/mine?id=' + encodeURIComponent(id));
+      window.openOrderTrackModal(result.orders[0]);
+    }, order.id);
+
+    // Every click is the dispatcher's actual next-action control; the guest polls the actual database.
+    for (const [status, index] of [['accept', 1], ['cook', 2], ['way', 3], ['done', 4]]) {
+      const changed = dispatch.waitForResponse(response => new URL(response.url()).pathname === '/api/orders/' + order.id + '/status' &&
+        response.request().method() === 'POST');
+      await card.locator('[data-os="' + status + '"]').click({ timeout: 10000 });
+      expect((await changed).ok()).toBe(true);
+      await expect(tracker.locator('.ot-progress')).toHaveAttribute('data-step-idx', String(index), { timeout: 20000 });
+    }
+    await expect(card).toHaveCount(0);
+    await expect(tracker.locator('.ot-step.active .ot-lbl')).toHaveText('Доставлен');
+    await testInfo.attach('lifecycle-guest-delivered', { body: await page.screenshot(), contentType: 'image/png' });
+    const final = await page.request.get('/api/orders/mine?id=' + encodeURIComponent(order.id), {
+      headers: { Authorization: 'Bearer ' + guest.token }
+    });
+    expect(final.ok()).toBe(true);
+    expect((await final.json()).orders[0].status).toBe('done');
+    const history = await dispatch.request.get('/api/orders/history?no=' + order.no, {
+      headers: { Authorization: 'Bearer ' + staff.token }
+    });
+    expect(history.ok()).toBe(true);
+    expect((await history.json()).orders.map(item => item.id)).toContain(order.id);
+  } finally {
+    await staffContext.close();
+  }
+});

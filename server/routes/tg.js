@@ -5,12 +5,13 @@ import { db } from '../db/connection.js';
 import { tgSend, escapeTelegramHtml, TG_TOKEN, TG_WEBHOOK_SECRET, APP_URL } from '../services/telegram.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { otpStore, consumeOtp } from '../utils/otp.js';
+import { readRegistrationFallback } from '../utils/registration-fallback.js';
 import { grantWelcome } from '../domain/loyalty.js';
 import { grantBonusDetailed, findFreeDeliveryCode, QR_SOURCE } from '../domain/bonuses.js';
 import { formatWelcomeBonusMessage } from '../domain/welcome-bonus-message.js';
 import { formatTelegramBenefitsMessage } from '../domain/telegram-benefits-message.js';
-import { cust, addHist, issueToken } from '../domain/helpers.js';
-import { createCustomer } from '../domain/customers.js';
+import { cust, addHist } from '../domain/helpers.js';
+import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { linkTelegram, findUniqueTelegramCustomer } from '../domain/telegram-link.js';
 import { nowISO } from '../utils/id-time.js';
 import { botIntent } from '../utils/bot-nlu.js';
@@ -361,12 +362,12 @@ export function createTgRouter({ appKb }) {
         await tgSend(chatId, 'Ссылка активации устарела. Вернитесь в приложение и запросите новую.');
         return;
       }
-      otpStore.set('tgactivate-chat:' + chatId, {
-        token,
-        customerId: String(challenge.customerId),
-        phone: challenge.phone,
-        expires: challenge.expires
-      });
+      if (!otpStore.trySetMany([['tgactivate-chat:' + chatId, {
+        token, customerId:String(challenge.customerId), phone:challenge.phone, expires:challenge.expires
+      }]])) {
+        await tgSend(chatId,'Сервис подтверждения временно занят. Попробуйте позже.');
+        return;
+      }
       await tgSend(chatId,
         'Чтобы активировать профиль, поделитесь своим номером кнопкой ниже. Он должен совпадать с номером, указанным в приложении.',
         appKb()
@@ -374,23 +375,30 @@ export function createTgRouter({ appKb }) {
       return;
     }
 
-    if (text.startsWith('/start reg_')) {
-      const token = text.slice(11).trim();
+    if (text.startsWith('/start reg_') || text.startsWith('/start r2_')) {
+      const fallback=text.startsWith('/start r2_');
+      const token = text.slice(fallback?10:11).trim();
       if (String(u.message.chat?.type || '') !== 'private' || chatId !== String(u.message.from?.id || '')) {
         await tgSend(chatId, 'Регистрацию можно завершить только в личном чате с ботом.');
         return;
       }
-      const st = otpStore.get('regtg:' + token);
+      const st = fallback ? readRegistrationFallback(token,APP_URL) : otpStore.get('regtg:' + token);
       if (!st || Date.now() > st.expires) {
         tgSend(chatId, 'Ссылка для подтверждения устарела ⏳\nНажмите «Зарегистрироваться через Telegram» в приложении ещё раз.');
         return;
       }
-      otpStore.set('regchat:' + chatId, {
-        token, pollToken: st.pollToken || null, phone: st.phone,
-        name: st.name || '', pin: st.pin || '', src: st.src || '', returnUrl: st.returnUrl || null,
-        expires: st.expires
-      });
-      await tgSend(chatId, 'Чтобы завершить регистрацию, поделитесь своим номером кнопкой ниже 👇', appKb());
+      if (st.expectedTelegramId && String(st.expectedTelegramId) !== chatId) {
+        await tgSend(chatId, 'Эта ссылка предназначена для другого аккаунта Telegram. Откройте приложение заново.');
+        return;
+      }
+      if (!otpStore.trySetMany([['regchat:' + chatId, {
+        token, pollToken:st.pollToken || null, phone:st.phone,
+        src:st.src || '', returnUrl:st.returnUrl || null, expires:st.expires
+      }]])) {
+        await tgSend(chatId,'Сервис подтверждения временно занят. Попробуйте позже.');
+        return;
+      }
+      await tgSend(chatId, 'Чтобы создать или подтвердить свой профиль, поделитесь своим номером кнопкой ниже. Вход в приложение выполняется отдельно, по коду из Telegram. Никому не передавайте этот код.', appKb());
       return;
     }
 
@@ -474,16 +482,18 @@ export function createTgRouter({ appKb }) {
           return;
         }
 
-        const linked = linkTelegram(db, targetCust.id, chatId);
+        const linked = db.transaction(() => {
+          const result = linkTelegram(db,targetCust.id,chatId);
+          const activated = result.ok ? verifyPendingGuestOwnership(db,targetCust.id) : 0;
+          return {...result,activated};
+        }).immediate();
         if (!linked.ok) {
           otpStore.delete('tgactivate-chat:' + chatId);
           await tgSend(chatId, 'Этот Telegram уже привязан к другому профилю или профиль связан с другим Telegram. Обратитесь к кассиру.');
           return;
         }
 
-        const activationResult = db.prepare(
-          'UPDATE customers SET verified=1, actcode=NULL WHERE id=? AND verified=0'
-        ).run(targetCust.id);
+        const activationResult = {changes:linked.activated};
         let bonusOutcome = { status: 'unknown' };
         if (activationResult.changes > 0) {
           // Preserve the existing activation eligibility rules; suppress the standalone push
@@ -514,7 +524,7 @@ export function createTgRouter({ appKb }) {
           activationSummary + '\n\n' + benefitDetails,
           { remove_keyboard: true }
         );
-        await tgSend(chatId, 'Вернитесь в приложение — вы вернётесь в свой профиль:', {
+        await tgSend(chatId, 'Вернитесь в приложение и войдите по коду из Telegram. Прежний PIN и сеансы ожидающего профиля сброшены для защиты вашего аккаунта.', {
           inline_keyboard: [[
             { text: 'Вернуться в приложение', url: challenge.returnUrl }
           ]]
@@ -531,19 +541,24 @@ export function createTgRouter({ appKb }) {
           const targetCust = db.prepare('SELECT * FROM customers WHERE phone=?').get(contactPhone);
           let bonusOutcome = { status: 'unknown' };
           if (targetCust) {
-            const linked = linkTelegram(db, targetCust.id, String(chatId));
+            const linked = db.transaction(() => {
+              const result = linkTelegram(db,targetCust.id,String(chatId));
+              if (result.ok && targetCust.role === 'guest') verifyPendingGuestOwnership(db,targetCust.id);
+              else if (result.ok) db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(targetCust.id);
+              return result;
+            }).immediate();
             if (!linked.ok) {
               await tgSend(chatId, 'Этот Telegram уже привязан к другому профилю. Напишите администратору, чтобы безопасно разобраться с аккаунтами.');
               return;
             }
-            db.prepare('UPDATE customers SET verified=1 WHERE id=?').run(targetCust.id);
             if (!targetCust.welcome) grantWelcome(targetCust.id, 'Telegram');
             bonusOutcome = grantBonusDetailed(targetCust.id, targetCust.src === QR_SOURCE ? 'qr' : 'signup');
             addHist(targetCust.id, 'Вход через Telegram-подтверждение', 'Telegram');
           } else {
             const tgUserName = [u.message.from?.first_name, u.message.from?.last_name].filter(Boolean).join(' ');
-            const newName = pend.name || tgUserName || 'Гость';
-            const r = createCustomer(newName, contactPhone, pend.pin || '');
+            const safeName = tgUserName.trim().slice(0,24);
+            const newName = safeName.length >= 2 ? safeName : 'Гость';
+            const r = createCustomer(newName, contactPhone, '');
             if (!r.err && r.customer) {
               if (pend.src === QR_SOURCE) db.prepare('UPDATE customers SET src=? WHERE id=?').run(QR_SOURCE, r.customer.id);
               const linked = linkTelegram(db, r.customer.id, String(chatId));
@@ -560,33 +575,20 @@ export function createTgRouter({ appKb }) {
           }
 
           const finalCust = db.prepare('SELECT * FROM customers WHERE phone=?').get(contactPhone);
-          const sessionToken = finalCust ? issueToken(finalCust.id) : null;
           const custObj = finalCust ? cust(finalCust) : null;
 
-          // Phone-keyed state is used only by signed Telegram initData linking.
-          // Browser registration receives the session through its per-attempt pollToken.
-          otpStore.set('reg:' + contactPhone, {
-            code: null,
-            confirmed: true,
-            tgChat: chatId,
-            expires: Date.now() + 10 * 60 * 1000
-          });
-          if (pend.pollToken && sessionToken && custObj) {
-            otpStore.set('regpoll:' + pend.pollToken, {
-              confirmed: true,
-              token: sessionToken,
-              customer: custObj,
-              expires: Date.now() + 10 * 60 * 1000
-            });
-          }
+          // Registration completion is only a status notification. Neither the
+          // requesting browser nor its poll token receives any login credential.
           otpStore.delete('regchat:' + chatId);
           otpStore.delete('regtg:' + pend.token);
+          if (pend.pollToken && custObj) {
+            // The synchronous transition releases at least the regchat slot.
+            otpStore.set('regpoll:' + pend.pollToken, { confirmed: true, expires: Date.now() + 10 * 60 * 1000 });
+          }
 
           await tgSend(chatId, '👍 Номер подтверждён', { remove_keyboard: true });
-          // Browser registration completes through the one-time poll; never put the session token into its return URL.
-          const authQuery = pend.returnUrl
-            ? ''
-            : (sessionToken ? '?auth_token=' + encodeURIComponent(sessionToken) : '?src=tg');
+          // Return links contain no credentials. Login requires a separate PIN or Telegram OTP.
+          const authQuery = '?src=tg';
           const returnKeyboard = pend.returnUrl
             ? [[{ text: 'Вернуться в приложение', url: pend.returnUrl }]]
             : [
@@ -601,8 +603,8 @@ export function createTgRouter({ appKb }) {
             '🎉 <b>Профиль готов, ' + escapeTelegramHtml(custObj ? custObj.name : '') + '!</b>\n\n' +
             formatWelcomeBonusMessage(bonusOutcome) + '\n\n' + benefitDetails +
             (pend.returnUrl
-              ? '\n\nРегистрация завершена. Вернитесь в приложение по кнопке ниже.'
-              : '\n\nВ браузере вход выполнился автоматически. Кнопки ниже открывают нужный раздел 👇'),
+              ? '\n\nРегистрация завершена. Вернитесь в приложение и войдите по коду из Telegram. После входа сможете задать свой PIN.'
+              : '\n\nОткройте нужный раздел и войдите по коду из Telegram 👇'),
             { inline_keyboard: returnKeyboard }
           );
         } else {
@@ -628,7 +630,11 @@ export function createTgRouter({ appKb }) {
       }
       const c = db.prepare('SELECT * FROM customers WHERE phone=?').get(formatted);
       if (c) {
-        const linked = linkTelegram(db, c.id, String(chatId));
+        const linked = db.transaction(() => {
+          const result = linkTelegram(db,c.id,String(chatId));
+          const activated = result.ok ? verifyPendingGuestOwnership(db,c.id) : 0;
+          return {...result,activated};
+        }).immediate();
         if (!linked.ok) {
           await tgSend(chatId, 'Этот Telegram уже привязан к другому профилю. Напишите администратору, чтобы безопасно разобраться с аккаунтами.');
           return;
@@ -645,7 +651,8 @@ export function createTgRouter({ appKb }) {
           : 'Не удалось загрузить состояние преимуществ. Откройте профиль в приложении и проверьте данные.';
         await tgSend(chatId,
           '✅ Готово, ' + escapeTelegramHtml(c.name) + '! Профиль привязан.\n\n' +
-          grantSummary + benefitDetails,
+          grantSummary + benefitDetails +
+          (linked.activated ? '\n\nВойдите в приложение заново по коду из Telegram. Прежний PIN сброшен.' : ''),
           bonusKeyboard()
         );
       } else if (u.message.contact) {

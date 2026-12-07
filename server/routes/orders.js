@@ -8,23 +8,29 @@ import { logEv } from '../domain/helpers.js';
 import { nowISO, uid } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
 import { escapeTelegramHtml, telegramHtmlToPlainText, tgSend, TG_CHANNEL, APP_URL } from '../services/telegram.js';
-import { getStreetSuggestions, validateDeliveryAddress } from '../domain/address.js';
+import { getStreetSuggestions, validateDeliveryAddress, validateAddressLength, ADDRESS_LIMITS } from '../domain/address.js';
 import { canTransitionOrderStatus } from '../domain/order-status.js';
 import {
   DELIVERY_SCHEDULE,
   getDeliveryDays,
   getDeliveryHours,
   validateDeliverySlot,
+  MAX_DELIVERY_SLOT_BYTES,
   isWeekdayLunchDiscountActive,
 } from '../domain/delivery-hours.js';
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
 import { parseOrderHistoryQuery, selectOrderHistory } from '../domain/order-history.js';
+import { ORDER_READ_COLUMNS, COMPACT_SLOT_SQL, VALID_COMPACT_SLOT_SQL } from '../domain/order-read.js';
 import { createOrderReviewRequest } from '../domain/order-reviews.js';
 
 
 const ordersRouter = Router();
+const ACTIVE_QUEUE_PAGE_SIZE = 50;
+const MAX_GUEST_ACTIVE_ORDERS = 20;
+const MAX_STAFF_ACTIVE_ORDERS = 100;
+const MAX_LINE_MODIFIERS = 20;
 
 /* ── конфиг доставки ── */
 const DELIVERY = {
@@ -78,6 +84,12 @@ function hashOrderRequest(body) {
 
 function orderFromRow(row) {
   const order = { ...row };
+  if (typeof order.addr === 'string' && order.addr.length > ADDRESS_LIMITS.addr) {
+    order.addr = order.addr.slice(0, ADDRESS_LIMITS.addr - 1) + '…';
+    order.address_truncated = true;
+  }
+  if (order.address_truncated) order.address_truncated = true;
+  else delete order.address_truncated;
   delete order.client_order_id;
   delete order.request_hash;
   return {
@@ -88,7 +100,7 @@ function orderFromRow(row) {
 }
 
 export const ORDER_STATUS = {
-  new: '🆕 Заказ принят',
+  new: '🆕 Заказ оформлен, ожидает подтверждения',
   accept: '✅ Подтверждён, передаем на кухню',
   cook: '👨‍🍳 Готовится',
   way: '🛵 Курьер выехал',
@@ -134,7 +146,7 @@ export function buildOrderStaffText(o, encode = value => String(value ?? '')) {
 export function buildOrderCustomerText(o, encode = value => String(value ?? '')) {
   const html = value => encode(value);
   const isPickup = o.method === 'pickup';
-  const timeLabel = o.is_preorder ? (`⏰ Предзаказ на: <b>${html(o.slot)}</b>`) : '⏰ Доставка: ~45 мин';
+  const timeLabel = o.is_preorder ? (`⏰ Предзаказ на: <b>${html(o.slot)}</b>`) : '⏰ Время уточним после подтверждения';
   const dest = isPickup
     ? '🛍 Самовывоз: ул. Советская, 38А'
     : ('🚗 Доставка: ' + (o.place ? html(o.place) + ', ' : '') + html(o.addr));
@@ -154,11 +166,17 @@ export function buildOrderCustomerText(o, encode = value => String(value ?? ''))
   const payText = o.pay === 'cash' ? 'наличные' : 'картой при получении';
   const discountLine = o.discount > 0 ? '\n💸 ' + html(o.discount_label || 'Скидка') + ': −' + html(o.discount) + ' ₽' : '';
 
-  return '🍕 <b>Заказ #' + html(o.no) + ' принят!</b>\n\n' +
+  return '🍕 <b>Заказ #' + html(o.no) + ' оформлен!</b>\n\n' +
     itemsText + '\n\n' +
     'Итого: <b>' + html(o.total) + ' ₽</b> · 💳 ' + payText + discountLine + '\n' +
     dest + '\n' + timeLabel + '\n\n' +
-    'Мы уже передали заказ на кухню. Статус обновится здесь автоматически 👇';
+    'Заказ ожидает подтверждения. Статус обновится здесь автоматически 👇';
+}
+
+export function buildStaffOrderKeyboard(base) {
+  return { inline_keyboard: [[
+    { text: '📋 Открыть заказы', web_app: { url: base + '/?src=tg&brand=delivery&tab=staff_orders' } }
+  ]] };
 }
 
 function orderNotifyStaff(o) {
@@ -171,11 +189,7 @@ function orderNotifyStaff(o) {
   if (buyer && buyer.tg) sentTg.add(String(buyer.tg));
 
   const base = (typeof APP_URL !== 'undefined' && APP_URL) || 'https://friday.andcoffee.online';
-  const staffKb = {
-    inline_keyboard: [[
-      { text: '📋 Открыть заказы', web_app: { url: base + '/?src=tg&brand=delivery&tab=orders' } }
-    ]]
-  };
+  const staffKb = buildStaffOrderKeyboard(base);
 
   for (const staffMember of staff) {
     // Avoid sending kitchen details twice to the buyer's Telegram chat, but
@@ -202,16 +216,18 @@ function orderNotifyCustomer(o) {
 /* ── публичный конфиг доставки + занятые слоты ── */
 ordersRouter.get('/api/delivery/info', (req, res) => {
   const busyRows = db.prepare(`
-    SELECT slot, COUNT(*) as cnt 
-    FROM orders 
-    WHERE status NOT IN ('cancel', 'done') 
-      AND is_preorder = 1 
-      AND slot != 'asap'
-    GROUP BY slot
+    SELECT ${COMPACT_SLOT_SQL} AS compact_slot, COUNT(*) as cnt
+    FROM orders
+    WHERE status NOT IN ('cancel', 'done')
+      AND is_preorder = 1
+      AND length(CAST(slot AS BLOB))<=${MAX_DELIVERY_SLOT_BYTES}
+      AND ${VALID_COMPACT_SLOT_SQL}
+    GROUP BY compact_slot
     HAVING cnt >= ?
+    LIMIT 100
   `).all(DELIVERY.maxPreordersPerSlot);
 
-  const busySlots = busyRows.map(r => r.slot);
+  const busySlots = busyRows.map(r => r.compact_slot.replace('|',' | '));
   const now = new Date();
   const hours = getDeliveryHours(now);
   const days = getDeliveryDays(now, DELIVERY.slotDays);
@@ -277,13 +293,16 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       code: 'INVALID_CLIENT_ORDER_ID',
     });
   }
+  if (b.slot != null && (typeof b.slot !== 'string' || Buffer.byteLength(b.slot,'utf8') > MAX_DELIVERY_SLOT_BYTES)) {
+    return res.status(400).json({error:'Некорректная длина интервала доставки',code:'SLOT_TOO_LONG'});
+  }
   const requestHash = clientOrderId ? hashOrderRequest(b) : null;
 
   // Fast replay path: return an already-created order before re-validating mutable menu,
   // promo or slot state. The same lookup is repeated inside the write transaction below.
   if (clientOrderId) {
     const existing = db.prepare(
-      'SELECT * FROM orders WHERE cid=? AND client_order_id=?'
+      `SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND client_order_id=?`
     ).get(req.user.id, clientOrderId);
     if (existing) {
       const existingOrder = orderFromRow(existing);
@@ -305,6 +324,8 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     const z = DELIVERY.zones.find(z => z.places.includes(String(b.place || '').trim()));
     if (!z) return res.status(400).json({ error: 'Выберите населённый пункт из списка' });
 
+    const addressError = validateAddressLength(b);
+    if (addressError) return res.status(400).json({ error: addressError, code: 'ADDRESS_TOO_LONG' });
     const street = String(b.street || '').trim();
     const house = String(b.house || '').trim();
     const legacyAddr = String(b.addr || '').trim();
@@ -343,6 +364,9 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     let modsSum = 0;
 
     if (Array.isArray(li.modifiers)) {
+      if (li.modifiers.length > MAX_LINE_MODIFIERS) {
+        return res.status(400).json({ error: 'Не более 20 добавок на одну позицию заказа' });
+      }
       for (const mod of li.modifiers) {
         if (!mod || !mod.id) continue;
         const modProd = db.prepare("SELECT * FROM menu WHERE id=? AND section='delivery' AND is_on=1").get(String(mod.id));
@@ -377,7 +401,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     ? new Date(process.env.ZERNO_TEST_NOW)
     : new Date();
   const hoursNow = getDeliveryHours(now);
-  const slotStr = String(b.slot || 'asap').trim();
+  let slotStr = String(b.slot || 'asap').trim();
   const isTestEnv = process.env.NODE_ENV === 'test';
 
   let isPreorder = 0;
@@ -389,6 +413,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
         error: 'Выбранный интервал больше недоступен или не соответствует графику. Обновите время и выберите другой слот.',
       });
     }
+    slotStr = slotValidation.slot;
     isPreorder = 1;
     preorderDate = slotValidation.datePart;
   } else if (!isTestEnv && !hoursNow.canAcceptAsap) {
@@ -397,21 +422,6 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
         ? 'Для доставки сегодня уже недостаточно времени. Выберите интервал предзаказа.'
         : 'Доставка сейчас закрыта. Пожалуйста, выберите интервал для предзаказа.',
     });
-  }
-
-  // Защита от переполнения: проверяем квоту слота на сервере
-  if (isPreorder && slotStr && slotStr !== 'asap' && !isTestEnv) {
-    const slotCheck = db.prepare(`
-      SELECT COUNT(*) as cnt 
-      FROM orders 
-      WHERE slot = ? AND status NOT IN ('cancel', 'done') AND is_preorder = 1
-    `).get(slotStr);
-
-    if (slotCheck && slotCheck.cnt >= DELIVERY.maxPreordersPerSlot) {
-      return res.status(409).json({ 
-        error: `Интервал доставки ${slotStr} уже полностью заполнен. Пожалуйста, выберите другое время.` 
-      });
-    }
   }
 
   const lunchPromoActive = isWeekdayLunchDiscountActive(hoursNow);
@@ -437,7 +447,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   const creation = db.transaction(() => {
     if (clientOrderId) {
       const existing = db.prepare(
-        'SELECT * FROM orders WHERE cid=? AND client_order_id=?'
+        `SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND client_order_id=?`
       ).get(req.user.id, clientOrderId);
       if (existing) {
         return {
@@ -445,6 +455,25 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
           order: orderFromRow(existing),
         };
       }
+    }
+
+    // Count equivalent slot spellings inside the same immediate write transaction.
+    if (isPreorder && !isTestEnv) {
+      const slotCheck = db.prepare(`
+        SELECT COUNT(*) AS cnt FROM orders
+        WHERE is_preorder=1 AND status NOT IN ('cancel','done')
+          AND ${COMPACT_SLOT_SQL}=?
+      `).get(slotStr.replaceAll(' ',''));
+      if (slotCheck.cnt >= DELIVERY.maxPreordersPerSlot) {
+        return {status:409,error:`Интервал доставки ${slotStr} уже полностью заполнен. Пожалуйста, выберите другое время.`};
+      }
+    }
+
+    // Check inside the same immediate transaction as order creation, after replay lookup.
+    const activeLimit = byStaff ? MAX_STAFF_ACTIVE_ORDERS : MAX_GUEST_ACTIVE_ORDERS;
+    if (db.prepare("SELECT 1 FROM orders WHERE cid=? AND status NOT IN ('done','cancel') LIMIT 1 OFFSET ?")
+      .get(req.user.id, activeLimit - 1)) {
+      return { status: 409, code: 'ACTIVE_ORDER_LIMIT', error: 'Достигнут лимит активных заказов. Дождитесь завершения предыдущих или обратитесь в поддержку.' };
     }
 
     let promoCode = '';
@@ -525,7 +554,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     return { created: true, order: o };
   }).immediate();
 
-  if (creation.status) return res.status(creation.status).json({ error: creation.error });
+  if (creation.status) return res.status(creation.status).json({ error: creation.error, ...(creation.code ? { code: creation.code } : {}) });
   if (creation.conflict) {
     return res.status(409).json({
       error: 'Предыдущая попытка с этим ключом уже создала заказ с другими данными. Проверьте его перед новым оформлением.',
@@ -542,24 +571,52 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
 });
 
 ordersRouter.get('/api/orders/mine', userGuard, (req, res) => {
-  res.json({ orders: db.prepare('SELECT * FROM orders WHERE cid=? ORDER BY no DESC LIMIT 20').all(req.user.id)
-    .map(o => ({ ...o, items: JSON.parse(o.items || '[]'), gifts: JSON.parse(o.gifts || '[]') })) });
+  const { no, id } = req.query;
+  if (no !== undefined && id !== undefined) return res.status(400).json({ error: 'Укажите номер или ID заказа' });
+  let rows;
+  if (no !== undefined) {
+    if (typeof no !== 'string' || !/^[1-9][0-9]*$/.test(no) || !Number.isSafeInteger(Number(no))) {
+      return res.status(400).json({ error: 'Некорректный номер заказа' });
+    }
+    rows = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND no=? LIMIT 1`).all(req.user.id, Number(no));
+  } else if (id !== undefined) {
+    if (typeof id !== 'string' || !id.trim() || id.length > 128) {
+      return res.status(400).json({ error: 'Некорректный ID заказа' });
+    }
+    rows = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? AND id=? LIMIT 1`).all(req.user.id, id);
+  } else {
+    rows = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE cid=? ORDER BY no DESC LIMIT 20`).all(req.user.id);
+  }
+  res.json({ orders: rows.map(orderFromRow) });
 });
 
 ordersRouter.get('/api/orders', dispatchGuard, (req, res) => {
   const st = req.query.status;
   // ?staff=1 — только «свои» (заказы сотрудников), ?staff=0 — только гостевые, без параметра — все.
   const staffSql = req.query.staff === '1' ? ' AND by_staff=1' : req.query.staff === '0' ? ' AND by_staff=0' : '';
-  // The default dispatcher queue contains active work only; terminal orders live in history.
-  // done=0 preserves the legacy opt-out and includes terminal orders for explicit callers.
+  // Active work is never cut off by age, but each response is bounded.
+  // An optional ID tie-breaker also handles historical equal order numbers.
   const hideTerminal = !st && (!req.query.done || req.query.done === '1');
-  const terminalSql = hideTerminal ? "AND status NOT IN ('done', 'cancel')" : '';
+  const paged = hideTerminal || Boolean(st && st !== 'done' && st !== 'cancel');
+  const { beforeNo, beforeId } = req.query;
+  if ((beforeNo !== undefined && (typeof beforeNo !== 'string' || !/^[1-9][0-9]*$/.test(beforeNo) || !Number.isSafeInteger(Number(beforeNo)))) ||
+      (beforeId !== undefined && (beforeNo === undefined || typeof beforeId !== 'string' || !beforeId || beforeId.length > 128)) ||
+      (!paged && (beforeNo !== undefined || beforeId !== undefined))) {
+    return res.status(400).json({ error: 'Некорректный курсор очереди заказов' });
+  }
+  const cursorSql = beforeNo === undefined ? '' : beforeId === undefined ? ' AND no < ?' : ' AND (no, id) < (?, ?)';
+  const cursorArgs = beforeNo === undefined ? [] : beforeId === undefined ? [Number(beforeNo)] : [Number(beforeNo), beforeId];
+  const limit = paged ? ACTIVE_QUEUE_PAGE_SIZE + 1 : ACTIVE_QUEUE_PAGE_SIZE;
   const rows = st
-    ? db.prepare(`SELECT * FROM orders WHERE status=?${staffSql} ORDER BY no DESC LIMIT 50`).all(st)
-    : db.prepare(
-        `SELECT * FROM orders WHERE created>?${staffSql} ${terminalSql} ORDER BY no DESC LIMIT 50`
-      ).all(new Date(Date.now() - 3 * 86400000).toISOString());
-  res.json({ orders: rows.map(o => ({ ...o, items: JSON.parse(o.items || '[]'), gifts: JSON.parse(o.gifts || '[]') })) });
+    ? db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE status=?${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(st, ...cursorArgs, limit)
+    : hideTerminal
+      ? db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE status NOT IN ('done','cancel')${staffSql}${cursorSql} ORDER BY no DESC, id DESC LIMIT ?`).all(...cursorArgs, limit)
+      : db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE created>?${staffSql} ORDER BY no DESC, id DESC LIMIT ?`)
+        .all(new Date(Date.now() - 3 * 86400000).toISOString(), limit);
+  const hasMore = paged && rows.length > ACTIVE_QUEUE_PAGE_SIZE;
+  const page = rows.slice(0, ACTIVE_QUEUE_PAGE_SIZE);
+  const last = hasMore ? page.at(-1) : null;
+  res.json({ orders: page.map(orderFromRow), nextBeforeNo: last?.no ?? null, nextBeforeId: last?.id ?? null });
 });
 
 ordersRouter.get('/api/orders/history', dispatchGuard, (req, res) => {
@@ -574,7 +631,7 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   if (!ORDER_STATUS[s]) return res.status(400).json({ error: 'Неизвестный статус' });
 
   const transition = db.transaction(() => {
-    const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+    const order = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE id=?`).get(req.params.id);
     if (!order) return { status: 404 };
     if (!canTransitionOrderStatus(order.status, s, order.method)) return { status: 409 };
 
@@ -595,33 +652,31 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   if (transition.status === 409) return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
 
   const o = transition.order;
-  const isDone = s === 'done';
-  const base = (typeof APP_URL !== 'undefined' && APP_URL) || (typeof WEBAPP_URL !== 'undefined' && WEBAPP_URL) || 'https://friday.andcoffee.online';
-  const doneKb = {
-    inline_keyboard: [
-      [{ text: '🔁 Повторить заказ', web_app: { url: base + '/?src=tg&brand=delivery&reorder=' + o.id } }],
-      [{ text: '⭐ Оставить отзыв', web_app: { url: base + '/?src=tg&brand=delivery&tab=review' } }],
-    ]
-  };
-  const kb = isDone ? doneKb : orderActionKb(o.no);
-  const msgTitle = isDone ? '' : ('🍕 Заказ #' + o.no);
-  const statusLine = ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + o.addr : '');
-  const msgHtml = isDone
-    ? ('🏁 <b>Заказ #' + o.no + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
-      (transition.review?.state === 'queued'
-        ? '\n\nОтдельно пришлём короткий запрос оценки в Telegram.'
-        : '\nБудем рады вашему отзыву или новому заказу 👇'))
-    : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(o.addr) : ''));
-
-  sendPush(o.cid, {
-    title: msgTitle,
-    text: telegramHtmlToPlainText(msgHtml || statusLine),
-    html: msgHtml || statusLine,
-    skipTelegram: isDone && transition.review?.state === 'queued',
-  }, kb);
+  const { notification, keyboard } = buildOrderStatusNotification(o, transition.review?.state);
+  sendPush(o.cid, notification, keyboard);
   logEv(req.user.name, `заказ #${o.no} → ${s}`);
   res.json({ ok: true });
 });
+
+export function buildOrderStatusNotification(o, reviewState, base = APP_URL || WEBAPP_URL || 'https://friday.andcoffee.online') {
+  const s = o.status;
+  const isDone = s === 'done';
+  const reviewQueued = reviewState === 'queued';
+  const doneKb = {
+    inline_keyboard: [
+      [{ text: '🔁 Повторить заказ', web_app: { url: base + '/?src=tg&brand=delivery&reorder=' + encodeURIComponent(o.id) } }],
+      ...(!reviewQueued ? [[{ text: '⭐ Оставить отзыв', web_app: { url: base + '/?src=tg&brand=delivery&tab=review' } }]] : [])
+    ]
+  };
+  const msgHtml = isDone
+    ? ('🏁 <b>Заказ #' + escapeTelegramHtml(o.no) + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
+      (reviewQueued ? '\n\nОтдельно попросим оценить заказ в Telegram.' : '\nБудем рады вашему отзыву или новому заказу 👇'))
+    : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(String(o.addr).slice(0, ADDRESS_LIMITS.addr)) : ''));
+  return {
+    notification: { title: isDone ? '' : ('🍕 Заказ #' + o.no), text: telegramHtmlToPlainText(msgHtml), html: msgHtml },
+    keyboard: isDone ? doneKb : orderActionKb(o.no),
+  };
+}
 
 function parseDelayMinutes(value) {
   const minutes = Number(value);
@@ -641,7 +696,7 @@ ordersRouter.post('/api/orders/:id/delay', dispatchGuard, (req, res) => {
   const comment = String(req.body.comment || '').trim().slice(0, 140);
   // The route contract accepts the opaque database ID only. Public order numbers
   // are display identifiers and must never be used as a fallback lookup key.
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  const o = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE id=?`).get(req.params.id);
   if (!o) return res.status(404).json({ error: 'Заказ не найден' });
   const today = getDeliveryDays(new Date(), 1)[0]?.date;
   const dayStart = getKaliningradDayStartIso(today);

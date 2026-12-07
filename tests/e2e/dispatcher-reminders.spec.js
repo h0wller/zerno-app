@@ -427,3 +427,26 @@ test('new-order tone waits for a trusted user gesture when autoplay is blocked',
   await page.evaluate(() => window.renderOrders());
   await expect.poll(() => page.evaluate(() => window.__toneStarts)).toBe(3);
 });
+
+test('older orders remain visible and actionable after a paginated queue refresh', async ({ page }) => {
+  await openDispatcher(page, { width: 1440, height: 900 });
+  const recent = Array.from({length:50}, (_,i) => order('page-order-'+i, 900-i, 'way', 1));
+  const old = order('old-paged-order', 800, 'new', 6);
+  let fail = false;
+  await page.route('**/api/orders**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== '/api/orders') return route.fallback();
+    return url.searchParams.has('beforeNo')
+      ? route.fulfill({status:fail?503:200,json:fail?{error:'Temporary failure'}:{orders:[old],nextBeforeNo:null,nextBeforeId:null}})
+      : route.fulfill({json:{orders:recent,nextBeforeNo:851,nextBeforeId:'page-order-49'}});
+  });
+  await page.evaluate(() => window.renderOrders());
+  await expect(page.locator('#ordersList .orderCard')).toHaveCount(51);
+  const oldest = page.locator('#ordersList .orderCard[data-oid="old-paged-order"]');
+  await expect(oldest).toHaveAttribute('data-reminder-level','overdue');
+  await expect(oldest.locator('[data-os="accept"]')).toHaveCount(1);
+  fail = true;
+  await page.evaluate(() => window.renderOrders());
+  await expect(page.locator('#ordersList .orderCard')).toHaveCount(51);
+  await expect(oldest).toHaveCount(1);
+});

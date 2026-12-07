@@ -1,3 +1,5 @@
+import { ORDER_READ_COLUMNS } from './order-read.js';
+
 export const ORDER_HISTORY_PAGE_SIZE = 50;
 
 function kaliningradDayBounds(date) {
@@ -58,7 +60,7 @@ export function parseOrderHistoryQuery(query = {}) {
 export function selectOrderHistory(db, query) {
   if (query.type === 'number') {
     const orders = db.prepare(`
-      SELECT * FROM orders
+      SELECT ${ORDER_READ_COLUMNS} FROM orders
       WHERE no = ? AND status IN ('done', 'cancel')
       ORDER BY no DESC LIMIT 1
     `).all(query.no);
@@ -69,7 +71,7 @@ export function selectOrderHistory(db, query) {
   if (query.beforeNo !== null) params.push(query.beforeNo);
   params.push(ORDER_HISTORY_PAGE_SIZE + 1);
   const rows = db.prepare(`
-    SELECT * FROM orders
+    SELECT ${ORDER_READ_COLUMNS} FROM orders
     WHERE status IN ('done', 'cancel') AND created >= ? AND created < ?
       ${cursorSql}
     ORDER BY no DESC LIMIT ?

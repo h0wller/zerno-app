@@ -1,3 +1,4 @@
+import { clientNetwork } from './client-network.js';
 import crypto from 'node:crypto';
 import { db } from '../db/connection.js';
 import { ensureAuthSecuritySchema } from '../db/schema.js';
@@ -150,4 +151,22 @@ export function recordOtpSend(flow, phone, now = Date.now()) {
 export function clearAuthRateLimits() {
   db.prepare('DELETE FROM auth_rate_limits').run();
   db.prepare('DELETE FROM auth_otp_send_limits').run();
+}
+
+
+// Each network has an independent attempt budget per flow. A saturated
+// registration budget must never consume the login/activation budget.
+export function reserveOtpClientAttempt(req, flow, now = Date.now()) {
+  const windowMs = 10 * 60 * 1000;
+  const scope = 'otp-attempt:' + flow;
+  const clientKey = phoneHash('client:' + clientNetwork(req));
+  return db.transaction(() => {
+    db.prepare('DELETE FROM auth_otp_send_limits WHERE flow=? AND window_ends<=?').run(scope,now);
+    const row = getStatements().getOtpSendLimit.get(scope,clientKey);
+    const active = row && now < row.window_ends;
+    const sent = active ? row.sent : 0;
+    if (sent >= 30) return false;
+    getStatements().upsertOtpSendLimit.run(scope,clientKey,sent+1,now,active ? row.window_ends : now+windowMs);
+    return true;
+  }).immediate();
 }

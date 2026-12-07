@@ -495,8 +495,8 @@ paths:
       tags: [Auth]
       summary: Начать регистрацию через Telegram-бота
       description: >-
-        Создаёт Telegram deep link для проверки собственного номера телефона.
-        Для PWA returnTo обязателен; PIN и consent обязательны. SMS не показывается
+        Создаёт Telegram deep link для проверки собственного номера телефона. При заполнении кеша ссылок используется зашифрованное приглашение без записи в кеш; возврат ведёт в профиль исходного бренда.
+        Для PWA returnTo обязателен; consent обязателен. Legacy name/PIN не используются для Telegram-профиля; PIN задаётся после входа. SMS не показывается
         в PWA; legacy SMS-вариант остаётся отдельно управляемой серверной интеграцией.
       requestBody:
         required: true
@@ -508,15 +508,15 @@ paths:
               properties:
                 phone: { type: string }
                 name: { type: string, maxLength: 24 }
-                pin: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$', description: 'Required for PWA requests with returnTo' }
+                pin: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$', description: 'Legacy optional field; ignored for Telegram account credentials' }
                 consent:
-                  description: 'Required for PWA requests with returnTo or PIN; accepts numeric 1 or boolean true'
+                  description: 'Required; accepts numeric 1 or boolean true'
                   oneOf:
                     - type: boolean
                       enum: [true]
                     - type: integer
                       enum: [1]
-                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
+                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin, at most 2048 UTF-8 bytes before normalization; normalized URL at most 4096 bytes; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
                 via: { type: string, enum: [tg, sms], default: tg, description: 'SMS is separately gated; it is not offered by the PWA' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
@@ -546,14 +546,14 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Phone already registered }
         '429': { description: Telegram or SMS registration rate limit reached }
-        '503': { description: SMS is disabled or the SMS provider did not accept delivery }
+        '503': { description: 'SMS is disabled, provider did not accept delivery or OTP capacity is full' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/check-reg:
     post:
       tags: [Auth]
       summary: Проверка конкретной попытки Telegram-регистрации
-      description: Использует одноразовый случайный pollToken, выданный тому же браузеру при запросе Telegram-ссылки. После успешного чтения ключ удаляется. По номеру телефона токен или статус получить нельзя.
+      description: Использует одноразовый случайный pollToken, выданный тому же браузеру при запросе Telegram-ссылки. После успешного чтения ключ удаляется. Возвращается только статус; сессия или профиль никогда не выдаются. По номеру телефона статус получить нельзя.
       requestBody:
         required: true
         content:
@@ -567,15 +567,13 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
-          description: Подтверждение ещё ожидается либо профиль готов; при успехе возвращаются token и customer
+          description: Подтверждение ещё ожидается либо профиль готов; вход выполняется отдельно
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   confirmed: { type: boolean }
-                  token: { type: string }
-                  customer: { $ref: '#/components/schemas/Customer' }
         '400':
           description: Неверный pollToken
           content:
@@ -587,7 +585,7 @@ paths:
     post:
       tags: [Auth]
       summary: Вход по телефону и PIN либо OTP из Telegram (SMS — только при явном включении)
-      description: Успешный OTP подтверждает номер телефона и переводит pending-профиль в verified; вход по PIN сам по себе не меняет статус подтверждения.
+      description: Успешный OTP подтверждает номер телефона и переводит pending-профиль в verified; при первой активации гостя старые PIN, токены и push-подписки отзываются. Вход по PIN сам по себе не меняет статус подтверждения.
       requestBody:
         required: true
         content:
@@ -647,7 +645,7 @@ paths:
     post:
       tags: [Auth]
       summary: Активация гостя по коду от кассира
-      description: После пяти неверных кодов попытки блокируются на период backoff.
+      description: Восьмизначный код выдаёт сотрудник после очной проверки; после пяти неверных кодов действует backoff, дополнительно до 30 попыток за 10 минут на сеть.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -657,11 +655,11 @@ paths:
               type: object
               required: [code]
               properties:
-                code: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$' }
+                code: { type: string, minLength: 8, maxLength: 8, pattern: '^[0-9]{8}$' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Профиль активирован }
+        '200': { description: Профиль активирован; возвращает новый token и customer и needPin=true }
         '400':
           description: Некорректный формат кода
           content:
@@ -690,7 +688,7 @@ paths:
               type: object
               required: [returnTo]
               properties:
-                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
+                returnTo: { type: string, minLength: 1, maxLength: 2048, pattern: '^/(?!/)(?!.*\\)(?!.*[\x00-\x1F\x7F]).*$', description: 'Trimmed root-relative path on the originating app origin, at most 2048 UTF-8 bytes before normalization; normalized URL at most 4096 bytes; rejects protocol-relative paths (//), backslashes and ASCII control characters.' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
@@ -713,14 +711,15 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Current customer is not a guest profile }
         '409': { description: Profile is already activated or has no phone number }
-        '503': { description: Telegram bot is not configured }
+        '429': { description: OTP attempt limit reached }
+        '503': { description: Telegram bot is not configured or OTP capacity is full }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/tg-link:
     post:
       tags: [Auth]
-      summary: Вход или привязка Telegram initData
-      description: Публичный маршрут; проверяет подпись и свежесть initData. При необходимости запускает подтверждение номера телефона в боте.
+      summary: Определение следующего шага по Telegram initData
+      description: Публичный маршрут; проверяет подпись и свежесть initData, но не выдаёт сессию. При необходимости запускает подтверждение собственного контакта в боте того же Telegram-аккаунта.
       requestBody:
         required: true
         content:
@@ -759,8 +758,8 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
           description: >-
-            Вход выполнен ({token, customer}), либо needBotConfirm=true с tgUrl: номер нужно подтвердить в боте
-            тем же аккаунтом Telegram, затем повторить вызов.
+            needLogin=true для связанного профиля, needPhone=true для незарегистрированного, либо needBotConfirm=true с tgUrl.
+            Для входа после подтверждения контакта необходим отдельный PIN или OTP из Telegram. Сессионный токен не возвращается.
         '401': { description: "Подпись initData неверна или устарела" }
         '400':
           description: "Номер введён не полностью"
@@ -768,6 +767,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Telegram уже привязан к нескольким профилям; требуется проверка администратором }
+        '429': { description: Слишком много запросов подтверждения }
+        '503': { description: OTP capacity is full }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/me:
@@ -813,11 +814,13 @@ paths:
         Удаляет профиль гостя, токены, push-подписки, историю, чат и промо-использования.
         Заказы сохраняются без имени, телефона, адреса и комментария (обезличиваются) для учёта.
         Сотрудники (admin, cashier, dispatch) не могут удалить себя через приложение.
+        При незавершённых заказах удаление отклоняется без изменений; завершите заказ или согласуйте отмену с поддержкой.
       security: [{ BearerAuth: [] }]
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean } } } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "Сотрудник не может удалить профиль" }
+        '409': { description: ACTIVE_ORDERS_EXIST — есть незавершённые заказы }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/menu:
@@ -1019,6 +1022,8 @@ paths:
         Ключ должен соответствовать шаблону [A-Za-z0-9_-] длиной 8–128 символов. Повтор с тем же ключом и тем же телом
         возвращает исходный заказ (200); повтор с изменённым телом возвращает 409 IDEMPOTENCY_KEY_REUSED
         и существующий заказ. Клиенты без ключа сохраняют обратную совместимость.
+        Новый заказ ограничен квотой активных заказов аккаунта (20 для гостя, 100 для персонала);
+        повтор существующего заказа не расходует квоту. Не более 20 добавок на позицию.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -1036,10 +1041,10 @@ paths:
                   description: Необязательный ключ повтора в пределах пользователя; исключается из fingerprint.
                 method: { type: string, enum: [delivery, pickup], default: delivery }
                 place: { type: string, description: Населённый пункт доставки; для pickup не требуется }
-                street: { type: string, description: Новое поле адреса; используется вместе с house }
-                house: { type: string, description: Номер дома; используется вместе со street }
-                addr: { type: string, description: Legacy-поле адреса вместо street/house }
-                slot: { type: string, default: asap, description: asap либо идентификатор интервала предзаказа }
+                street: { type: string, maxLength: 120, description: Новое поле адреса; используется вместе с house }
+                house: { type: string, maxLength: 20, description: Номер дома; используется вместе со street }
+                addr: { type: string, maxLength: 500, description: Legacy-поле адреса вместо street/house }
+                slot: { type: string, maxLength: 64, default: asap, description: 'asap либо идентификатор интервала предзаказа; до 64 UTF-8 байт; канонизируется сервером' }
                 pay: { type: string, enum: [cash, card], default: cash }
                 comment: { type: string, description: Сервер сохраняет не более 300 символов }
                 promo: { type: string, description: Необязательный промокод доставки }
@@ -1056,6 +1061,7 @@ paths:
                       qty: { type: integer, description: Сервер округляет вниз и ограничивает количество диапазоном 1–99; при отсутствии использует 1 }
                       modifiers:
                         type: array
+                        maxItems: 20
                         items:
                           type: object
                           required: [id]
@@ -1075,7 +1081,7 @@ paths:
                 properties:
                   order: { type: object, description: Сохранённый заказ с серверными ценами и рассчитанными полями }
         '400':
-          description: Некорректный client_order_id, пустая корзина, недоступная позиция/вариант или некорректные данные доставки
+          description: Некорректный client_order_id, пустая корзина, недоступная позиция/вариант, более 20 добавок на позицию или некорректные данные доставки
           content:
             application/json:
               schema:
@@ -1098,7 +1104,7 @@ paths:
                   error: { type: string }
                   code: { type: string, enum: [CUSTOMER_NOT_VERIFIED] }
         '409':
-          description: Конфликт идемпотентности либо бизнес-конфликт промокода/интервала доставки
+          description: Конфликт идемпотентности, лимит активных заказов аккаунта либо бизнес-конфликт промокода/интервала доставки
           content:
             application/json:
               schema:
@@ -1106,7 +1112,7 @@ paths:
                 required: [error]
                 properties:
                   error: { type: string }
-                  code: { type: string, enum: [IDEMPOTENCY_KEY_REUSED] }
+                  code: { type: string, enum: [IDEMPOTENCY_KEY_REUSED, ACTIVE_ORDER_LIMIT] }
                   order: { type: object, description: Уже созданный заказ; присутствует при IDEMPOTENCY_KEY_REUSED }
         '410': { description: Промокод истёк или исчерпан }
         '500':
@@ -1117,7 +1123,7 @@ paths:
     get:
       tags: [Orders]
       summary: Очередь заказов диспетчера
-      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает активные заказы за последние три дня; done/cancel исключены для обычных заказов и предзаказов. При status возвращает до 50 совпадений без ограничения по дате.'
+      description: 'Доступ: dispatchGuard (cashier, dispatch, admin). Без status возвращает активные заказы независимо от возраста, максимум 50 на страницу; done/cancel исключены для обычных заказов и предзаказов. При активном status действует такая же пагинация. Курсор для следующей страницы передаётся в nextBeforeNo и nextBeforeId; оба null при отсутствии продолжения. При done/cancel — до 50 без ограничения по дате и без курсора. done=0 без status сохраняет старую выдачу до 50 заказов за последние три дня.'
       security: [{ BearerAuth: [] }]
       parameters:
         - in: query
@@ -1130,8 +1136,16 @@ paths:
           schema: { type: string, enum: ['0', '1'] }
         - in: query
           name: done
-          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 — не скрывает.'
+          description: '1 (по умолчанию) — скрывает терминальные статусы done и cancel для всех заказов; 0 без status — старая выдача до 50 последних заказов за три дня, включая терминальные.'
           schema: { type: string, enum: ['0', '1'] }
+        - in: query
+          name: beforeNo
+          description: Номер последнего заказа предыдущей активной страницы; исключающая граница.
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        - in: query
+          name: beforeId
+          description: ID последнего заказа предыдущей страницы; при совпадающем номере служит дополнительной границей. Требует beforeNo.
+          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '200':
           description: Массив orders; status_changed_at — момент входа в текущий статус, не меняется при корректировке ETA.
@@ -1139,16 +1153,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [orders]
+                required: [orders, nextBeforeNo, nextBeforeId]
                 properties:
+                  nextBeforeNo: { type: integer, nullable: true }
+                  nextBeforeId: { type: string, nullable: true }
                   orders:
                     type: array
+                    maxItems: 50
                     items:
                       type: object
                       additionalProperties: true
                       properties:
                         status_changed_at: { type: string, nullable: true, format: date-time }
                         updated: { type: string, nullable: true, format: date-time, description: Последнее изменение записи заказа }
+        '400': { description: Некорректный курсор или курсор для непагинируемой выдачи }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -1202,9 +1220,18 @@ paths:
     get:
       tags: [Orders]
       summary: История заказов текущего пользователя
+      description: 'Без фильтра — 20 последних заказов. Укажите только один фильтр no или id для точного поиска независимо от возраста заказа. Для отсутствующего или чужого заказа возвращает пустой массив.'
       security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: no
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        - in: query
+          name: id
+          schema: { type: string, minLength: 1, maxLength: 128 }
       responses:
-        '200': { description: OK }
+        '200': { description: Массив orders }
+        '400': { description: Некорректный или неоднозначный фильтр }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -1390,7 +1417,7 @@ paths:
       description: >-
         Для ключа u{10 hex}:c|d требуется BearerAuth владельца.
         Для анонимного ключа anon-{64 hex}:c|d требуется ChatAccessToken.
-        Контекст coffee/delivery определяется суффиксом ключа. Анонимный чат не может вызывать сотрудника.
+        Контекст coffee/delivery определяется суффиксом ключа. Подтверждённый владелец и существующая проверенная анонимная capability имеют отдельные счётчики квот от новых анонимных запросов. Вызов сотрудника требует подтверждённого профиля (403 CHAT_VERIFICATION_REQUIRED). Новые гостевые вызовы допускаются до 200 активных обращений на бренд; при заполнении 503 CHAT_QUEUE_FULL, существующие обращения продолжаются. Push для одного обращения не чаще раза в 30 секунд.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1409,7 +1436,8 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Сообщение сохранено }
+        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed, messageId: целочисленный ID' }
+        '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false, без messageId; сервер не сохранял сообщение' }
         '400':
           description: 'Некорректный ключ, контекст или текст'
           content:
@@ -1418,14 +1446,14 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
+        '503': { description: 'Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:
     get:
       tags: [Chat]
       summary: Получить новые сообщения своего треда
-      description: До 100 сообщений после курсора. Доступ только владельцу Bearer-сессии или держателю анонимной capability. Тред создаётся первым сообщением гостя; до этого авторизованный владелец получает пустой массив msgs, а не 404.
+      description: До 100 сообщений после курсора. Доступ только владельцу Bearer-сессии или держателю анонимной capability. Тред создаётся первой допустимой записью; до этого корректный анонимный ключ и токен получают пустой массив msgs без выделения хранилища. После записи другой токен отклоняется. Роли bot из старых записей выдаются как guest_bot.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1438,7 +1466,7 @@ paths:
           name: after
           schema: { type: integer, minimum: 0, default: 0 }
       responses:
-        '200': { description: 'Массив msgs (пустой, пока тред не создан)' }
+        '200': { description: 'Массив msgs и state (bot/waiting/human/closed) существующего треда; до создания только пустой msgs' }
         '400': { description: Некорректный ключ или курсор }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1450,7 +1478,7 @@ paths:
     post:
       tags: [Chat]
       summary: Сохранить ответ бота в своём треде
-      description: Требует BearerAuth владельца или ChatAccessToken анонимного треда. При первом допустимом ответе бота автоматически создаёт метаданные треда.
+      description: Требует BearerAuth владельца или ChatAccessToken анонимного треда. При первом допустимом ответе бота автоматически создаёт метаданные треда. Текст предоставляется клиентом и сохраняется как guest_bot, не как доверенное сообщение ассистента. Анонимные claims создаются только при допустимой записи, 10/IP/мин, 50 новых claims на хэш IP за 10 минут и до 1000 хранимых глобально; при заполнении освобождаются только bot-only треды без участия персонала, неактивные более 30 дней; иначе новый claim получает 202 localOnly=true, persisted=false; ответ не сохранён. История до 100 сообщений и 30 дней без активности, кроме диалогов с персоналом.
       security:
         - BearerAuth: []
         - ChatAccessToken: []
@@ -1467,7 +1495,9 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Сообщение бота сохранено; метаданные треда созданы или обновлены }
+        '200': { description: 'Непроверенный клиентский текст сохранён как guest_bot; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
+        '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false; ответ не сохранён' }
+        '409': { description: Чат ожидает сотрудника или ведётся сотрудником либо закрыт }
         '400':
           description: Некорректный ключ или текст
           content:
@@ -1476,13 +1506,14 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей заполнено; запрос отклонён без создания нового счётчика }
+        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) заполнено }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/list:
     get:
       tags: [Chat]
       summary: Список обращений сотрудника (chatGuard)
+      description: Активные или закрытые (closed=1) обращения, по 50 записей на страницу после фильтрации роли, бренда и состояния. Курсор nextBeforeMid основан на максимальном ID сообщения треда и уникален; null означает конец выдачи. UI архива сохраняет последние 50.
       security: [{ BearerAuth: [] }]
       x-authorization:
         guard: chatGuard
@@ -1495,8 +1526,21 @@ paths:
         - in: query
           name: closed
           schema: { type: string, enum: ['0', '1'] }
+        - in: query
+          name: beforeMid
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
       responses:
-        '200': { description: 'Список тредов' }
+        '200':
+          description: Страница обращений
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [threads, nextBeforeMid]
+                properties:
+                  threads: { type: array, maxItems: 50, items: { type: object } }
+                  nextBeforeMid: { type: integer, nullable: true }
+        '400': { description: Некорректный курсор }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -1517,8 +1561,12 @@ paths:
           name: key
           required: true
           schema: { type: string, minLength: 1, maxLength: 80 }
+        - in: query
+          name: observe
+          description: Фоновое обновление без подключения сотрудника к новому обращению.
+          schema: { type: string, enum: ['1'] }
       responses:
-        '200': { description: Массив msgs }
+        '200': { description: 'Массив msgs и state; чтение закрытого чата не подключает сотрудника' }
         '400': { description: Некорректный ключ треда }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1553,6 +1601,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
+        '409': { description: Чат закрыт; сначала переоткройте }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/close:
     post:
@@ -1872,7 +1921,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '404': { description: 'Профиль не найден' }
         '429': { description: Слишком частый запрос }
-        '503': { description: Ни один канал доставки не принял код }
+        '503': { description: Ни один канал доставки не принял код или хранилище OTP заполнено }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/set-pin:
@@ -2001,12 +2050,16 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [id], properties: { id: { type: string } } }
+            schema: { type: object, required: [id, pin], properties: { id: { type: string }, pin: { type: string, pattern: '^[0-9]{4}$' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
-        '400': { $ref: '#/components/responses/InvalidJson' }
+        '400':
+          description: Новый PIN обязателен и должен отличаться от прежнего
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '200': { description: 'Операция выполнена успешно (ok: true); старые сессии отозваны' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Гость не найден }
@@ -2060,7 +2113,7 @@ paths:
                 pin:
                   type: string
                   pattern: '^[0-9]{4}$'
-                  description: Четырёхзначный PIN; хранится только в виде хеша. Повторный запрос не заменяет уже установленный PIN.
+                  description: Четырёхзначный PIN; хранится только в виде хеша. Для подтверждённого гостя повторный запрос не заменяет установленный PIN. Учётные данные сотрудника не меняются через этот маршрут.
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }

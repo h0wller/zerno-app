@@ -140,7 +140,7 @@ function expect(name, r, status, fields = []) {
     expect('POST /api/push/unsubscribe (current device)', await call('POST', '/api/push/unsubscribe', { token, body: { endpoint: 'https://push.example.test/smoke-device' } }), 200, ['ok']);
     expect('POST /api/auth/login (неверный PIN) → 403', await call('POST', '/api/auth/login', { body: { phone: '+7' + digits, pin: '0000' } }), 403, ['error']);
     expect('POST /api/auth/request-otp (некорректный телефон) → 400', await call('POST', '/api/auth/request-otp', { body: { phone: 'bad' } }), 400, ['error']);
-    expect('POST /api/auth/activate-guest (неверный код) → 403', await call('POST', '/api/auth/activate-guest', { token, body: { code: '0000' } }), 403, ['error']);
+    expect('POST /api/auth/activate-guest (неверный код) → 403', await call('POST', '/api/auth/activate-guest', { token, body: { code: '00000000' } }), 403, ['error']);
     const chatKey = reg.json.customer.id + ':c';
     expect('POST /api/chat/send (владелец)', await call('POST', '/api/chat/send', { token, body: { key: chatKey, text: 'contract smoke', ctx: 'coffee' } }), 200, ['ok']);
     expect('GET /api/chat/thread (владелец)', await call('GET', '/api/chat/thread?key=' + encodeURIComponent(chatKey), { token }), 200, ['msgs']);

@@ -173,12 +173,22 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
       body: '{}'
     }));
     await page.goto('/?brand=delivery');
-    await page.waitForFunction(() => typeof window.setUser === 'function' && window.setUser.__deepWrap === 1);
+    await page.waitForFunction(() => typeof window.setUser === 'function' && typeof window.ztBus?.on === 'function' &&
+      document.documentElement.getAttribute('data-staff-ready') === '1');
+    const beforeRevision = await page.evaluate(() => {
+      window.__testSessionEvents = [];
+      window.ztBus.on('auth:user-changed', customer => window.__testSessionEvents.push({
+        name: customer?.name ?? null, token: window.USER_TOKEN, revision: window.__authSessionRevision
+      }));
+      return Number(window.__authSessionRevision) || 0;
+    });
 
     await page.evaluate(() => window.setUser('session-test-token', { name: 'Session Test' }));
     await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user'))).toBe('session-test-token');
     await expect.poll(() => page.evaluate(() => window.me && window.me.name)).toBe('Session Test');
-    expect(await page.evaluate(() => window.setUser.__deepWrap)).toBe(1);
+    expect(await page.evaluate(() => window.__testSessionEvents)).toEqual([
+      { name: 'Session Test', token: 'session-test-token', revision: beforeRevision + 1 }
+    ]);
 
     const afterSet = await page.evaluate(() => ({
       token: window.USER_TOKEN,
@@ -201,6 +211,10 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
       customer: window.me
     }));
     expect(afterReset).toEqual({ token: null, storedToken: null, customer: null });
+    expect(await page.evaluate(() => window.__testSessionEvents)).toEqual([
+      { name: 'Session Test', token: 'session-test-token', revision: beforeRevision + 1 },
+      { name: null, token: null, revision: beforeRevision + 2 }
+    ]);
   });
 
   test('role hint storage failure does not invalidate staff sessions', async ({ page }) => {
@@ -280,7 +294,7 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
     await expect(page.locator('.auth-registration-help')).toHaveCount(0);
   });
 
-  test('F3.63: TMA chain needPhone → needBotConfirm → token', async ({ page }) => {
+  test('F3.63: TMA chain needPhone → needBotConfirm → explicit login', async ({ page }) => {
     // В CI есть интернет: настоящий telegram-web-app.js подменяет window.Telegram, и его openTelegramLink
     // уводит страницу на t.me. Блокируем скрипт, остаётся только наша заглушка.
     await page.route('https://telegram.org/**', (r) => r.abort());
@@ -299,10 +313,8 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
         return route.fulfill({ status: 200, contentType: 'application/json',
           body: JSON.stringify({ needBotConfirm: true, tgUrl: 'https://t.me/test_bot?start=reg_abc' }) });
       }
-      const reg = await page.request.post('/api/auth/register', {
-        data: { name: body.name, phone: body.phone, pin: body.pin || '1234', consent: 1 } });
       return route.fulfill({ status: 200, contentType: 'application/json',
-        body: JSON.stringify(await reg.json()) });
+        body: JSON.stringify({needLogin:true}) });
     });
     await page.goto('/?src=tg&brand=delivery');
     await page.click('#profileTopBtn');
@@ -313,7 +325,9 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
     await page.click('#regBtn');
     await expect(page.locator('.toast', { hasText: 'Подтвердите номер в боте' })).toBeVisible();
     await page.click('#regBtn');
-    await page.waitForFunction(() => !!window.me && window.me.name === 'Tg User', null, { timeout: 10000 });
+    await expect(page.locator('#loginForm')).toBeVisible();
+    await expect(page.locator('#otpBtn')).toBeVisible();
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   });
 
   test.describe('cross-tab storage synchronization without service worker interception', () => {
@@ -664,7 +678,7 @@ test.describe('P0 cashier activation UI', () => {
     await page.route('**/api/auth/activate-guest', async (route) => {
       activationCalls += 1;
       const body = route.request().postDataJSON() || {};
-      if (scenario.brand === 'coffee' && body.code !== '2468') {
+      if (scenario.brand === 'coffee' && body.code !== '24682468') {
         await route.fulfill({
           status: 403,
           contentType: 'application/json',
@@ -676,6 +690,8 @@ test.describe('P0 cashier activation UI', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
+          token: 'p0-cashier-verified-token',
+          needPin: scenario.brand === 'coffee',
           customer: {
             id: 'p0-cashier-' + scenario.brand,
             name: 'P0 Cashier Guest',
@@ -749,16 +765,20 @@ test.describe('P0 cashier activation UI', () => {
         const beforeInvalid = activationCalls;
         await page.locator('#actCode').fill('12');
         await page.locator('#actBtn').click();
-        await expect(page.locator('#toasts .toast').last()).toContainText('4-значный код');
+        await expect(page.locator('#toasts .toast').last()).toContainText('8-значный код');
         expect(activationCalls).toBe(beforeInvalid);
   
-        await page.locator('#actCode').fill('9999');
+        await page.locator('#actCode').fill('99999999');
         await page.locator('#actBtn').click();
         await expect(page.locator('#toasts .toast').last()).toContainText('Неверный код');
         await expect(page.locator('#actBtn')).toBeEnabled();
   
-        await page.locator('#actCode').fill('2468');
+        await page.locator('#actCode').fill('24682468');
         await page.locator('#actBtn').click();
+        await expect(page.locator('#setPinModal')).toHaveClass(/show/);
+        await expect(page.locator('#setPinModal .msub')).toContainText('Прежний PIN сброшен');
+        expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBe('p0-cashier-verified-token');
+        await page.locator('#setPinClose').click();
         await expect(page.locator('#verifyNote .profile-loyalty-help')).toBeVisible();
         await expect(page.locator('#actCode')).toHaveCount(0);
         await expect(page.locator('#qrOpenProfile')).toBeVisible();
@@ -769,7 +789,7 @@ test.describe('P0 cashier activation UI', () => {
           contentType: 'image/png'
         });
       } else {
-        await page.locator('#actCode').fill('2468');
+        await page.locator('#actCode').fill('24682468');
         await page.locator('#actBtn').click();
         await expect(page.locator('#verifyNote')).toBeHidden();
         await expect(page.locator('#deliveryView')).toBeVisible();
@@ -1117,14 +1137,14 @@ test('pending profile opens Telegram and preserves the delivery profile return r
   await page.locator('#actTgBtn').click();
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/https:\/\/t\.me\/test_bot\?start=activate_[a-f0-9]{48}$/);
-  await expect(page.locator('#actTgStatus')).toContainText('Откройте бота и поделитесь своим номером.');
+  await expect(page.locator('#actTgStatus')).toContainText('Поделитесь своим номером в боте. После подтверждения войдите заново по коду из Telegram; прежний PIN будет сброшен.');
   expect(activationRequest).toEqual({
     returnTo: '/?brand=delivery&campaign=activation-test&tab=profile#profile-panel'
   });
 });
 
 
-test('registration Telegram CTA completes the signup and returns to the originating screen', async ({ page }) => {
+test('registration Telegram CTA reports completion but requires explicit login on the originating screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let registrationRequest = null;
   let polls = 0;
@@ -1186,14 +1206,15 @@ test('registration Telegram CTA completes the signup and returns to the originat
   await page.locator('#regTgBtn').click();
   const popup = await popupPromise;
   await expect(popup).toHaveURL(/https:\/\/t\.me\/test_bot\?start=reg_[a-f0-9]{32}$/);
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user')), { timeout: 10000 })
-    .toBe('telegram-registration-session');
+  await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
+  await expect(page.locator('#logPhone')).toHaveValue('+7 900 000-00-03');
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect(page.locator('#panel')).not.toHaveClass(/open/);
 
+  expect(registrationRequest).not.toHaveProperty('pin');
+  expect(registrationRequest).not.toHaveProperty('name');
   expect(registrationRequest).toMatchObject({
-    name: 'Telegram Guest',
     phone: '+7 900 000-00-03',
-    pin: '2468',
     consent: 1,
     via: 'tg',
     returnTo: '/?brand=delivery&campaign=registration-test#menu'
@@ -1318,7 +1339,7 @@ test('P0 profile Telegram activation exposes all states, both brands and portrai
       await expect(status).toHaveAttribute('data-state', 'requesting');
       await expect(status).toContainText('Подготавливаем ссылку Telegram');
       await expect(status).toHaveAttribute('data-state', 'waiting');
-      await expect(status).toContainText('Откройте бота и поделитесь своим номером.');
+      await expect(status).toContainText('Поделитесь своим номером в боте. После подтверждения войдите заново по коду из Telegram; прежний PIN будет сброшен.');
       await expect(status.getByRole('link', { name: 'Открыть Telegram' })).toBeVisible();
       await expect(telegram).toBeEnabled();
 
@@ -1645,8 +1666,8 @@ test('P0 Telegram poll retries network failure without losing the attempt', asyn
   await page.locator('#regTgBtn').click();
   await popupPromise;
   await expect.poll(() => polls, { timeout: 10000 }).toBeGreaterThanOrEqual(3);
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user')), { timeout: 10000 })
-    .toBe('network-retry-registration-token');
+  await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_tg_registration'))).toBeNull();
 });
 
@@ -1720,8 +1741,8 @@ test('P0 Telegram registration resumes after login and logout in the same page, 
 
   confirmed = true;
   await page.reload();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_user')), { timeout: 10000 })
-    .toBe('resumed-registration-token');
+  await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_tg_registration'))).toBeNull();
 });
 
@@ -1756,3 +1777,40 @@ test('P0 Telegram registration attempt expires at its server TTL', async ({ page
   await expect.poll(() => page.evaluate(() => localStorage.getItem('zt_tg_registration'))).toBeNull();
 });
 
+
+test('legacy bearer URL is scrubbed and never replaces an existing browser login', async ({page}) => {
+  const staff = await page.request.post('/__test/staff-session',{data:{role:'dispatch',name:'Own session'}});
+  expect(staff.ok()).toBe(true);
+  const own=await staff.json();
+  let foreignRequests=0;
+  await page.addInitScript(token=>{
+    localStorage.setItem('zt_user',token);
+    localStorage.setItem('zt_onb','1');
+    sessionStorage.setItem('splashDone','1');
+  },own.token);
+  await page.route('**/api/me',route=>{
+    if(route.request().headers().authorization==='Bearer untrusted-bearer') {
+      foreignRequests++;
+      return route.fulfill({json:{customer:{id:'foreign',role:'guest',name:'Foreign'}}});
+    }
+    return route.fallback();
+  });
+  await page.goto('/?brand=delivery&auth_token=untrusted-bearer');
+  await page.waitForFunction(id=>window.me?.id===id,own.customer.id);
+  await expect.poll(()=>page.evaluate(()=>new URL(location.href).searchParams.has('auth_token'))).toBe(false);
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBe(own.token);
+  expect(foreignRequests).toBe(0);
+});
+
+test('untrusted Telegram launch payload cannot install a browser session', async ({page}) => {
+  await page.route('https://telegram.org/**', route=>route.abort());
+  await page.addInitScript(TG_STUB);
+  let launchRead=0;
+  await page.route('**/api/auth/tg-link',route=>{
+    launchRead++;
+    return route.fulfill({json:{token:'untrusted-launch-token',customer:{id:'foreign',role:'guest',name:'Foreign'}}});
+  });
+  await page.goto('/?src=tg&brand=delivery');
+  await expect.poll(()=>launchRead).toBeGreaterThan(0);
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+});

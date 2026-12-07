@@ -1,6 +1,7 @@
 /* public/app/orders.js — dispatcher queue, order age and attention cues */
 
 import { getOrderReminderState, shouldRepeatOrderSiren } from './core/order-reminder-policy.js';
+import { loadActiveOrderQueue } from './core/order-queue.js';
 
 (function attachDispatchStylesheet() {
   if (document.getElementById('dispatchOrdersStyles')) return;
@@ -253,7 +254,7 @@ function rerenderDispatchVisuals() {
   const host = document.getElementById('ordersList');
   if (host) {
     host.innerHTML = lastRenderedOrders.map(order => orderCard(order)).join('') ||
-      '<div class="hmini">Заказов за последние 3 дня нет</div>';
+      '<div class="hmini">Активных заказов нет</div>';
   }
 }
 
@@ -396,7 +397,7 @@ function orderCard(o, includeDate = false) {
     : '⏰ ' + (o.slot === 'asap' ? 'как можно скорее' : esc(o.slot));
   var addrString = o.method === 'pickup'
     ? '🛍 Самовывоз, Советская 38А'
-    : '🚗 ' + esc(o.place) + ', ' + esc(o.addr);
+    : '🚗 ' + esc(o.place) + ', ' + esc(o.addr) + (o.address_truncated ? ' (адрес сокращён — уточните у клиента)' : '');
   var createdAt = new Date(o.created);
   var createdLabel = includeDate
     ? createdAt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Kaliningrad' }) + ' · ' + createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kaliningrad' })
@@ -429,24 +430,56 @@ function orderCard(o, includeDate = false) {
       '</div>') +
   '</div>';
 }
-async function renderOrders(silent) {
-  const revision = ++ordersRenderRevision;
-  try {
-    const r = await api('/orders');
-    if (revision !== ordersRenderRevision) return;
-    const list = (r.orders || []).filter(o => o.status !== 'done' && o.status !== 'cancel');
-    list.forEach(order => { if (order.status !== 'new') dispatchFreshOrderIds.delete(String(order.id)); });
-    lastRenderedOrders = list;
-    // live.js passes silent=true for polling changes. New IDs still need a cue;
-    // status updates keep the same ID and therefore stay quiet.
-    processNewOrderSignals(list);
-    processOverdueSignals(list);
-    renderDispatchAttention(list);
-    $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Заказов за последние 3 дня нет</div>';
-  } catch (e) {
-    if (revision === ordersRenderRevision && !silent) toast(e.message, '⚠️');
-  }
+let queueRequest = null;
+let lastQueueSignature = null;
+function queueSession() {
+  return JSON.stringify([Number(window.__authSessionRevision) || 0, window.USER_TOKEN || null, window.me?.id ?? null, window.me?.role ?? null]);
 }
+
+async function renderOrders(silent, force = false) {
+  const session = queueSession();
+  if (silent && !force && queueRequest?.session === session) return queueRequest.promise;
+  const revision = ++ordersRenderRevision;
+  const isCurrent = () => revision === ordersRenderRevision && session === queueSession();
+  const request = { session, promise: null };
+  queueRequest = request;
+  request.promise = (async () => {
+    try {
+      const orders = await loadActiveOrderQueue(path => api(path), isCurrent);
+      if (!orders || !isCurrent()) return false;
+      const list = orders.filter(o => o.status !== 'done' && o.status !== 'cancel');
+      const signature = session + '|' + JSON.stringify(list);
+      if (silent && !force && signature === lastQueueSignature) return false;
+      lastQueueSignature = signature;
+      list.forEach(order => { if (order.status !== 'new') dispatchFreshOrderIds.delete(String(order.id)); });
+      lastRenderedOrders = list;
+      processNewOrderSignals(list);
+      processOverdueSignals(list);
+      renderDispatchAttention(list);
+      $('#ordersList').innerHTML = list.map(order => orderCard(order)).join('') || '<div class="hmini">Активных заказов нет</div>';
+      return true;
+    } catch (e) {
+      if (isCurrent() && !silent) toast(e.message, '⚠️');
+      return false;
+    } finally {
+      if (queueRequest === request) queueRequest = null;
+    }
+  })();
+  return request.promise;
+}
+
+if (window.ztBus) window.ztBus.on('auth:user-changed', () => {
+  if (queueRequest && queueRequest.session !== queueSession()) {
+    ordersRenderRevision++;
+    queueRequest = null;
+  }
+  if (lastQueueSignature && !lastQueueSignature.startsWith(queueSession() + '|')) {
+    lastQueueSignature = null;
+    lastRenderedOrders = null;
+    const host = document.getElementById('ordersList');
+    if (host) host.innerHTML = '';
+  }
+});
 
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-os]'); if (!b) return;
@@ -461,7 +494,7 @@ document.addEventListener('click', async function (e) {
   b.disabled = true; b.style.opacity = '.6';
   try {
     await api('/orders/' + id + '/status', { method: 'POST', body: { status: b.dataset.os } });
-    renderOrders(true);
+    renderOrders(true, true);
   } catch (e2) { toast(e2.message, '⚠️'); b.disabled = false; b.style.opacity = ''; }
 }, true);
 
@@ -594,18 +627,21 @@ window.loadPending = async function () {
 };
 
 renderOrders = (function (_ro) { 
-  return async function (s) { 
-    var r = await _ro(s); 
-    window.loadPending(); 
-    return r; 
-  }; 
+  return async function (s, force) {
+    var r = await _ro(s, force);
+    if (r) window.loadPending();
+    return r;
+  };
 })(renderOrders);
 
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('[data-actg]'); if (!b) return;
-  try { 
-    await api('/staff/activate-guest', { method: 'POST', body: { id: b.dataset.actg } }); 
-    toast('Гость активирован', '✅'); 
+  const pin = window.prompt('Попросите гостя выбрать новый PIN из четырёх цифр. Прежние PIN и сессии будут сброшены.');
+  if (pin === null) return;
+  if (!/^\d{4}$/.test(pin.trim())) { toast('PIN — ровно 4 цифры', '⚠️'); return; }
+  try {
+    await api('/staff/activate-guest', { method: 'POST', body: { id: b.dataset.actg, pin:pin.trim() } });
+    toast('Гость активирован. Войдите с новым PIN.', '✅');
     window.loadPending(); 
   } catch (e2) { 
     toast(e2.message, '⚠️'); 
@@ -632,7 +668,7 @@ document.addEventListener('click', async function (e) {
   try {
     if (b.dataset.dly) await api('/orders/' + b.dataset.oid + '/delay', { method: 'POST', body: { min: min, comment: comment } });
     else { var r = await api('/orders/delay-all', { method: 'POST', body: { min: min, comment: comment } }); toast('Уведомлено заказов: ' + r.count, '⏰'); }
-    renderOrders(true);
+    renderOrders(true, true);
   } catch (err) { toast(err.message, '⚠️'); }
 }, true);
 
