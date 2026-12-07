@@ -24,7 +24,7 @@ function fixture(file) {
     $: node, document: { getElementById: node, querySelectorAll: () => [], documentElement: { getAttribute: () => 'admin' }, body: node('body'), addEventListener() {} },
     URLSearchParams, encodeURIComponent, esc: String, fmt: String, clone: x => JSON.parse(JSON.stringify(x)),
     me: { id: 'admin', role: 'admin', name: 'Admin' }, USER_TOKEN: 'token', __authSessionRevision: 1,
-    brand: 'coffee', mode: 'admin', MENU: [], DMENU: [], CATS: [{ id: 'coffee', e: '', l: 'Coffee' }],
+    brand: 'coffee', mode: 'admin', MENU: [], DMENU: [], canToggleStopList: () => true, CATS: [{ id: 'coffee', e: '', l: 'Coffee' }],
     edit: null, editMode: false, cat: '', query: '', dcat: '', syncOverlay() {}, renderZone() {}, renderRail() {},
     renderMenu() {}, renderDeliveryMenu() {}, loadMenu: async () => {}, loadDelivery: async () => {},
     closeEditor() { node('emModal').classList.remove('show'); },
@@ -166,3 +166,38 @@ test('late guest promo response cannot change another account', async () => {
   assert.equal(count, 1);
   assert.equal(f.context.me.id, 'other');
 });
+
+for (const brand of ['coffee', 'delivery']) {
+  test(brand + ' stop-list sends only availability and serializes repeated toggle attempts', async () => {
+    const f = fixture('core/catalog.js');
+    const product = { id: 'item', name: 'Dish', price: 500, on: 1 };
+    f.context.brand = brand;
+    f.context.MENU = [product];
+    f.context.DMENU = [product];
+    const file = brand === 'coffee' ? 'menu.js' : 'delivery.js';
+    const source = readFileSync(new URL('../../public/app/' + file, import.meta.url), 'utf8');
+    const start = source.indexOf(brand === 'coffee'
+      ? "$('#grid').addEventListener('change', async"
+      : "$('#deliveryGrid').addEventListener('change', async");
+    assert.ok(start >= 0);
+    const endMarker = brand === 'coffee' ? '\n});' : '\n}, true);';
+    const end = source.indexOf(endMarker, start);
+    assert.ok(end > start);
+    runInContext(source.slice(start, end + endMarker.length), f.context);
+    const handler = f.node(brand === 'coffee' ? 'grid' : 'deliveryGrid').listeners.change;
+    const input = { dataset: { onoff: 'item' }, checked: false, disabled: false };
+    const event = { target: { closest: () => input }, stopPropagation() {} };
+    const first = handler(event);
+    const wasDisabled = input.disabled;
+    input.checked = true;
+    const second = handler(event);
+    const count = f.pending.length;
+    const body = JSON.parse(JSON.stringify(f.pending[0].options.body));
+    for (const request of f.pending) request.resolve({ ok: true, id: 'item', on: 0 });
+    await Promise.all([first,second]);
+    assert.deepEqual(body, { on: 0 });
+    assert.equal(wasDisabled, true);
+    assert.equal(count, 1);
+    assert.equal(product.on, 0);
+  });
+}
