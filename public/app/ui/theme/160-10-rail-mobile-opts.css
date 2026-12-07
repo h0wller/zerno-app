@@ -57,6 +57,10 @@
 }
 .ot-head-badge {
   display: inline-block;
+  box-sizing: border-box;
+  max-width: calc(100% - 56px);
+  margin-inline-end: 56px;
+  overflow-wrap: break-word;
   padding: 4px 12px;
   border-radius: 999px;
   background: var(--tint-success, #E5F5E9);
@@ -116,12 +120,41 @@
 }
 .ot-lbl {
   max-width: 100%;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   text-align: center;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1.15;
   color: var(--ink, #101418);
+}
+/* Five full labels do not fit horizontally inside a narrow modal. */
+@media (max-width: 460px) {
+  .ot-progress,
+  .ot-progress[data-method="delivery"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .ot-step {
+    flex-direction: row;
+    gap: 10px;
+    opacity: 1;
+  }
+  .ot-step.active {
+    transform: none;
+  }
+  .ot-step:not(.done):not(.active) .ot-dot {
+    opacity: 0.55;
+  }
+  .ot-dot {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    font-size: 13px;
+  }
+  .ot-lbl {
+    text-align: start;
+    font-size: 12px;
+  }
 }
 .ot-items-box {
   text-align: left;
