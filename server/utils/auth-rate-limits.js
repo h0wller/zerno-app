@@ -151,3 +151,28 @@ export function clearAuthRateLimits() {
   db.prepare('DELETE FROM auth_rate_limits').run();
   db.prepare('DELETE FROM auth_otp_send_limits').run();
 }
+
+
+// Separate per-client and service-wide attempt budgets for each OTP flow.
+// Reserve before any external send or allocation, including failed deliveries.
+export function reserveOtpClientAttempt(req, flow, now = Date.now()) {
+  const windowMs = 10 * 60 * 1000;
+  const ip = String(req?.ip || req?.socket?.remoteAddress || 'local');
+  const scope = 'otp-attempt:' + flow;
+  const clientKey = phoneHash('client:' + ip);
+  const globalKey = phoneHash('global');
+  return db.transaction(() => {
+    const rules = [[clientKey, 30], [globalKey, 500]];
+    const updates = [];
+    for (const [key, max] of rules) {
+      const row = getStatements().getOtpSendLimit.get(scope, key);
+      const active = row && now < row.window_ends;
+      const sent = active ? row.sent : 0;
+      if (sent >= max) return false;
+      updates.push([scope, key, sent + 1, now, active ? row.window_ends : now + windowMs]);
+    }
+    for (const args of updates) getStatements().upsertOtpSendLimit.run(...args);
+    db.prepare('DELETE FROM auth_otp_send_limits WHERE flow=? AND window_ends<=?').run(scope,now);
+    return true;
+  }).immediate();
+}

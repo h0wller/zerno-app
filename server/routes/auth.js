@@ -8,7 +8,7 @@ import { linkTelegram } from '../domain/telegram-link.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { hashPin, safeEqual } from '../utils/security.js';
-import { lockedSeconds, registerFail, clearLock, getOtpSendState, getOtpSendBlockReason, recordOtpSend } from '../utils/auth-rate-limits.js';
+import { lockedSeconds, registerFail, clearLock, getOtpSendState, getOtpSendBlockReason, recordOtpSend, reserveOtpClientAttempt } from '../utils/auth-rate-limits.js';
 import { otpStore, isOtpLive, consumeOtp } from '../utils/otp.js';
 import { nowISO } from '../utils/id-time.js';
 import { sendSms } from '../services/sms.js';
@@ -46,6 +46,16 @@ function respondOtpSendBlock(res, reason) {
   return true;
 }
 
+function reserveOtpAttempt(req,res,flow) {
+  if (reserveOtpClientAttempt(req,flow)) return true;
+  res.status(429).json({error:'Слишком много запросов. Попробуйте позже.',code:'OTP_ATTEMPT_LIMIT'});
+  return false;
+}
+
+function otpCapacityUnavailable(res) {
+  return res.status(503).json({error:'Сервис подтверждения временно занят. Попробуйте позже.',code:'OTP_CAPACITY_FULL'});
+}
+
 // Isolated test seam: never registered in production.
 if (process.env.NODE_ENV === 'test') {
   authRouter.post('/__test/otp', (req, res) => {
@@ -55,7 +65,7 @@ if (process.env.NODE_ENV === 'test') {
     if ((!key.startsWith('reg:') && !/^[+0-9\s-]{10,24}$/.test(key)) || !code || !Number.isFinite(expiresInMs)) {
       return res.status(400).json({ error: 'Invalid test OTP fixture' });
     }
-    otpStore.set(key, { code, expires: Date.now() + expiresInMs });
+    if (!otpStore.trySetMany([[key, { code, expires: Date.now() + expiresInMs }]])) return otpCapacityUnavailable(res);
     return res.json({ ok: true });
   });
 
@@ -133,13 +143,14 @@ authRouter.post('/api/auth/tg-link', (req, res) => {
   const wait = Math.max(lockedSeconds(req,'reg',p),lockedSeconds(req,'reg-otp-send',p));
   if (wait > 0) return res.status(429).json({ error: 'Слишком часто. Пауза ' + wait + ' сек.' });
   if (respondOtpSendBlock(res,getOtpSendBlockReason(getOtpSendState('register',p),now))) return;
+  if (!reserveOtpAttempt(req,res,'registration')) return;
   const botToken = crypto.randomBytes(16).toString('hex');
   // The actual contact share must come from the same Telegram identity. Never
   // accept a requester-selected PIN/name or hand a session to the launch browser.
-  otpStore.set('regtg:' + botToken, {
+  if (!otpStore.trySetMany([['regtg:' + botToken, {
     phone:p, expectedTelegramId:tgId, src:req.body.src===QR_SOURCE ? QR_SOURCE : '',
     expires:now+10*60*1000
-  });
+  }]])) return otpCapacityUnavailable(res);
   recordOtpSend('register',p,now);
   registerFail(req,'reg-otp-send',p);
   return res.json({ needBotConfirm:true, tgUrl:'https://t.me/'+TG_BOT_USERNAME+'?start=reg_'+botToken });
@@ -170,13 +181,14 @@ authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   const sendBlockReason = getOtpSendBlockReason(getOtpSendState('register', p), now);
   if (respondOtpSendBlock(res, sendBlockReason)) return;
 
+  if (!reserveOtpAttempt(req,res,'registration')) return;
   if (via === 'tg') {
     const token = crypto.randomBytes(16).toString('hex');
     const pollToken = crypto.randomBytes(32).toString('hex');
-    otpStore.set('regtg:' + token, {
-      phone: p, src: reqSource, returnUrl, pollToken, expires: Date.now() + 10 * 60 * 1000
-    });
-    otpStore.set('reg:' + p, { code: null, confirmed: false, expires: now + 10 * 60 * 1000 });
+    if (!otpStore.trySetMany([
+      ['regtg:' + token, {phone:p, src:reqSource, returnUrl, pollToken, expires:now+10*60*1000}],
+      ['reg:' + p, {code:null, confirmed:false, expires:now+10*60*1000}]
+    ])) return otpCapacityUnavailable(res);
     recordOtpSend('register', p, now);
     registerFail(req, 'reg-otp-send', p);
     return res.json({
@@ -188,11 +200,12 @@ authRouter.post('/api/auth/request-reg-otp', async (req, res) => {
   }
 
   const code = String(crypto.randomInt(1000, 10000));
+  if (!otpStore.canFit(['reg:' + p])) return otpCapacityUnavailable(res);
   const delivery = await sendSms(p, `…и кофе 🌊 Код регистрации: ${code}`);
   if (!delivery?.ok) {
     return res.status(503).json({ error: 'Не удалось отправить SMS. Попробуйте позже.' });
   }
-  otpStore.set('reg:' + p, { code, via: 'sms', expires: now + 5 * 60 * 1000 });
+  if (!otpStore.trySetMany([['reg:' + p, { code, via: 'sms', expires: now + 5 * 60 * 1000 }]])) return otpCapacityUnavailable(res);
   recordOtpSend('register', p, now);
   registerFail(req, 'reg-otp-send', p);
   res.json({ ok: true, via: 'sms' });
@@ -320,19 +333,17 @@ authRouter.post('/api/auth/tg-link/request', userGuard, (req, res) => {
     return res.status(503).json({ error: 'Telegram-бот пока не настроен' });
   }
 
+  if (!reserveOtpAttempt(req,res,'activation')) return;
   const userKey = 'tgactivate-user:' + customerId;
   const previous = otpStore.get(userKey);
   if (previous?.token) otpStore.delete('tgactivate:' + previous.token);
 
   const token = crypto.randomBytes(24).toString('hex');
   const expires = Date.now() + 10 * 60 * 1000;
-  otpStore.set('tgactivate:' + token, {
-    customerId,
-    phone: fmtPhone(customer.phone),
-    returnUrl,
-    expires
-  });
-  otpStore.set(userKey, { token, expires });
+  if (!otpStore.trySetMany([
+    ['tgactivate:' + token, {customerId, phone:fmtPhone(customer.phone), returnUrl, expires}],
+    [userKey, {token, expires}]
+  ])) return otpCapacityUnavailable(res);
 
   const tgUrl = 'https://t.me/' + TG_BOT_USERNAME + '?start=activate_' + token;
   return res.json({ ok: true, tgUrl, expiresAt: new Date(expires).toISOString() });
@@ -446,6 +457,8 @@ authRouter.post('/api/auth/request-otp', async (req, res) => {
   if (respondOtpSendBlock(res, sendBlockReason)) return;
 
   const code = String(crypto.randomInt(1000, 10000));
+  if (!reserveOtpAttempt(req,res,'login')) return;
+  if (!otpStore.canFit([p])) return otpCapacityUnavailable(res);
   let via = 'telegram';
   let delivery = c.tg
     ? await tgSend(c.tg, `🔑 Код для входа в приложение: ${code}\nДействует 5 минут. Никому не сообщайте!`)
@@ -462,7 +475,7 @@ authRouter.post('/api/auth/request-otp', async (req, res) => {
     return res.status(503).json({ error });
   }
 
-  otpStore.set(p, { code, via, expires: now + 5 * 60 * 1000 });
+  if (!otpStore.trySetMany([[p, { code, via, expires: now + 5 * 60 * 1000 }]])) return otpCapacityUnavailable(res);
   recordOtpSend('login', p, now);
   registerFail(req, 'otp-send', p);
   res.json({ ok: true, via });

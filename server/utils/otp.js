@@ -11,26 +11,12 @@ class ExpiringOtpStore extends Map {
     this.nextSweepAt = 0;
   }
 
-  evictOldest() {
-    const oldest = this.keys().next();
-    if (oldest.done) return false;
-    super.delete(oldest.value);
-    return true;
-  }
-
-  prune(now = Date.now()) {
-    if (now < this.nextSweepAt && this.size < MAX_OTP_ENTRIES) return;
-
+  prune(now = Date.now(), force = false) {
+    if (!force && now < this.nextSweepAt && this.size < MAX_OTP_ENTRIES) return;
     for (const [key, entry] of super.entries()) {
-      if (Number.isFinite(entry?.expires) && now >= entry.expires) {
-        super.delete(key);
-      }
+      if (Number.isFinite(entry?.expires) && now >= entry.expires) super.delete(key);
     }
     this.nextSweepAt = now + SWEEP_INTERVAL_MS;
-
-    while (this.size >= MAX_OTP_ENTRIES) {
-      if (!this.evictOldest()) break;
-    }
   }
 
   get(key) {
@@ -53,14 +39,25 @@ class ExpiringOtpStore extends Map {
     return super.has(key);
   }
 
-  set(key, value) {
+  canFit(keys) {
     const now = Date.now();
     this.prune(now);
-    if (super.has(key)) super.delete(key);
-    while (this.size >= MAX_OTP_ENTRIES) {
-      if (!this.evictOldest()) break;
-    }
-    super.set(key, value);
+    const distinct = new Set(keys);
+    const fits = () => this.size + [...distinct].filter(key => !super.has(key)).length <= MAX_OTP_ENTRIES;
+    if (fits()) return true;
+    this.prune(now, true);
+    return fits();
+  }
+
+  // Allocate all keys for a logical operation or none. Never evict live state.
+  trySetMany(entries) {
+    if (!this.canFit(entries.map(([key]) => key))) return false;
+    for (const [key, value] of entries) super.set(key, value);
+    return true;
+  }
+
+  set(key, value) {
+    if (!this.trySetMany([[key, value]])) throw new RangeError('OTP store capacity reached');
     return this;
   }
 }

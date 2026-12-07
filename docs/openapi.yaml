@@ -546,7 +546,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Phone already registered }
         '429': { description: Telegram or SMS registration rate limit reached }
-        '503': { description: SMS is disabled or the SMS provider did not accept delivery }
+        '503': { description: SMS is disabled, provider did not accept delivery or OTP capacity is full }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/check-reg:
@@ -711,7 +711,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Current customer is not a guest profile }
         '409': { description: Profile is already activated or has no phone number }
-        '503': { description: Telegram bot is not configured }
+        '429': { description: OTP attempt limit reached }
+        '503': { description: Telegram bot is not configured or OTP capacity is full }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/tg-link:
@@ -767,6 +768,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409': { description: Telegram уже привязан к нескольким профилям; требуется проверка администратором }
         '429': { description: Слишком много запросов подтверждения }
+        '503': { description: OTP capacity is full }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/me:
@@ -1917,7 +1919,7 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '404': { description: 'Профиль не найден' }
         '429': { description: Слишком частый запрос }
-        '503': { description: Ни один канал доставки не принял код }
+        '503': { description: Ни один канал доставки не принял код или хранилище OTP заполнено }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/set-pin:

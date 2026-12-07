@@ -4,17 +4,23 @@ import { otpStore, isOtpLive, consumeOtp } from '../../server/utils/otp.js';
 
 beforeEach(() => otpStore.clear());
 
-test('OTP store evicts the oldest entry when its capacity is reached', () => {
+test('OTP store refuses new entries without evicting live challenges', () => {
   const expires = Date.now() + 60_000;
   for (let i = 0; i < 5000; i += 1) {
     otpStore.set('entry:' + i, { expires });
   }
 
-  otpStore.set('entry:newest', { expires });
-
+  assert.throws(() => otpStore.set('entry:newest', { expires }), RangeError);
+  assert.equal(otpStore.trySetMany([['entry:0',{expires,code:'9999'}],['entry:newest',{expires}]]),false);
   assert.equal(otpStore.size, 5000);
-  assert.equal(Map.prototype.has.call(otpStore, 'entry:0'), false);
-  assert.equal(Map.prototype.has.call(otpStore, 'entry:newest'), true);
+  assert.equal(otpStore.get('entry:0').code,undefined);
+  assert.equal(Map.prototype.has.call(otpStore, 'entry:newest'), false);
+  assert.equal(otpStore.trySetMany([['entry:1',{expires,code:'1234'}]]),true);
+  assert.equal(otpStore.get('entry:1').code,'1234');
+  otpStore.set('entry:2',{expires:Date.now()-1});
+  assert.equal(otpStore.trySetMany([['entry:newest',{expires}]]),true);
+  assert.equal(otpStore.size,5000);
+  assert.equal(otpStore.has('entry:0'),true);
 });
 
 test('OTP is live only before its expiry timestamp', () => {

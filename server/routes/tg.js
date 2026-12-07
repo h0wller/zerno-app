@@ -361,12 +361,12 @@ export function createTgRouter({ appKb }) {
         await tgSend(chatId, 'Ссылка активации устарела. Вернитесь в приложение и запросите новую.');
         return;
       }
-      otpStore.set('tgactivate-chat:' + chatId, {
-        token,
-        customerId: String(challenge.customerId),
-        phone: challenge.phone,
-        expires: challenge.expires
-      });
+      if (!otpStore.trySetMany([['tgactivate-chat:' + chatId, {
+        token, customerId:String(challenge.customerId), phone:challenge.phone, expires:challenge.expires
+      }]])) {
+        await tgSend(chatId,'Сервис подтверждения временно занят. Попробуйте позже.');
+        return;
+      }
       await tgSend(chatId,
         'Чтобы активировать профиль, поделитесь своим номером кнопкой ниже. Он должен совпадать с номером, указанным в приложении.',
         appKb()
@@ -389,10 +389,13 @@ export function createTgRouter({ appKb }) {
         await tgSend(chatId, 'Эта ссылка предназначена для другого аккаунта Telegram. Откройте приложение заново.');
         return;
       }
-      otpStore.set('regchat:' + chatId, {
-        token, pollToken: st.pollToken || null, phone: st.phone,
-        src: st.src || '', returnUrl: st.returnUrl || null, expires: st.expires
-      });
+      if (!otpStore.trySetMany([['regchat:' + chatId, {
+        token, pollToken:st.pollToken || null, phone:st.phone,
+        src:st.src || '', returnUrl:st.returnUrl || null, expires:st.expires
+      }]])) {
+        await tgSend(chatId,'Сервис подтверждения временно занят. Попробуйте позже.');
+        return;
+      }
       await tgSend(chatId, 'Чтобы создать или подтвердить свой профиль, поделитесь своим номером кнопкой ниже. Вход в приложение выполняется отдельно, по коду из Telegram. Никому не передавайте этот код.', appKb());
       return;
     }
@@ -574,11 +577,12 @@ export function createTgRouter({ appKb }) {
 
           // Registration completion is only a status notification. Neither the
           // requesting browser nor its poll token receives any login credential.
-          if (pend.pollToken && custObj) {
-            otpStore.set('regpoll:' + pend.pollToken, { confirmed: true, expires: Date.now() + 10 * 60 * 1000 });
-          }
           otpStore.delete('regchat:' + chatId);
           otpStore.delete('regtg:' + pend.token);
+          if (pend.pollToken && custObj) {
+            // The synchronous transition releases at least the regchat slot.
+            otpStore.set('regpoll:' + pend.pollToken, { confirmed: true, expires: Date.now() + 10 * 60 * 1000 });
+          }
 
           await tgSend(chatId, '👍 Номер подтверждён', { remove_keyboard: true });
           // Return links contain no credentials. Login requires a separate PIN or Telegram OTP.

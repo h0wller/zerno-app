@@ -1281,3 +1281,23 @@ test('generic Telegram contact verification revokes the pending guest credential
   assert.equal(oldLogin.status,409);
   assert.equal((await fetch(base+'/api/me',{headers:{authorization:'Bearer '+pending.json.token}})).status,401);
 });
+
+
+test('registration attempt budget is shared across rotating phone numbers and both launch entrypoints', async () => {
+  const suffix = Date.now().toString().slice(-5);
+  let denied = false;
+  for(let i=0;i<31;i++){
+    const phone = '+7908'+suffix+i.toString().padStart(2,'0');
+    const result = await api('/api/auth/request-reg-otp',{phone,consent:true,via:'tg'});
+    if(result.status===429){
+      assert.equal(result.json.code,'OTP_ATTEMPT_LIMIT');
+      denied=true;
+      break;
+    }
+    assert.equal(result.status,200,JSON.stringify(result.json));
+  }
+  assert.equal(denied,true);
+  const linked = await api('/api/auth/tg-link',{phone:'+79089999888',consent:true,initData:signTelegramInitData(900099888)});
+  assert.equal(linked.status,429);
+  assert.equal(linked.json.code,'OTP_ATTEMPT_LIMIT');
+});
