@@ -569,3 +569,30 @@ test('dispatcher queue retains all unfinished orders regardless of age or backlo
   assert.equal(history.status, 200);
   assert.deepEqual(history.json.orders.map(o => o.no), [60,58]);
 });
+
+test('customer exact order lookup reaches older orders and never returns another owner\'s order', async () => {
+  const owner = await registerVerified('Exact Owner', '+7 900 200-03-22');
+  const other = await registerVerified('Exact Other', '+7 900 200-03-23');
+  const ownerId = customerIdForToken(owner);
+  const otherId = customerIdForToken(other);
+  const insert = db.prepare(`INSERT INTO orders(id,no,cid,name,method,items,gifts,status,created,updated)
+    VALUES(?,?,?,?,?,'[]','[]','done',?,?)`);
+  const now = new Date().toISOString();
+  for (let no = 1; no <= 22; no++) insert.run('exact-' + no, no, ownerId, 'Test', 'pickup', now, now);
+  insert.run('exact-other', 23, otherId, 'Test', 'pickup', now, now);
+  const recent = await request('/orders/mine', { token: owner });
+  assert.equal(recent.json.orders.length, 20);
+  assert.ok(recent.json.orders.every(order => order.no !== 1));
+  for (const query of ['no=1', 'id=exact-1']) {
+    const found = await request('/orders/mine?' + query, { token: owner });
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.json.orders.map(o => o.id), ['exact-1']);
+    const foreign = await request('/orders/mine?' + query, { token: other });
+    assert.equal(foreign.status, 200);
+    assert.deepEqual(foreign.json.orders, []);
+  }
+  for (const query of ['no=0', 'no=1x', 'no=1&no=2', 'no=1&id=exact-1', 'id=']) {
+    assert.equal((await request('/orders/mine?' + query, { token: owner })).status, 400, query);
+  }
+  assert.equal((await request('/orders/mine?no=1')).status, 401);
+});
