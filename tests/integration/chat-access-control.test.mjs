@@ -48,7 +48,8 @@ async function api(method, route, { body, token, chatToken, ip } = {}) {
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(token ? { authorization: 'Bearer ' + token } : {}),
-      ...(chatToken ? { 'x-chat-access-token': chatToken } : {})
+      ...(chatToken ? { 'x-chat-access-token': chatToken } : {}),
+      ...(ip ? { 'x-forwarded-for': ip } : {})
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
