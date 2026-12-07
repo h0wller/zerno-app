@@ -196,7 +196,7 @@ function createMediaCacheWorker(fetcher = async request => new Response('network
     entries,
     staticEntries,
     apiEntries,
-    async fetch(url) {
+    async fetch(url, { allowUnhandled = false } = {}) {
       const event = {
         request: new Request(url),
         waits: [],
@@ -206,6 +206,7 @@ function createMediaCacheWorker(fetcher = async request => new Response('network
       const listeners = handlers.get('fetch') || [];
       assert.ok(listeners.length, 'Service Worker must register a fetch handler');
       for (const listener of listeners) listener(event);
+      if (allowUnhandled && !event.response) return null;
       assert.ok(event.response, 'media request must be handled by the Service Worker');
       const response = await event.response;
       await Promise.all(event.waits);
@@ -296,4 +297,24 @@ test('Service Worker bounds MEDIA_CACHE with FIFO eviction and leaves shell/API 
   }
   assert.equal(worker.staticEntries.size, 1, 'media eviction must not touch STATIC_CACHE');
   assert.equal(worker.apiEntries.size, 1, 'media eviction must not touch API_CACHE');
+});
+
+test('Service Worker never intercepts private API reads, even with a legacy cached staff response', async () => {
+  const worker = createMediaCacheWorker();
+  const staff = 'https://zerno.test/api/menu/all';
+  worker.apiEntries.set(staff, new Response('private menu', { headers: { 'sw-timestamp': String(Date.now()) } }));
+  for (const pathname of ['/api/menu/all','/api/menu/all/','/api/me','/api/staff/customers','/api/admin/reviews','/api/orders','/api/chat/thread','/api/auth/me']) {
+    assert.equal(await worker.fetch('https://zerno.test' + pathname, { allowUnhandled: true }), null, pathname);
+  }
+  await worker.activate();
+  assert.equal(worker.apiEntries.has(staff), false);
+  assert.equal(worker.apiEntries.has('https://zerno.test/api/menu'), true);
+});
+
+test('public menu remains available offline while first offline load returns an explicit 503', async () => {
+  const worker = createMediaCacheWorker(async () => { throw new Error('offline'); });
+  const cached = await worker.fetch('https://zerno.test/api/menu');
+  assert.equal(await cached.text(), 'menu');
+  const missing = await worker.fetch('https://zerno.test/api/dmenu');
+  assert.equal(missing.status, 503);
 });

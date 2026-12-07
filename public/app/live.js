@@ -38,11 +38,12 @@ async function refreshOrdersLive(){
 async function refreshProfileLive(){
   if(!authAlive()||!window.me||document.visibilityState!=='visible')return;
   var session=sessionKey();
+  var notifyRevision=window.getNotifyRevision?.();
   try{
     var r=await api('/me');
-    if(!isCurrentSession(session)||!r||!r.customer||String(r.customer.id)!==String(window.me.id))return;
+    if(!isCurrentSession(session)||!r||!r.customer||String(r.customer.id)!==String(window.me.id)||notifyRevision!==window.getNotifyRevision?.())return;
     var sig=session+'|'+r.customer.verified+':'+r.customer.stamps+':'+r.customer.free+':'+r.customer.welcome+':'+r.customer.tg+':'+r.customer.notify_tg+':'+r.customer.notify_web;
-    if(sig!==lastProfileSig){
+    if(sig!==lastProfileSig || r.customer.notify_tg!==window.me.notify_tg || r.customer.notify_web!==window.me.notify_web){
       lastProfileSig=sig;
       window.me=r.customer;
       if(typeof window.syncNotifyAll==='function')window.syncNotifyAll();
@@ -58,6 +59,7 @@ setInterval(refreshProfileLive,45000);
 
 document.addEventListener('visibilitychange',function(){refreshOrdersLive();refreshProfileLive();});
 addEventListener('focus',function(){refreshOrdersLive();refreshProfileLive();});
+addEventListener('online',function(){refreshOrdersLive();refreshProfileLive();});
 addEventListener('pageshow',function(e){
   if(e.persisted){
     refreshOrdersLive();

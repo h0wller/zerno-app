@@ -9,6 +9,15 @@ function urlBase64ToUint8Array(s) {
       }
 
       let pushBusy = false;
+      let pushRefreshRevision = 0;
+      const pushSession = () => JSON.stringify([window.__authSessionRevision || 0, window.USER_TOKEN || null, window.me?.id ?? null]);
+      function pushSessionCurrent(session) { return session === pushSession() && !!window.USER_TOKEN && !!window.me; }
+      function setPushNeeded(needed) {
+        const pb = $('#pushBtn'), av = $('#profileTopBtn');
+        if (pb) pb.hidden = !needed;
+        if (av) av.classList.toggle('pulse-hint', !!needed);
+        window.togglePushHint?.(!!needed);
+      }
       let nativeFcmWaiter = null;
       // Стабильный id браузера: одно устройство — одна подписка на сервере.
       function getDevId() {
@@ -25,11 +34,17 @@ function urlBase64ToUint8Array(s) {
       }
       async function enablePush() {
         if (pushBusy) return toast("Секунду, включаю…", "⏳");
+        const session = pushSession();
+        if (!pushSessionCurrent(session) || window.me.notify_web === 0 || window.__isTgMiniApp) return;
+        const isCurrent = () => pushSessionCurrent(session) && window.me.notify_web !== 0;
+        pushRefreshRevision++;
         pushBusy = true;
+        $('#pushBtn').disabled = true;
         try {
           if (isCap) {
             const PN = Capacitor.Plugins.PushNotifications;
             const perm = await PN.requestPermissions();
+            if (!isCurrent()) return;
             if (perm.receive !== "granted") {
               return toast("Уведомления не включены", "😔");
             }
@@ -63,8 +78,12 @@ function urlBase64ToUint8Array(s) {
               }
             }
 
+            if (!isCurrent()) return;
             await api("/push/fcm", { method: "POST", body: { token: nativeToken } });
+            if (!isCurrent()) return;
+            setPushNeeded(false);
             const testResult = await api("/push/test", { method: "POST", body: {} });
+            if (!isCurrent()) return;
             if (testResult && testResult.ok && testResult.fcm?.ok) {
               return toast("FCM зарегистрирован. Проверочное уведомление передано устройству", "🔔");
             }
@@ -88,6 +107,7 @@ function urlBase64ToUint8Array(s) {
             return toast("Браузер не поддерживает уведомления", "⚠️");
           let perm = Notification.permission;
           if (perm === "default") perm = await Notification.requestPermission();
+          if (!isCurrent()) return;
           if (perm !== "granted")
             return toast(
               "Разрешение не выдано — включи уведомления для сайта в настройках iPhone",
@@ -102,7 +122,9 @@ function urlBase64ToUint8Array(s) {
               ),
             ),
           ]);
+          if (!isCurrent()) return;
           const v = await (await fetch(API_BASE + "/api/vapid")).json();
+          if (!isCurrent()) return;
           let sub = null;
           try {
             sub = await reg.pushManager.subscribe({
@@ -113,18 +135,22 @@ function urlBase64ToUint8Array(s) {
             sub = await reg.pushManager.getSubscription();
             if (!sub) throw e;
           }
+          if (!isCurrent()) return;
           await api("/push/subscribe", {
             method: "POST",
             body: { sub: sub.toJSON(), dev: getDevId() },
           });
-          window.refreshPushBtn();
+          if (!isCurrent()) return;
+          setPushNeeded(false);
           const testResult = await api("/push/test", { method: "POST", body: {} });
+          if (!isCurrent()) return;
           if (testResult && testResult.ok && (testResult.web?.ok || testResult.fcm?.ok)) {
             toast("Подписка готова. Проверочное уведомление отправлено", "🔔");
           } else {
             toast(testResult?.message || "Подписка сохранена, но доставка на устройство не подтверждена", "⚠️");
           }
         } catch (e) {
+          if (!isCurrent()) return;
           toast(
             (e && e.message) ||
               "Не удалось включить пуши — обнови страницу и попробуй ещё раз",
@@ -132,6 +158,7 @@ function urlBase64ToUint8Array(s) {
           );
         } finally {
           pushBusy = false;
+          $('#pushBtn').disabled = false;
         }
       }
 
@@ -178,6 +205,8 @@ function urlBase64ToUint8Array(s) {
       function refreshPushBtn() {
         const pb = $("#pushBtn");
         const av = $("#profileTopBtn");
+        const revision = ++pushRefreshRevision, session = pushSession();
+        const isCurrent = () => revision === pushRefreshRevision && pushSessionCurrent(session) && window.me.notify_web !== 0;
         if (!pb) return;
         // [tg-mini-app-skip-push]
         // В Telegram Mini App пуши идут через нативного бота,
@@ -193,6 +222,8 @@ function urlBase64ToUint8Array(s) {
           if (av) av.classList.remove("pulse-hint");
           window.togglePushHint(false);
         };
+        if (!pushSessionCurrent(session) || window.me.notify_web === 0) return hide();
+        if (pushBusy) return;
         if (isCap) {
           const needPush = me && localStorage.getItem("zt_fcm") !== "1";
           pb.hidden = !needPush;
@@ -220,47 +251,54 @@ function urlBase64ToUint8Array(s) {
         if ((ios && !standalone) || inApp) return hide();
         let done = false;
         const apply = (need) => {
-          if (done) return;
+          if (done || !isCurrent()) return;
           done = true;
           pb.hidden = !need;
           if (av) av.classList.toggle("pulse-hint", need);
           window.togglePushHint(need);
         };
-        const t = setTimeout(() => apply(false), 3000);
+        const t = setTimeout(() => apply(true), 3000);
         navigator.serviceWorker.ready
           .then(async (reg) => {
             try {
               let s = await reg.pushManager.getSubscription();
+              if (!isCurrent() || done) { clearTimeout(t); return; }
               if (!s && Notification.permission === "granted") {
                 const v = await (await fetch(API_BASE + "/api/vapid")).json();
+                if (!isCurrent() || done) { clearTimeout(t); return; }
                 s = await reg.pushManager.subscribe({
                   userVisibleOnly: true,
                   applicationServerKey: window.urlBase64ToUint8Array(v.publicKey),
                 });
-                await api("/push/subscribe", {
-                  method: "POST",
-                  body: { sub: s.toJSON(), dev: getDevId() },
-                });
-              } else if (s && Notification.permission === "granted") {
+              }
+              if (!isCurrent() || done) { clearTimeout(t); return; }
+              if (s && Notification.permission === "granted") {
                 // Подписка есть на устройстве, но сервер мог её удалить (410/404): отправляем повторно, сервер сделает upsert.
                 await api("/push/subscribe", {
                   method: "POST",
                   body: { sub: s.toJSON(), dev: getDevId() },
-                }).catch(function () {});
+                });
               }
               clearTimeout(t);
-              apply(!s);
+              apply(!s || Notification.permission !== "granted");
             } catch (e) {
               clearTimeout(t);
-              apply(false);
+              apply(true);
             }
           })
           .catch(() => {
             clearTimeout(t);
-            apply(false);
+            apply(true);
           });
       }
       $("#pushBtn").onclick = enablePush;
+      let lastPushSession = pushSession();
+      window.ztBus?.on('auth:user-changed', () => {
+        if (lastPushSession === pushSession()) return;
+        lastPushSession = pushSession();
+        pushRefreshRevision++;
+        setPushNeeded(false);
+      });
 
       const isCap = !!(
         window.Capacitor &&
@@ -289,27 +327,48 @@ function urlBase64ToUint8Array(s) {
         } catch (e) {}
       }
 
+      let broadcastBusy = false;
+      function beginBroadcast() {
+        if (broadcastBusy || window.me?.role !== 'admin' || !window.USER_TOKEN) return null;
+        broadcastBusy = true;
+        $('#pushHoursSend').disabled = true;
+        $('#pushSend').disabled = true;
+        return pushSession();
+      }
+      function endBroadcast() {
+        broadcastBusy = false;
+        $('#pushHoursSend').disabled = false;
+        $('#pushSend').disabled = false;
+      }
       $("#pushHoursSend").onclick = async () => {
+        if (broadcastBusy || window.me?.role !== 'admin') return;
         if (!confirm("Разослать гостям зимний график доставки?\n\nОктябрь–апрель: пн–чт 11:00–21:00, пт–вс 11:00–22:00.\n\nПолучат гости с включёнными каналами. Telegram, Web Push и FCM отправляются по настройкам профиля.")) return;
+        const session = beginBroadcast();
+        if (!session) return;
         try {
           const r = await api("/push/send-hours-update", { method: "POST", body: {} });
+          if (!pushSessionCurrent(session)) return;
           toast(`Получателей: ${r.recipients}, Telegram: ${r.telegramSent}, push: ${r.pushSent}, ошибок: ${r.failed}`, "🔔");
         } catch (e) {
-          toast(e.message, "⚠️");
-        }
+          if (pushSessionCurrent(session)) toast(e.message, "⚠️");
+        } finally { endBroadcast(); }
       };
 
       $("#pushSend").onclick = async () => {
+        if (broadcastBusy || window.me?.role !== 'admin') return;
         const body = $("#pushText").value.trim();
         if (!body) return toast("Введите текст пуша", "✍️");
         if (!confirm("Отправить пуш всем подписчикам?")) return;
+        const session = beginBroadcast();
+        if (!session) return;
         try {
           const r = await api("/push/send", { method: "POST", body: { body } });
+          if (!pushSessionCurrent(session)) return;
           toast(`Получателей: ${r.recipients ?? r.sent}, доставок: ${r.delivered}, ошибок: ${r.failed}`, r.ok ? "🔔" : "⚠️");
-          $("#pushText").value = "";
+          if ($("#pushText").value.trim() === body) $("#pushText").value = "";
         } catch (e) {
-          toast(e.message, "⚠️");
-        }
+          if (pushSessionCurrent(session)) toast(e.message, "⚠️");
+        } finally { endBroadcast(); }
       };
 
       
