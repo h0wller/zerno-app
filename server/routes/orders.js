@@ -88,7 +88,7 @@ function orderFromRow(row) {
 }
 
 export const ORDER_STATUS = {
-  new: '🆕 Заказ принят',
+  new: '🆕 Заказ оформлен, ожидает подтверждения',
   accept: '✅ Подтверждён, передаем на кухню',
   cook: '👨‍🍳 Готовится',
   way: '🛵 Курьер выехал',
@@ -134,7 +134,7 @@ export function buildOrderStaffText(o, encode = value => String(value ?? '')) {
 export function buildOrderCustomerText(o, encode = value => String(value ?? '')) {
   const html = value => encode(value);
   const isPickup = o.method === 'pickup';
-  const timeLabel = o.is_preorder ? (`⏰ Предзаказ на: <b>${html(o.slot)}</b>`) : '⏰ Доставка: ~45 мин';
+  const timeLabel = o.is_preorder ? (`⏰ Предзаказ на: <b>${html(o.slot)}</b>`) : '⏰ Время уточним после подтверждения';
   const dest = isPickup
     ? '🛍 Самовывоз: ул. Советская, 38А'
     : ('🚗 Доставка: ' + (o.place ? html(o.place) + ', ' : '') + html(o.addr));
@@ -154,11 +154,17 @@ export function buildOrderCustomerText(o, encode = value => String(value ?? ''))
   const payText = o.pay === 'cash' ? 'наличные' : 'картой при получении';
   const discountLine = o.discount > 0 ? '\n💸 ' + html(o.discount_label || 'Скидка') + ': −' + html(o.discount) + ' ₽' : '';
 
-  return '🍕 <b>Заказ #' + html(o.no) + ' принят!</b>\n\n' +
+  return '🍕 <b>Заказ #' + html(o.no) + ' оформлен!</b>\n\n' +
     itemsText + '\n\n' +
     'Итого: <b>' + html(o.total) + ' ₽</b> · 💳 ' + payText + discountLine + '\n' +
     dest + '\n' + timeLabel + '\n\n' +
-    'Мы уже передали заказ на кухню. Статус обновится здесь автоматически 👇';
+    'Заказ ожидает подтверждения. Статус обновится здесь автоматически 👇';
+}
+
+export function buildStaffOrderKeyboard(base) {
+  return { inline_keyboard: [[
+    { text: '📋 Открыть заказы', web_app: { url: base + '/?src=tg&brand=delivery&tab=staff_orders' } }
+  ]] };
 }
 
 function orderNotifyStaff(o) {
@@ -171,11 +177,7 @@ function orderNotifyStaff(o) {
   if (buyer && buyer.tg) sentTg.add(String(buyer.tg));
 
   const base = (typeof APP_URL !== 'undefined' && APP_URL) || 'https://friday.andcoffee.online';
-  const staffKb = {
-    inline_keyboard: [[
-      { text: '📋 Открыть заказы', web_app: { url: base + '/?src=tg&brand=delivery&tab=orders' } }
-    ]]
-  };
+  const staffKb = buildStaffOrderKeyboard(base);
 
   for (const staffMember of staff) {
     // Avoid sending kitchen details twice to the buyer's Telegram chat, but
@@ -596,33 +598,31 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
   if (transition.status === 409) return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
 
   const o = transition.order;
-  const isDone = s === 'done';
-  const base = (typeof APP_URL !== 'undefined' && APP_URL) || (typeof WEBAPP_URL !== 'undefined' && WEBAPP_URL) || 'https://friday.andcoffee.online';
-  const doneKb = {
-    inline_keyboard: [
-      [{ text: '🔁 Повторить заказ', web_app: { url: base + '/?src=tg&brand=delivery&reorder=' + o.id } }],
-      [{ text: '⭐ Оставить отзыв', web_app: { url: base + '/?src=tg&brand=delivery&tab=review' } }],
-    ]
-  };
-  const kb = isDone ? doneKb : orderActionKb(o.no);
-  const msgTitle = isDone ? '' : ('🍕 Заказ #' + o.no);
-  const statusLine = ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + o.addr : '');
-  const msgHtml = isDone
-    ? ('🏁 <b>Заказ #' + o.no + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
-      (transition.review?.state === 'queued'
-        ? '\n\nОтдельно пришлём короткий запрос оценки в Telegram.'
-        : '\nБудем рады вашему отзыву или новому заказу 👇'))
-    : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(o.addr) : ''));
-
-  sendPush(o.cid, {
-    title: msgTitle,
-    text: telegramHtmlToPlainText(msgHtml || statusLine),
-    html: msgHtml || statusLine,
-    skipTelegram: isDone && transition.review?.state === 'queued',
-  }, kb);
+  const { notification, keyboard } = buildOrderStatusNotification(o, transition.review?.state);
+  sendPush(o.cid, notification, keyboard);
   logEv(req.user.name, `заказ #${o.no} → ${s}`);
   res.json({ ok: true });
 });
+
+export function buildOrderStatusNotification(o, reviewState, base = APP_URL || WEBAPP_URL || 'https://friday.andcoffee.online') {
+  const s = o.status;
+  const isDone = s === 'done';
+  const reviewQueued = reviewState === 'queued';
+  const doneKb = {
+    inline_keyboard: [
+      [{ text: '🔁 Повторить заказ', web_app: { url: base + '/?src=tg&brand=delivery&reorder=' + encodeURIComponent(o.id) } }],
+      ...(!reviewQueued ? [[{ text: '⭐ Оставить отзыв', web_app: { url: base + '/?src=tg&brand=delivery&tab=review' } }]] : [])
+    ]
+  };
+  const msgHtml = isDone
+    ? ('🏁 <b>Заказ #' + escapeTelegramHtml(o.no) + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
+      (reviewQueued ? '\n\nОтдельно попросим оценить заказ в Telegram.' : '\nБудем рады вашему отзыву или новому заказу 👇'))
+    : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(o.addr) : ''));
+  return {
+    notification: { title: isDone ? '' : ('🍕 Заказ #' + o.no), text: telegramHtmlToPlainText(msgHtml), html: msgHtml },
+    keyboard: isDone ? doneKb : orderActionKb(o.no),
+  };
+}
 
 function parseDelayMinutes(value) {
   const minutes = Number(value);
