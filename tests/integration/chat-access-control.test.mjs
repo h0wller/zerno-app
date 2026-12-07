@@ -570,7 +570,23 @@ test('staff queues cannot lose waiting conversations to other brands, bot traffi
     })();
     const delivery = await api('GET', '/api/chat/list', { token: dispatcher.token });
     assert.equal(delivery.status, 200);
-    const listed = new Set(delivery.json.threads.map(t => t.key));
+    assert.equal(delivery.json.threads.length, 50);
+    assert.ok(Number.isSafeInteger(delivery.json.nextBeforeMid));
+    async function collect(token, first, prefix = '/api/chat/list?') {
+      const threads = [...first.json.threads];
+      let cursor = first.json.nextBeforeMid;
+      while (cursor != null) {
+        const page = await api('GET', prefix + 'beforeMid=' + cursor, { token });
+        assert.equal(page.status, 200);
+        assert.ok(page.json.threads.length <= 50);
+        threads.push(...page.json.threads);
+        assert.ok(page.json.nextBeforeMid === null || page.json.nextBeforeMid < cursor);
+        cursor = page.json.nextBeforeMid;
+      }
+      assert.equal(new Set(threads.map(t => t.key)).size, threads.length);
+      return threads;
+    }
+    const listed = new Set((await collect(dispatcher.token, delivery)).map(t => t.key));
     assert.ok(deliveryKeys.every(key => listed.has(key)));
     assert.ok(delivery.json.threads.every(t => t.ctx === 'delivery'));
     assert.ok(!listed.has(archiveKeys[0]));
@@ -582,7 +598,8 @@ test('staff queues cannot lose waiting conversations to other brands, bot traffi
 
     const all = await api('GET', '/api/chat/list', { token: admin.token });
     assert.equal(all.status, 200);
-    assert.ok([...deliveryKeys, ...coffeeKeys].every(key => all.json.threads.some(t => t.key === key)));
+    const allThreads = await collect(admin.token, all);
+    assert.ok([...deliveryKeys, ...coffeeKeys].every(key => allThreads.some(t => t.key === key)));
 
     const archive = await api('GET', '/api/chat/list?closed=1', { token: dispatcher.token });
     assert.equal(archive.status, 200);
@@ -591,6 +608,8 @@ test('staff queues cannot lose waiting conversations to other brands, bot traffi
     const coffeeArchive = await api('GET', '/api/chat/list?closed=1', { token: cashier.token });
     assert.equal(coffeeArchive.status, 200);
     assert.equal(coffeeArchive.json.threads.length, 50);
+    assert.ok((await collect(cashier.token, coffeeArchive, '/api/chat/list?closed=1&')).length >= 60);
+    assert.equal((await api('GET', '/api/chat/list?beforeMid=0', { token: cashier.token })).status, 400);
   } finally {
     db.close();
   }

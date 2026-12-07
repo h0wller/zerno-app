@@ -638,3 +638,20 @@ test('modifier limit rejects invalid cart before order insertion', async () => {
   const accepted = await request('/orders', { method: 'POST', token, body });
   assert.equal(accepted.status, 200);
 });
+
+test('account deletion waits for active fulfillment without losing customer or order', async () => {
+  const token = await registerVerified('Deletion Guest', '+7 900 200-03-27');
+  const cid = customerIdForToken(token);
+  const created = await request('/orders', { method: 'POST', token, body: orderBody('delete-active-001') });
+  assert.equal(created.status, 200);
+  const order = created.json.order;
+  const blocked = await request('/me', { method: 'DELETE', token });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json.code, 'ACTIVE_ORDERS_EXIST');
+  assert.equal(db.prepare('SELECT cid FROM orders WHERE id=?').get(order.id).cid, cid);
+  assert.equal((await request('/me', { token })).status, 200);
+  db.prepare("UPDATE orders SET status='done' WHERE id=?").run(order.id);
+  assert.equal((await request('/me', { method: 'DELETE', token })).status, 200);
+  assert.equal(db.prepare('SELECT cid FROM orders WHERE id=?').get(order.id).cid, '');
+  assert.equal((await request('/me', { token })).status, 401);
+});
