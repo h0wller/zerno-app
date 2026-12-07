@@ -82,6 +82,7 @@ test('outbox rechecks Telegram opt-in immediately before external delivery', asy
   let sendCount = 0;
   const result = await processOrderReviewOutboxOnce({
     database: db,
+    nowMs: Date.parse('2026-11-29T12:01:00.000Z'),
     send: async () => { sendCount += 1; return { ok: true, messageId: 1 }; },
   });
   assert.equal(result.state, 'skipped_disabled');
