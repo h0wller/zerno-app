@@ -381,11 +381,18 @@ jobs:
           ];
 
           async function enterStaff(page, role, brand) {
-            await page.addInitScript(() => {
+            const response = await page.request.post('/__test/staff-session', {
+              data: { role, name: 'Baseline Staff' }
+            });
+            if (!response.ok()) throw new Error('Unable to seed baseline staff session: ' + response.status());
+            const session = await response.json();
+            await page.addInitScript(({token, role}) => {
+              localStorage.setItem('zt_user', token);
+              localStorage.setItem('zt_role', role);
               localStorage.setItem('zt_onb', '1');
               localStorage.setItem('zt_inst_hide', '1');
               sessionStorage.setItem('splashDone', '1');
-            });
+            }, {token: session.token, role: session.customer.role});
             await page.route('**/api/orders', route => route.fulfill({
               status: 200, contentType: 'application/json',
               body: JSON.stringify({ orders: deliveryOrders })
@@ -405,14 +412,11 @@ jobs:
               })
             }));
             await page.goto('/?brand=' + brand);
-            await page.waitForFunction(() => typeof window.setUser === 'function');
-            await page.evaluate((roleValue) => {
-              window.setUser('before-' + roleValue + '-session', {
-                id: 'before-' + roleValue, name: 'Baseline Staff',
-                phone: '+7 900 000-00-00', role: roleValue,
-                cups: 0, stamps: 0, free: 0, history: [], verified: 1
-              });
-              document.documentElement.setAttribute('data-staff-role', roleValue);
+            await page.waitForFunction(roleValue =>
+              window.me?.role === roleValue &&
+              document.documentElement.getAttribute('data-staff-ready') === '1' &&
+              typeof window.renderOrders === 'function', role);
+            await page.evaluate(roleValue => {
               window.setMode(roleValue === 'dispatch' ? 'orders' : 'admin');
             }, role);
           }

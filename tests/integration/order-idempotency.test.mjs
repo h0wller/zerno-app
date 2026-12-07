@@ -711,3 +711,67 @@ test('oversized delivery slots are rejected and legacy slot values remain bounde
   assert.ok(delivery.json.busySlots.every(s=>s.length<=64));
   assert.equal(db.prepare('SELECT slot FROM orders WHERE id=?').get(id).slot,long);
 });
+
+test('complete delivery and pickup journeys retain ownership, queue, status, history and one review', async () => {
+  const guest = await registerVerified('Journey Guest', '+7 900 200-03-32');
+  const dispatcher = await registerVerified('Journey Dispatcher', '+7 900 200-03-33');
+  await activateStaff(dispatcher, 'integration-order-verification-dispatch-2026');
+  const cid = customerIdForToken(guest);
+  // Test server has Telegram disabled; verify durable requests, not external sends.
+  db.prepare('UPDATE customers SET tg=?,notify_tg=1 WHERE id=?').run('700000123', cid);
+
+  for (const method of ['delivery', 'pickup']) {
+    const body = { ...orderBody('journey_' + method + '_001'), method };
+    if (method === 'pickup') { body.place = ''; body.addr = ''; }
+    const created = await request('/orders', { method: 'POST', token: guest, body });
+    assert.equal(created.status, 200, JSON.stringify(created.json));
+    const order = created.json.order;
+    assert.equal(order.status, 'new');
+    assert.equal(order.cid, cid);
+    assert.ok(order.total > 0);
+    const replay = await request('/orders', { method: 'POST', token: guest, body });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.json.order.id, order.id);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM orders WHERE id=?').get(order.id).n, 1);
+
+    const change = (token, status) => request('/orders/' + encodeURIComponent(order.id) + '/status', {
+      method: 'POST', token, body: { status }
+    });
+    const check = async status => {
+      const mine = await request('/orders/mine?id=' + encodeURIComponent(order.id), { token: guest });
+      assert.equal(mine.status, 200);
+      assert.equal(mine.json.orders.length, 1);
+      assert.equal(mine.json.orders[0].status, status);
+      assert.equal(mine.json.orders[0].total, order.total);
+      const queue = await request('/orders', { token: dispatcher });
+      assert.equal(queue.status, 200);
+      assert.equal(queue.json.orders.some(o => o.id === order.id), status !== 'done');
+      if (status !== 'done') {
+        assert.equal(queue.json.orders.find(o => o.id === order.id).status, status);
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM order_reviews WHERE order_id=?').get(order.id).n, 0);
+      }
+    };
+    await check('new');
+    assert.equal((await change(guest, 'accept')).status, 403);
+    assert.equal((await change(dispatcher, 'done')).status, 409);
+    await check('new');
+
+    const stages = method === 'delivery' ? ['accept', 'cook', 'way', 'done'] : ['accept', 'cook', 'done'];
+    for (const stage of stages) {
+      if (method === 'pickup' && stage === 'done') assert.equal((await change(dispatcher, 'way')).status, 409);
+      const transition = await change(dispatcher, stage);
+      assert.equal(transition.status, 200, JSON.stringify(transition.json));
+      await check(stage);
+    }
+    const history = await request('/orders/history?no=' + order.no, { token: dispatcher });
+    assert.equal(history.status, 200);
+    assert.deepEqual(history.json.orders.map(o => [o.id, o.status]), [[order.id, 'done']]);
+    assert.equal((await change(dispatcher, 'done')).status, 409);
+    const reviews = db.prepare('SELECT order_no,customer_id,brand,callback_token FROM order_reviews WHERE order_id=?').all(order.id);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].order_no, order.no);
+    assert.equal(reviews[0].customer_id, cid);
+    assert.equal(reviews[0].brand, 'delivery');
+    assert.match(reviews[0].callback_token, /^[a-f0-9]{24}$/);
+  }
+});
