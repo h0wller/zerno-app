@@ -688,3 +688,53 @@ test('guest retains the operation ID after a committed message loses its acknowl
   await expect.poll(() => botCalls.length).toBe(1);
   expect(botCalls[0].client_message_id).toBe(committedId);
 });
+
+test('expired guest retry refreshes history and requires explicit confirmation for a new message ID', async ({page}) => {
+  const calls = [], messages = [];
+  let reads = 0;
+  let offline = false;
+  await page.route('**/api/chat/thread**', route => {
+    reads++;
+    return offline ? route.abort('failed') : route.fulfill({json:{msgs:messages,state:'bot'}});
+  });
+  await page.route('**/api/chat/send', async route => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    if (calls.length === 1) {
+      messages.push({id:101,who:'guest',text:body.text});
+      return route.abort('failed');
+    }
+    return route.fulfill({json:{ok:true,messageId:102,state:'human'}});
+  });
+  await prepare(page,'/?brand=coffee');
+  await page.locator('#chatFab').click();
+  const input = page.locator('#chatInput');
+  await input.fill('Проверочный вопрос');
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('Не удалось подтвердить отправку');
+  await expect.poll(() => calls.length).toBe(1);
+  await page.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 24 * 60 * 60_000;
+  });
+  offline = true;
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('Не удалось обновить историю');
+  expect(calls).toHaveLength(1);
+  offline = false;
+  const before = reads;
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('История обновлена');
+  expect(reads).toBeGreaterThan(before);
+  expect(calls).toHaveLength(1);
+  await expect(input).toHaveValue('Проверочный вопрос');
+  await expect(page.locator('#chatMsgs .msg.me',{hasText:'Проверочный вопрос'})).toHaveCount(1);
+  page.once('dialog', dialog => dialog.dismiss());
+  await input.press('Enter');
+  expect(calls).toHaveLength(1);
+  page.once('dialog', dialog => dialog.accept());
+  await input.press('Enter');
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls[1].client_message_id).not.toBe(calls[0].client_message_id);
+  await expect(input).toHaveValue('');
+});
