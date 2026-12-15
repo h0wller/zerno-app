@@ -30,7 +30,7 @@ import { tgEnsureWebhook, TG_BOT_USERNAME } from './server/services/telegram.js'
 import { authRouter } from './server/routes/auth.js';
 import { staffRouter } from './server/routes/staff.js';
 import { promosRouter } from './server/routes/promos.js';
-import ordersRouter from './server/routes/orders.js';
+import ordersRouter, { buildOrderStatusNotification } from './server/routes/orders.js';
 import chatRouter from './server/routes/chat.js';
 import { createTgRouter } from './server/routes/tg.js';
 import pushRouter from './server/routes/push.js';
@@ -38,6 +38,8 @@ import statsRouter from './server/routes/stats.js';
 import reviewsRouter from './server/routes/reviews.js';
 import vitalsRouter from './server/routes/vitals.js';
 import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
+import { startOrderStatusOutbox, stopOrderStatusOutbox } from './server/services/order-status-outbox.js';
+import { sendPush } from './server/services/push.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
 import { runAdminOperation } from './server/domain/admin-operations.js';
 import { menuImageForResponse, menuImageSrcsetForResponse } from './server/utils/menu-image.js';
@@ -485,6 +487,7 @@ const server = app.listen(PORT, HOST, async () => {
     await migrateBase64ImagesToWebP();
     startupState = 'ready';
     startOrderReviewOutbox();
+    startOrderStatusOutbox({ database: db, send: sendPush, render: buildOrderStatusNotification });
   } catch (err) {
     startupState = 'failed';
     console.error('[startup] API readiness blocked by migration failure');
@@ -493,6 +496,7 @@ const server = app.listen(PORT, HOST, async () => {
 });
 
 process.on('SIGTERM', () => {
+  stopOrderStatusOutbox();
   stopOrderReviewOutbox();
   stopWebVitalsMaintenance();
   console.log('[srv] SIGTERM, корректно закрываюсь…');
