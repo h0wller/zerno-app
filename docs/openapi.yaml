@@ -1078,7 +1078,7 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200':
-          description: Заказ создан либо возвращён как результат безопасного повтора с тем же ключом и телом
+          description: Заказ создан с атомарной записью событий уведомлений либо возвращён как результат безопасного повтора с тем же ключом и телом. Ответ не подтверждает доставку.
           content:
             application/json:
               schema:
