@@ -399,3 +399,44 @@ test('status changes and durable notification events commit or roll back togethe
   assert.equal(replay.status, 409);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_status_outbox WHERE order_id=?').get('status-outbox-atomic').n, 1);
 });
+
+test('single and bulk ETA changes roll back when durable notification enqueue fails', async () => {
+  addOrder({ id: 'eta-outbox-first', no: 904, cid: 'review-customer' });
+  addOrder({ id: 'eta-outbox-second', no: 905, cid: 'review-customer' });
+  const snapshot = () => db.prepare('SELECT id,eta,updated,status_changed_at FROM orders ORDER BY id').all();
+  const events = () => db.prepare('SELECT id,order_id,customer_id,minutes,comment FROM order_eta_outbox ORDER BY id').all();
+  const before = snapshot();
+  const beforeEvents = events();
+  db.exec(`
+    CREATE TRIGGER fail_eta_notification_enqueue BEFORE INSERT ON order_eta_outbox
+    WHEN NEW.order_id = 'eta-outbox-second'
+    BEGIN SELECT RAISE(ABORT, 'forced ETA enqueue failure'); END;
+  `);
+  try {
+    for (const route of ['/orders/eta-outbox-second/delay', '/orders/delay-all']) {
+      const result = await request(route, {
+        method: 'POST', token: 'review-dispatcher-session', body: { min: 35, comment: 'Synthetic reason' },
+      });
+      assert.equal(result.status, 500);
+      assert.deepEqual(snapshot(), before);
+      assert.deepEqual(events(), beforeEvents);
+    }
+  } finally {
+    db.exec('DROP TRIGGER fail_eta_notification_enqueue');
+  }
+  const single = await request('/orders/eta-outbox-first/delay', {
+    method: 'POST', token: 'review-dispatcher-session', body: { min: 35, comment: 'Synthetic reason' },
+  });
+  assert.equal(single.status, 200);
+  assert.deepEqual(events().filter(row => row.order_id === 'eta-outbox-first').map(({ customer_id, minutes, comment }) => ({ customer_id, minutes, comment })), [
+    { customer_id: 'review-customer', minutes: 35, comment: 'Synthetic reason' },
+  ]);
+  assert.equal(db.prepare("SELECT eta FROM orders WHERE id='eta-outbox-first'").get().eta, '+35 мин');
+  const batch = await request('/orders/delay-all', {
+    method: 'POST', token: 'review-dispatcher-session', body: { min: 50 },
+  });
+  assert.equal(batch.status, 200);
+  const latest = db.prepare("SELECT order_id,minutes FROM order_eta_outbox WHERE order_id IN ('eta-outbox-first','eta-outbox-second') AND minutes=50 ORDER BY order_id").all();
+  assert.deepEqual(latest, [{ order_id: 'eta-outbox-first', minutes: 50 }, { order_id: 'eta-outbox-second', minutes: 50 }]);
+  assert.deepEqual(snapshot().map(row => row.status_changed_at), before.map(row => row.status_changed_at));
+});
