@@ -218,3 +218,48 @@ test('staff retries an ambiguous send with the same operation ID instead of dupl
   await retry;
   assert.equal(f.node('#scInput').value, '');
 });
+
+test('ambiguous reply in A retains its operation ID after a different conversation B is sent', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const first = f.context.scSend();
+  const id = f.replies[0].body.client_message_id;
+  assert.match(id, /^[0-9a-f]{32}$/);
+  f.replies[0].reject(new Error('Lost acknowledgement A'));
+  await first;
+  f.select(B);
+  await f.deliver(1, 'Question B');
+  f.node('#scInput').value = 'Reply B';
+  const other = f.context.scSend();
+  assert.notEqual(f.replies[1].body.client_message_id, id);
+  f.replies[1].resolve({ok:true,messageId:100});
+  await other;
+  f.select(A);
+  await f.deliver(f.dialogs.length - 1, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const retry = f.context.scSend();
+  assert.equal(f.replies[2].body.client_message_id, id);
+  f.replies[2].resolve({ok:true,messageId:101,replayed:true});
+  await retry;
+});
+
+test('same message in a different auth session never reuses a previous actor operation', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const first = f.context.scSend();
+  const old = f.replies[0].body.client_message_id;
+  f.replies[0].reject(new Error('Lost response'));
+  await first;
+  f.context.__authSessionRevision++;
+  f.select(A);
+  await f.deliver(f.dialogs.length - 1, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const next = f.context.scSend();
+  assert.notEqual(f.replies[1].body.client_message_id, old);
+  f.replies[1].resolve({ok:true,messageId:102});
+  await next;
+});
