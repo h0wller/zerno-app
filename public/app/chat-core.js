@@ -227,7 +227,15 @@
      После подтверждённого нажатия кнопка пропадает до следующего такого вызова. */
   var callAllowed = false;
   var pendingChatSends = new Set();
-  var guestRetryIntent = null;
+  var guestRetryIntents = new Map();
+  var guestRetryRevision = null;
+  if (window.ztBus) window.ztBus.on('auth:user-changed', function () {
+    var next = Number(window.__authSessionRevision) || 0;
+    if (next !== guestRetryRevision) {
+      guestRetryIntents.clear();
+      guestRetryRevision = next;
+    }
+  });
 
   /* An anonymous capability can send messages but cannot request staff escalation. */
   function canCallStaff() {
@@ -389,16 +397,25 @@
           if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
           if (!isCurrent()) return;
           var fingerprint = JSON.stringify([key, revision, q, Boolean(confirmedHumanCall), curCtx]);
-          if (!guestRetryIntent || guestRetryIntent.fingerprint !== fingerprint) {
-            guestRetryIntent = { fingerprint: fingerprint, startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+          if (guestRetryRevision !== revision) {
+            guestRetryIntents.clear();
+            guestRetryRevision = revision;
           }
-          var intent = guestRetryIntent;
+          var intent = guestRetryIntents.get(fingerprint);
+          if (!intent) {
+            if (guestRetryIntents.size >= 100) {
+              window.toast('Слишком много неподтверждённых отправок. Проверьте историю чата.', '⚠️');
+              return;
+            }
+            intent = { startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+            guestRetryIntents.set(fingerprint, intent);
+          }
           if (Date.now() - intent.startedAt >= 24 * 60 * 60_000) {
             window.toast('Срок безопасного повтора истёк. Проверьте историю перед новой отправкой.', '⚠️');
             return;
           }
           result = await sendToChatApi(key, q, confirmedHumanCall, curCtx, intent.id);
-          if (guestRetryIntent === intent) guestRetryIntent = null;
+          if (guestRetryIntents.get(fingerprint) === intent) guestRetryIntents.delete(fingerprint);
         }
       } catch (e) {
         if (!isCurrent()) return;
