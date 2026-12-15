@@ -600,3 +600,31 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
     await staffContext.close();
   }
 });
+
+test('tracking marks a failed poll stale and clears the notice on an unchanged successful response', async ({ page }) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const original = window.api;
+    const order = { id:'freshness-order',no:905,status:'cook',method:'delivery',total:500,items:[] };
+    window.__freshnessTest = { fail:true, calls:0 };
+    window.api = async function(path, ...args) {
+      if (path !== '/orders/mine') return original.call(this,path,...args);
+      window.__freshnessTest.calls++;
+      if (window.__freshnessTest.fail) throw new Error('offline');
+      return {orders:[order]};
+    };
+    window.openOrderTrackModal(order);
+  });
+  const modal = page.locator('#orderTrackModal');
+  await expect(modal).toContainText('Заказ готовится');
+  await page.clock.runFor(5000);
+  await expect(modal.locator('[data-ot-freshness]')).toBeVisible();
+  await expect(modal.locator('[data-ot-freshness]')).toContainText('Не удалось обновить');
+  await expect(modal).toContainText('Заказ готовится');
+  await page.evaluate(() => { window.__freshnessTest.fail = false; });
+  await page.clock.runFor(5000);
+  await expect(modal.locator('[data-ot-freshness]')).toBeHidden();
+  await expect(modal).toContainText('Заказ готовится');
+});
