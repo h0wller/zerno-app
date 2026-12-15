@@ -888,3 +888,22 @@ test('one client cannot exhaust anonymous claims or limiter storage belonging to
     db.close();
   }
 });
+
+test('message IDs deduplicate concurrent guest submissions, reject conflicts and do not bypass authorization', async () => {
+  const owner = await register('Retry Chat Owner', 93);
+  const other = await register('Retry Chat Other', 94);
+  const key = owner.customer.id + ':c';
+  const client_message_id = randomBytes(16).toString('hex');
+  const body = {key, text:'Retry synthetic message', ctx:'coffee', client_message_id};
+  const send = (payload, token = owner.token) => api('POST','/api/chat/send',{token,body:payload});
+  const [a,b] = await Promise.all([send(body),send(body)]);
+  assert.equal(a.status,200,JSON.stringify(a.json));
+  assert.equal(b.status,200,JSON.stringify(b.json));
+  assert.equal(a.json.messageId,b.json.messageId);
+  assert.equal([a,b].filter(result => result.json.replayed === true).length,1);
+  assert.equal((await send({...body,text:'Different text'})).status,409);
+  assert.equal((await send(body,other.token)).status,403);
+  const history=await api('GET','/api/chat/thread?key='+encodeURIComponent(key),{token:owner.token});
+  assert.equal(history.json.msgs.filter(message=>message.text===body.text).length,1);
+  assert.equal((await send({...body,client_message_id:'bad'})).status,400);
+});
