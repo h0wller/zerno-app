@@ -732,9 +732,18 @@ ordersRouter.post('/api/orders/delay-all', dispatchGuard, (req, res) => {
   // Regular orders are eligible only when created today in Europe/Kaliningrad.
   // Preorders are eligible only for today's delivery date, regardless of creation date.
   // If the local date cannot be resolved, fail closed instead of touching historical orders.
-  const rows = selectDelayAllOrders(db, today, dayStart);
+  // Select and update the complete eligible set under the same write transaction.
+  // External delivery must never begin before the whole batch commits.
+  const rows = db.transaction(() => {
+    const eligible = selectDelayAllOrders(db, today, dayStart);
+    const updatedAt = nowISO();
+    const update = db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?');
+    for (const o of eligible) {
+      update.run(`+${min} мин`, updatedAt, o.id);
+    }
+    return eligible;
+  }).immediate();
   for (const o of rows) {
-    db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
     sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));
   }
   logEv(req.user.name, `задержка всем +${min} мин (${rows.length})`);
