@@ -4,8 +4,8 @@ const MAX_AGE_MS = 24 * 60 * 60_000;
 const RETENTION_MS = 7 * 24 * 60 * 60_000;
 const INTERVAL_MS = 2_000;
 
-// Table selection is internal and constrained to the two schema-owned queues.
-const TABLES = new Set(['order_status_outbox', 'order_creation_outbox']);
+// Table selection is internal and constrained to schema-owned queues.
+const TABLES = new Set(['order_status_outbox', 'order_creation_outbox', 'order_eta_outbox']);
 
 function claim(database, now, table) {
   return database.transaction(() => {
