@@ -600,3 +600,42 @@ test('real guest checkout, dispatcher support, fulfillment and customer history 
     await staffContext.close();
   }
 });
+
+test('tracking marks a failed or missing poll stale and clears the notice on an unchanged successful response', async ({ page }, testInfo) => {
+  await page.clock.install();
+  await openDeliveryApp(page);
+  await page.waitForFunction(() => typeof window.openOrderTrackModal === 'function');
+  await page.evaluate(() => {
+    const original = window.api;
+    const order = { id:'freshness-order',no:905,status:'cook',method:'delivery',total:500,items:[] };
+    window.__freshnessTest = { fail:true, missing:false, calls:0 };
+    window.api = async function(path, ...args) {
+      if (path !== '/orders/mine' && !path.startsWith('/orders/mine?id=')) return original.call(this,path,...args);
+      window.__freshnessTest.calls++;
+      if (window.__freshnessTest.fail) throw new Error('offline');
+      return {orders:window.__freshnessTest.missing ? [] : [order]};
+    };
+    window.openOrderTrackModal(order);
+  });
+  const modal = page.locator('#orderTrackModal');
+  await expect(modal).toContainText('Заказ готовится');
+  await page.clock.runFor(5000);
+  await expect(modal.locator('[data-ot-freshness]')).toBeVisible();
+  await expect(modal.locator('[data-ot-freshness]')).toContainText('Не удалось обновить');
+  await expect(modal).toContainText('Заказ готовится');
+  await page.evaluate(() => { window.__freshnessTest.fail = false; });
+  await page.clock.runFor(5000);
+  await expect(modal.locator('[data-ot-freshness]')).toBeHidden();
+  await expect(modal).toContainText('Заказ готовится');
+  await page.evaluate(() => { window.__freshnessTest.missing = true; });
+  await page.clock.runFor(5000);
+  await expect(modal.locator('[data-ot-freshness]')).toBeVisible();
+  await expect(modal.locator('[data-ot-freshness]')).toContainText('Последнее обновление:');
+  await testInfo.attach('tracking-stale-status', { body: await page.screenshot({ animations:'disabled' }), contentType:'image/png' });
+  await page.evaluate(() => {
+    window.closeOrderTrackModal();
+    window.openOrderTrackModal({id:'another-order',no:906,status:'done',method:'delivery',total:500,items:[]});
+  });
+  await expect(modal.locator('[data-ot-freshness]')).toBeHidden();
+  await expect(modal.locator('.ot-title')).toContainText('#906');
+});
