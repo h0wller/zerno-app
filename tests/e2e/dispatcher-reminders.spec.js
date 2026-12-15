@@ -74,15 +74,29 @@ async function openDispatcher(page, viewport) {
   };
 }
 
-test('dispatcher sees stage age, overdue escalation and future preorder exemption', async ({ page }, testInfo) => {
-  await openDispatcher(page, { width: 390, height: 844 });
-  await expect(page.locator('#dispatchAttentionCount')).toHaveText('2');
+test('dispatcher sees overdue unconfirmed future preorder and exempts it only after acceptance', async ({ page }, testInfo) => {
+  const fixture = await openDispatcher(page, { width: 390, height: 844 });
+  await expect(page.locator('#dispatchAttentionCount')).toHaveText('3');
   await expect(page.locator('.orderCard[data-oid="late-new"]')).toHaveAttribute('data-reminder-level', 'overdue');
   await expect(page.locator('.orderCard[data-oid="late-new"] .ocNextAction')).toHaveClass(/is-overdue/);
   await expect(page.locator('.orderCard[data-oid="late-new"] .ocNextAction')).toContainText('Принять заказ');
   await expect(page.locator('.orderCard[data-oid="late-cook"]')).toHaveAttribute('data-reminder-level', 'critical');
   await expect(page.locator('.orderCard[data-oid="late-cook"] .ocNextAction')).toHaveClass(/is-critical/);
-  await expect(page.locator('.orderCard[data-oid="future-preorder"]')).toContainText('Ожидает времени предзаказа');
+  const preorder = page.locator('.orderCard[data-oid="future-preorder"]');
+  await expect(preorder).toHaveAttribute('data-reminder-level', 'critical');
+  await expect(preorder.locator('.ocNextAction')).toContainText('Принять заказ');
+  await expect(preorder.locator('.ocNextAction')).toHaveClass(/is-critical/);
+  await testInfo.attach('dispatcher-future-preorder-unconfirmed', { body: await page.screenshot(), contentType: 'image/png' });
+  fixture.setOrders([
+    order('late-new', 801, 'new', 6),
+    order('late-cook', 802, 'cook', 90),
+    order('normal-way', 803, 'way', 8),
+    order('future-preorder', 804, 'accept', 0, { is_preorder: 1, slot: futureSlot() }),
+  ]);
+  await page.evaluate(() => window.renderOrders(true, true));
+  await expect(preorder).toHaveAttribute('data-reminder-level', 'scheduled');
+  await expect(preorder).toContainText('Ожидает времени предзаказа');
+  await expect(page.locator('#dispatchAttentionCount')).toHaveText('2');
   await expect(page.locator('.orderCard[data-oid="done-order"]')).toHaveCount(0);
   await testInfo.attach('dispatcher-reminders-mobile-after', {
     body: await page.screenshot(), contentType: 'image/png',
@@ -280,7 +294,8 @@ test('dispatcher queue remains usable with a large batch of active orders', asyn
 
 test('dispatcher reminders fit a short landscape viewport', async ({ page }, testInfo) => {
   await openDispatcher(page, { width: 844, height: 390 });
-  await expect(page.locator('#dispatchAttentionCount')).toHaveText('2');
+  await expect(page.locator('#dispatchAttentionCount')).toHaveText('3');
+  await expect(page.locator('.orderCard[data-oid="future-preorder"]')).toHaveAttribute('data-reminder-level', 'critical');
   const geometry = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
     document: document.documentElement.scrollWidth,
