@@ -77,7 +77,7 @@ export function createFcmSender({
   isReady = () => fcmReady,
   getMessagingClient = () => getMessaging(),
 } = {}) {
-  return async function sendFcm(cid, title, body) {
+  return async function sendFcm(cid, title, body, authorizeDelivery) {
     if (!isReady()) {
       return {
         status: 'unavailable',
@@ -135,7 +135,10 @@ export function createFcmSender({
     let failed = 0;
     const errors = [];
 
+    let attempted = 0;
     for (const row of rows) {
+      if (authorizeDelivery && !authorizeDelivery()) break;
+      attempted++;
       try {
         await messaging.send({
           token: row.token,
@@ -161,7 +164,7 @@ export function createFcmSender({
 
     return {
       status: deliveryStatus(sent, failed),
-      attempted: rows.length,
+      attempted,
       sent,
       failed,
       errors: errors.slice(0, 5),
