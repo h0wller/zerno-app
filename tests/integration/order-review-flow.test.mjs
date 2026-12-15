@@ -332,3 +332,38 @@ test('review enqueue failure rolls back the done status transition', async () =>
   assert.equal(db.prepare('SELECT status FROM orders WHERE id=?').get('review-order-rollback').status, 'cook');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_reviews WHERE order_id=?').get('review-order-rollback').n, 0);
 });
+
+test('delay-all rolls back every ETA when a later eligible order update fails', async () => {
+  addOrder({ id: 'atomic-delay-first', no: 901, cid: 'review-customer' });
+  addOrder({ id: 'atomic-delay-second', no: 902, cid: 'review-customer' });
+  const snapshot = () => db.prepare(
+    "SELECT id, eta, updated, status_changed_at FROM orders WHERE id IN ('atomic-delay-first','atomic-delay-second') ORDER BY no"
+  ).all();
+  const before = snapshot();
+
+  db.exec(`
+    CREATE TRIGGER fail_second_delay_update
+    BEFORE UPDATE OF eta ON orders
+    WHEN OLD.id = 'atomic-delay-second'
+    BEGIN
+      SELECT RAISE(ABORT, 'forced second ETA update failure');
+    END;
+  `);
+  try {
+    const response = await request('/orders/delay-all', {
+      method: 'POST', token: 'review-dispatcher-session', body: { min: 45 },
+    });
+    assert.equal(response.status, 500, JSON.stringify(response.json));
+    assert.deepEqual(snapshot(), before, 'a failed batch must not persist any ETA changes');
+  } finally {
+    db.exec('DROP TRIGGER fail_second_delay_update');
+  }
+
+  const response = await request('/orders/delay-all', {
+    method: 'POST', token: 'review-dispatcher-session', body: { min: 45 },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.json));
+  assert.ok(response.json.count >= 2);
+  assert.deepEqual(snapshot().map(row => row.eta), ['+45 мин', '+45 мин']);
+  assert.deepEqual(snapshot().map(row => row.status_changed_at), before.map(row => row.status_changed_at));
+});
