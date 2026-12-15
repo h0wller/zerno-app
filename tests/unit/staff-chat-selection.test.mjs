@@ -34,7 +34,7 @@ function fixture() {
         return new Promise((resolve, reject) => dialogs.push({ path, resolve, reject }));
       }
       if (path === '/chat/reply') {
-        return new Promise(resolve => replies.push({ body: opts.body, resolve }));
+        return new Promise((resolve, reject) => replies.push({ body: opts.body, resolve, reject }));
       }
       return Promise.resolve({ threads: [] });
     },
@@ -197,4 +197,22 @@ test('staff transcript labels current and legacy local answers as untrusted cust
   assert.match(html,/class="msg me"[^>]*>[^<]*Клиентская подсказка \(не проверено\): Legacy answer/);
   assert.match(html,/class="msg sys"[^>]*>Connected/);
   assert.match(html,/class="msg staff"[^>]*>Human answer/);
+});
+
+test('staff retries an ambiguous send with the same operation ID instead of duplicating a message', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Initial question');
+  f.node('#scInput').value = 'Synthetic reply';
+  const first = f.context.scSend();
+  const key = f.replies[0].body.client_message_id;
+  assert.match(String(key), /^[A-Za-z0-9_-]{8,128}$/);
+  f.replies[0].reject(new Error('Response lost after commit'));
+  await first;
+  assert.equal(f.node('#scInput').value, 'Synthetic reply');
+  const retry = f.context.scSend();
+  assert.equal(f.replies[1].body.client_message_id, key);
+  f.replies[1].resolve({ ok: true, messageId: 123 });
+  await retry;
+  assert.equal(f.node('#scInput').value, '');
 });
