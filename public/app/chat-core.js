@@ -227,6 +227,7 @@
      После подтверждённого нажатия кнопка пропадает до следующего такого вызова. */
   var callAllowed = false;
   var pendingChatSends = new Set();
+  var guestRetryIntent = null;
 
   /* An anonymous capability can send messages but cannot request staff escalation. */
   function canCallStaff() {
@@ -295,7 +296,7 @@
     };
   })(window.addMsg);
 
-  async function sendToChatApi(key, textVal, humanFlag, ctxVal) {
+  async function sendToChatApi(key, textVal, humanFlag, ctxVal, operationId) {
     var response = await fetch(API_BASE + "/api/chat/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -304,6 +305,7 @@
         text: textVal,
         human: humanFlag ? 1 : 0,
         ctx: ctxVal,
+        client_message_id: operationId,
       }),
     });
     var result = await response.json();
@@ -385,7 +387,13 @@
         else {
           if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
           if (!isCurrent()) return;
-          result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+          var fingerprint = JSON.stringify([key, revision, q, Boolean(confirmedHumanCall), curCtx]);
+          if (!guestRetryIntent || guestRetryIntent.fingerprint !== fingerprint) {
+            guestRetryIntent = { fingerprint: fingerprint, id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+          }
+          var intent = guestRetryIntent;
+          result = await sendToChatApi(key, q, confirmedHumanCall, curCtx, intent.id);
+          if (guestRetryIntent === intent) guestRetryIntent = null;
         }
       } catch (e) {
         if (!isCurrent()) return;
@@ -410,6 +418,12 @@
       else window.addMsg("me", q);
       var state = result.state || (confirmedHumanCall ? 'waiting' : null);
       if (state && window.applyChatSupportState) window.applyChatSupportState(state, true);
+      if (result.replayed) {
+        // A replay acknowledges the original write, not a new conversation turn.
+        if (typeof window.reloadChatThread === 'function') window.reloadChatThread();
+        showHints();
+        return;
+      }
 
       if (confirmedHumanCall) {
         callAllowed = false;
