@@ -5,6 +5,7 @@ export function initOrderCreationOutboxSchema(database) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
       customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      buyer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
       kind TEXT NOT NULL CHECK(kind IN ('staff','customer')),
       state TEXT NOT NULL DEFAULT 'queued'
         CHECK(state IN ('queued','sending','retry','accepted','partial','failed','skipped')),
@@ -20,5 +21,7 @@ export function initOrderCreationOutboxSchema(database) {
       ON order_creation_outbox(state,next_attempt_at,id);
     CREATE INDEX IF NOT EXISTS idx_order_creation_outbox_customer
       ON order_creation_outbox(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_order_creation_outbox_buyer
+      ON order_creation_outbox(buyer_id);
   `);
 }
