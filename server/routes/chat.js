@@ -482,6 +482,8 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
   if (!authorized) return;
   const text = parseMessage(req.body);
   if (!text) return res.status(400).json({ error: 'Сообщение должно содержать от 1 до 2000 символов' });
+  const operationId = req.body.client_message_id;
+  if (!validChatOperationId(operationId)) return res.status(400).json({ error: 'Некорректный ключ сообщения' });
   if (!applyGuestWriteLimits(req, res, 'botlog', authorized, 20)) return;
 
   const accepted = db.transaction(() => {
@@ -491,6 +493,10 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
     }
     const admission = admitAnonymousWrite(authorized,req,res,'botlog',20);
     if (admission) return admission;
+    const actor = authorized.kind === 'anonymous' ? ['anonymous-botlog', authorized.tokenHash] : ['guest-botlog', authorized.ownerId];
+    const operation = beginChatMessageOperation(db, key, actor, operationId, [text, authorized.ctx]);
+    if (operation?.status) return operation;
+    if (operation?.replayed) return { ok: true, messageId: operation.messageId, replayed: true };
     // The local knowledge base runs in the browser. Its submitted text is
     // customer-authored evidence, never a trusted server/assistant identity.
     db.prepare(`
@@ -501,7 +507,9 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
       .run(key, 'guest_bot', text, nowISO());
     pruneThread(key);
     touchAnonymousWrite(authorized);
-    return { ok: true, messageId: Number(inserted.lastInsertRowid) };
+    const messageId = Number(inserted.lastInsertRowid);
+    commitChatMessageOperation(db, operation, messageId);
+    return { ok: true, messageId };
   }).immediate();
   if (accepted.responseSent) return;
   if (accepted.status) return respondWriteFailure(res, accepted);
