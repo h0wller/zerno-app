@@ -10,6 +10,7 @@ import { nowISO, uid } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
 import { enqueueOrderStatus } from '../services/order-status-outbox.js';
 import { enqueueOrderCreation } from '../services/order-creation-outbox.js';
+import { enqueueOrderEta } from '../services/order-eta-outbox.js';
 import { escapeTelegramHtml, telegramHtmlToPlainText, tgSend, TG_CHANNEL, APP_URL } from '../services/telegram.js';
 import { getStreetSuggestions, validateDeliveryAddress, validateAddressLength, ADDRESS_LIMITS } from '../domain/address.js';
 import { canTransitionOrderStatus } from '../domain/order-status.js';
@@ -684,22 +685,29 @@ function buildDelayNotification(order, min, comment) {
   return { title: '🛵 Время доставки обновлено', text: plain, html };
 }
 
+export function buildOrderEtaNotification(order, min, comment) {
+  return { notification: buildDelayNotification(order, min, comment), keyboard: orderActionKb(order.no) };
+}
+
 ordersRouter.post('/api/orders/:id/delay', dispatchGuard, (req, res) => {
   const min = parseDelayMinutes(req.body.min);
   if (min === null) return res.status(400).json({ error: 'Задержка должна быть от 1 до 180 минут' });
   const comment = String(req.body.comment || '').trim().slice(0, 140);
-  // The route contract accepts the opaque database ID only. Public order numbers
-  // are display identifiers and must never be used as a fallback lookup key.
-  const o = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE id=?`).get(req.params.id);
-  if (!o) return res.status(404).json({ error: 'Заказ не найден' });
   const today = getDeliveryDays(new Date(), 1)[0]?.date;
   const dayStart = getKaliningradDayStartIso(today);
-  if (!isDelayEligibleOrder(o, today, dayStart)) {
-    return res.status(409).json({ error: 'Заказ больше не доступен для изменения времени доставки' });
-  }
-  db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
-  sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));
-  logEv(req.user.name, `заказ #${o.no} задержка +${min} мин`);
+  const result = db.transaction(() => {
+    // Opaque database ID only; eligibility is evaluated inside the write transaction.
+    const o = db.prepare(`SELECT ${ORDER_READ_COLUMNS} FROM orders WHERE id=?`).get(req.params.id);
+    if (!o) return { status: 404, error: 'Заказ не найден' };
+    if (!isDelayEligibleOrder(o, today, dayStart)) {
+      return { status: 409, error: 'Заказ больше не доступен для изменения времени доставки' };
+    }
+    db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?').run(`+${min} мин`, nowISO(), o.id);
+    enqueueOrderEta(db, o, min, comment);
+    logEv(req.user.name, `заказ #${o.no} задержка +${min} мин`);
+    return { status: 200 };
+  }).immediate();
+  if (result.status !== 200) return res.status(result.status).json({ error: result.error });
   res.json({ ok: true });
 });
 
@@ -709,24 +717,17 @@ ordersRouter.post('/api/orders/delay-all', dispatchGuard, (req, res) => {
   const comment = String(req.body.comment || '').trim().slice(0, 140);
   const today = getDeliveryDays(new Date(), 1)[0]?.date;
   const dayStart = getKaliningradDayStartIso(today);
-  // Regular orders are eligible only when created today in Europe/Kaliningrad.
-  // Preorders are eligible only for today's delivery date, regardless of creation date.
-  // If the local date cannot be resolved, fail closed instead of touching historical orders.
-  // Select and update the complete eligible set under the same write transaction.
-  // External delivery must never begin before the whole batch commits.
   const rows = db.transaction(() => {
     const eligible = selectDelayAllOrders(db, today, dayStart);
     const updatedAt = nowISO();
     const update = db.prepare('UPDATE orders SET eta=?, updated=? WHERE id=?');
     for (const o of eligible) {
       update.run(`+${min} мин`, updatedAt, o.id);
+      enqueueOrderEta(db, o, min, comment);
     }
+    logEv(req.user.name, `задержка всем +${min} мин (${eligible.length})`);
     return eligible;
   }).immediate();
-  for (const o of rows) {
-    sendPush(o.cid, buildDelayNotification(o, min, comment), orderActionKb(o.no));
-  }
-  logEv(req.user.name, `задержка всем +${min} мин (${rows.length})`);
   res.json({ ok: true, count: rows.length });
 });
 
