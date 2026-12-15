@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import { initOrderStatusOutboxSchema } from '../../server/db/order-status-outbox-schema.js';
+import { enqueueOrderStatus, processOrderStatusOutboxOnce } from '../../server/services/order-status-outbox.js';
+
+const NOW = 1_800_000_000_000;
+
+function fixture(t) {
+  const database = new Database(':memory:');
+  t.after(() => database.close());
+  database.pragma('foreign_keys = ON');
+  database.exec(`
+    CREATE TABLE customers(id TEXT PRIMARY KEY);
+    CREATE TABLE orders(id TEXT PRIMARY KEY,cid TEXT,status TEXT);
+    INSERT INTO customers VALUES('customer-1');
+    INSERT INTO orders VALUES('order-1','customer-1','accept');
+  `);
+  initOrderStatusOutboxSchema(database);
+  const order = () => database.prepare('SELECT * FROM orders WHERE id=?').get('order-1');
+  const enqueue = () => database.transaction(() => enqueueOrderStatus(database, order(), null, NOW))();
+  const row = () => database.prepare('SELECT * FROM order_status_outbox').get();
+  const render = value => ({ notification: { text: value.status }, keyboard: null });
+  return { database, order, enqueue, row, render };
+}
+
+test('queued event survives a fresh worker invocation and is accepted only once', async t => {
+  const { database, enqueue, row, render } = fixture(t);
+  enqueue();
+  let calls = 0;
+  const send = async (cid, message) => {
+    assert.equal(cid, 'customer-1');
+    assert.equal(message.text, 'accept');
+    calls++;
+    return { status: 'accepted' };
+  };
+  const options = { database, render, send, clock: () => NOW };
+  assert.equal(await processOrderStatusOutboxOnce(options), true);
+  assert.equal(row().state, 'accepted');
+  assert.equal(await processOrderStatusOutboxOnce(options), false);
+  assert.equal(calls, 1);
+});
+
+test('retry waits until the persisted deadline and survives a worker restart', async t => {
+  const { database, enqueue, row, render } = fixture(t);
+  enqueue();
+  const failed = async () => ({ status: 'failed', errors: [{ retryable: true }] });
+  await processOrderStatusOutboxOnce({ database, render, send: failed, clock: () => NOW });
+  assert.equal(row().state, 'retry');
+  assert.equal(row().attempts, 1);
+  assert.equal(row().next_attempt_at, NOW + 30_000);
+  const accepted = async () => ({ status: 'accepted' });
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send: accepted, clock: () => NOW + 29_999 }), false);
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send: accepted, clock: () => NOW + 30_000 }), true);
+  assert.equal(row().state, 'accepted');
+  assert.equal(row().attempts, 2);
+});
+
+test('expired lease is recovered, but an active lease is not claimed twice', async t => {
+  const { database, enqueue, row, render } = fixture(t);
+  enqueue();
+  database.prepare("UPDATE order_status_outbox SET state='sending',lease_until=?,attempts=1").run(NOW + 100);
+  const send = async () => ({ status: 'accepted' });
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send, clock: () => NOW }), false);
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send, clock: () => NOW + 100 }), true);
+  assert.equal(row().state, 'accepted');
+  assert.equal(row().attempts, 2);
+});
+
+test('superseded statuses are skipped rather than sending outdated order progress', async t => {
+  const { database, enqueue, row, render } = fixture(t);
+  enqueue();
+  database.exec("UPDATE orders SET status='cancel' WHERE id='order-1'");
+  let calls = 0;
+  await processOrderStatusOutboxOnce({ database, render, clock: () => NOW, send: async () => { calls++; } });
+  assert.equal(calls, 0);
+  assert.equal(row().state, 'skipped');
+  assert.equal(row().outcome, 'superseded_or_missing');
+});
+
+test('partial provider acceptance is recorded without resending successful channels', async t => {
+  const { database, enqueue, row, render } = fixture(t);
+  enqueue();
+  const send = async () => ({ status: 'partial', errors: [{ retryable: true }] });
+  await processOrderStatusOutboxOnce({ database, render, send, clock: () => NOW });
+  assert.equal(row().state, 'partial');
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send, clock: () => NOW + 60_000 }), false);
+});
+
+test('removing the customer removes queued events', t => {
+  const { database, enqueue, row } = fixture(t);
+  enqueue();
+  database.exec("DELETE FROM customers WHERE id='customer-1'");
+  assert.equal(row(), undefined);
+});
+
+test('retry budget prevents endless sends after repeated lease expiry', async t => {
+  const { database, enqueue, row, render } = fixture(t);
+  enqueue();
+  database.prepare("UPDATE order_status_outbox SET state='sending',lease_until=?,attempts=6").run(NOW);
+  let calls = 0;
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, clock: () => NOW, send: async () => { calls++; } }), false);
+  assert.equal(calls, 0);
+  assert.equal(row().state, 'failed');
+});
