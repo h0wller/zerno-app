@@ -381,12 +381,14 @@ chatRouter.post('/api/chat/send', (req, res) => {
   if (!validChatOperationId(operationId)) return res.status(400).json({ error: 'Некорректный ключ сообщения' });
   if (!applyGuestWriteLimits(req, res, 'send', authorized, 10)) return;
   const accepted = db.transaction(() => {
-    const admission = admitAnonymousWrite(authorized,req,res,'send',10);
-    if (admission) return admission;
     const actor = authorized.kind === 'anonymous' ? ['anonymous', authorized.tokenHash] : ['guest', authorized.ownerId];
     const operation = beginChatMessageOperation(db, key, actor, operationId, [text, human, authorized.ctx]);
     if (operation?.status) return operation;
-    if (operation?.replayed) return { ...operation, state: supportState(key), notify: false };
+    if (operation?.replayed) {
+      const admission = admitAnonymousWrite(authorized,req,res,'send',10);
+      if (admission) return admission;
+      return { ...operation, state: supportState(key), notify: false };
+    }
     const before = supportState(key);
     if (human && before !== 'waiting' && before !== 'human') {
       // Only new guest admissions consume capacity. Existing conversations are never
@@ -400,6 +402,8 @@ chatRouter.post('/api/chat/send', (req, res) => {
       `).get(authorized.ctx, MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND - 1);
       if (full) return null;
     }
+    const admission = admitAnonymousWrite(authorized,req,res,'send',10);
+    if (admission) return admission;
     let messageText = text;
     if (human && before !== 'waiting' && before !== 'human') {
       const last = db.prepare(
@@ -487,16 +491,20 @@ chatRouter.post('/api/chat/botlog', (req, res) => {
   if (!applyGuestWriteLimits(req, res, 'botlog', authorized, 20)) return;
 
   const accepted = db.transaction(() => {
+    const actor = authorized.kind === 'anonymous' ? ['anonymous-botlog', authorized.tokenHash] : ['guest-botlog', authorized.ownerId];
+    const operation = beginChatMessageOperation(db, key, actor, operationId, [text, authorized.ctx]);
+    if (operation?.status) return operation;
+    if (operation?.replayed) {
+      const admission = admitAnonymousWrite(authorized,req,res,'botlog',20);
+      if (admission) return admission;
+      return { ok: true, messageId: operation.messageId, replayed: true };
+    }
     const state = supportState(key);
     if (state === 'waiting' || state === 'human' || state === 'closed') {
       return { status: 409, error: state === 'closed' ? 'Чат закрыт' : 'Чат ведёт сотрудник', state };
     }
     const admission = admitAnonymousWrite(authorized,req,res,'botlog',20);
     if (admission) return admission;
-    const actor = authorized.kind === 'anonymous' ? ['anonymous-botlog', authorized.tokenHash] : ['guest-botlog', authorized.ownerId];
-    const operation = beginChatMessageOperation(db, key, actor, operationId, [text, authorized.ctx]);
-    if (operation?.status) return operation;
-    if (operation?.replayed) return { ok: true, messageId: operation.messageId, replayed: true };
     // The local knowledge base runs in the browser. Its submitted text is
     // customer-authored evidence, never a trusted server/assistant identity.
     db.prepare(`
