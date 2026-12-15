@@ -330,6 +330,16 @@ export function createPushSender({
           let attempted = 0;
           for (const row of subscriptions) {
             if (authorizeDelivery && !authorizeDelivery()) break;
+            // Subscription registration can move the same stored subscription to another account.
+            // Never send or clean up a stale binding from the earlier snapshot.
+            try {
+              if (!database.prepare('SELECT 1 FROM subs WHERE cid=? AND sub=?').get(cid, row.sub)) continue;
+            } catch {
+              console.error('[push] subscription ownership lookup failed');
+              failed++;
+              errors.push({ channel: 'web', code: 'WEB_PUSH_LOOKUP_FAILED', retryable: false });
+              break;
+            }
             attempted++;
             let subscription;
             try {
