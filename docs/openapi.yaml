@@ -1263,7 +1263,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Статус изменён }
+        '200': { description: 'Статус сохранён; для существующего получателя событие уведомления поставлено в очередь в той же транзакции. Ответ не подтверждает доставку.' }
         '400':
           description: Неизвестный статус
           content:

@@ -338,7 +338,7 @@ export function createPushSender({
             }
 
             try {
-              await sendWebPush(subscription, JSON.stringify({ title, body: text }));
+              await sendWebPush(subscription, JSON.stringify({ title, body: text }), { timeout: 15_000 });
               sent++;
             } catch (error) {
               failed++;

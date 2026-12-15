@@ -367,3 +367,35 @@ test('delay-all rolls back every ETA when a later eligible order update fails', 
   assert.deepEqual(snapshot().map(row => row.eta), ['+45 мин', '+45 мин']);
   assert.deepEqual(snapshot().map(row => row.status_changed_at), before.map(row => row.status_changed_at));
 });
+
+test('status changes and durable notification events commit or roll back together', async () => {
+  addOrder({ id: 'status-outbox-atomic', no: 903, cid: 'review-customer' });
+  db.exec(`
+    CREATE TRIGGER fail_status_notification_enqueue
+    BEFORE INSERT ON order_status_outbox
+    WHEN NEW.order_id = 'status-outbox-atomic'
+    BEGIN
+      SELECT RAISE(ABORT, 'forced notification enqueue failure');
+    END;
+  `);
+  try {
+    const result = await request('/orders/status-outbox-atomic/status', {
+      method: 'POST', token: 'review-dispatcher-session', body: { status: 'cancel' },
+    });
+    assert.equal(result.status, 500);
+    assert.equal(db.prepare('SELECT status FROM orders WHERE id=?').get('status-outbox-atomic').status, 'cook');
+  } finally {
+    db.exec('DROP TRIGGER fail_status_notification_enqueue');
+  }
+  const result = await request('/orders/status-outbox-atomic/status', {
+    method: 'POST', token: 'review-dispatcher-session', body: { status: 'cancel' },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(db.prepare('SELECT status FROM orders WHERE id=?').get('status-outbox-atomic').status, 'cancel');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM order_status_outbox WHERE order_id=? AND order_status='cancel'").get('status-outbox-atomic').n, 1);
+  const replay = await request('/orders/status-outbox-atomic/status', {
+    method: 'POST', token: 'review-dispatcher-session', body: { status: 'cancel' },
+  });
+  assert.equal(replay.status, 409);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_status_outbox WHERE order_id=?').get('status-outbox-atomic').n, 1);
+});

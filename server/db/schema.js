@@ -1,3 +1,4 @@
+import { initOrderStatusOutboxSchema } from './order-status-outbox-schema.js';
 import { db } from './connection.js';
 import { USER_SESSION_TTL_MS } from '../utils/session-policy.js';
 import { ph10 } from '../utils/phone.js';
@@ -276,6 +277,8 @@ CREATE TABLE IF NOT EXISTS fcm(
     CREATE TABLE IF NOT EXISTS bonus_grants(cid TEXT, kind TEXT, ts TEXT, PRIMARY KEY(cid, kind));
   `);
 
+
+  initOrderStatusOutboxSchema(db);
 
   /* Order-linked feedback and its durable Telegram delivery ledger. */
   db.exec(`
