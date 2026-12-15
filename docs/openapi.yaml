@@ -1443,12 +1443,13 @@ paths:
               properties:
                 key: { type: string, maxLength: 80, pattern: '^(u[a-f0-9]{10}|anon-[a-f0-9]{64}):[cd]$' }
                 text: { type: string, minLength: 1, maxLength: 2000 }
+                client_message_id: { type: string, pattern: '^[a-f0-9]{32}$' }
                 human: { oneOf: [{ type: boolean }, { type: integer, enum: [0, 1] }] }
                 ctx: { type: string, enum: [coffee, delivery] }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed, messageId: целочисленный ID' }
+        '200': { description: 'Сообщение сохранено; ok: true, state: bot/waiting/human/closed, messageId: целочисленный ID, при повторе replayed: true' }
         '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false, без messageId; сервер не сохранял сообщение' }
         '400':
           description: 'Некорректный ключ, контекст или текст'
@@ -1457,8 +1458,9 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: 'Конфликт ключа сообщения (CHAT_MESSAGE_CONFLICT)' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: 'Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или очередь бренда (CHAT_QUEUE_FULL) заполнены; сообщение не принято' }
+        '503': { description: 'Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или очередь бренда (CHAT_QUEUE_FULL), или хранилище операций (CHAT_MESSAGE_CAPACITY) заполнены; сообщение не принято' }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/thread:
@@ -1504,12 +1506,13 @@ paths:
               properties:
                 key: { type: string, maxLength: 80, pattern: '^(u[a-f0-9]{10}|anon-[a-f0-9]{64}):[cd]$' }
                 text: { type: string, minLength: 1, maxLength: 2000 }
+                client_message_id: { type: string, pattern: '^[a-f0-9]{32}$' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Непроверенный клиентский текст сохранён как guest_bot; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID' }
+        '200': { description: 'Непроверенный клиентский текст сохранён как guest_bot; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID, при повторе replayed: true' }
         '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false; ответ не сохранён' }
-        '409': { description: Чат ожидает сотрудника или ведётся сотрудником либо закрыт }
+        '409': { description: 'Чат ожидает сотрудника или ведётся сотрудником либо закрыт; также конфликт ключа сообщения (CHAT_MESSAGE_CONFLICT)' }
         '400':
           description: Некорректный ключ или текст
           content:
@@ -1518,7 +1521,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { description: Превышен лимит запросов }
-        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) заполнено }
+        '503': { description: Хранилище rate-limit записей (CHAT_RATE_LIMIT_STORAGE_FULL) или операций (CHAT_MESSAGE_CAPACITY) заполнено }
 
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/list:
@@ -1610,11 +1613,11 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [key, text], properties: { key: { type: string, minLength: 1, maxLength: 80 }, text: { type: string, maxLength: 2000 } } }
+            schema: { type: object, required: [key, text], properties: { key: { type: string, minLength: 1, maxLength: 80 }, text: { type: string, maxLength: 2000 }, client_message_id: { type: string, pattern: '^[a-f0-9]{32}$' } } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Операция выполнена успешно (ok: true)' }
+        '200': { description: 'Сообщение принято; ok: true; для ключа возвращается messageId, при повторе replayed: true' }
         '400':
           description: Некорректный ключ треда или сообщение длиной вне диапазона 1–2000 символов
           content:
@@ -1623,7 +1626,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Тред не найден }
-        '409': { description: Чат закрыт; сначала переоткройте }
+        '409': { description: 'Чат закрыт либо конфликт ключа сообщения (CHAT_MESSAGE_CONFLICT)' }
+        '503': { description: 'Лимит хранилища операций (CHAT_MESSAGE_CAPACITY); сообщение не принято' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/chat/close:
     post:

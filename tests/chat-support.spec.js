@@ -395,7 +395,7 @@ for (const brand of ['coffee', 'delivery']) {
     await expect(page.locator('#scInput')).toHaveValue('Ответ второму гостю');
     await testInfo.attach(brand + '-staff-dialog-after-late-response', { body: await page.screenshot(), contentType: 'image/png' });
     await page.locator('#scSend').click();
-    await expect.poll(() => sent).toEqual([{ key: b, text: 'Ответ второму гостю' }]);
+    await expect.poll(() => sent).toEqual([{ key: b, text: 'Ответ второму гостю', client_message_id: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
   });
 }
 
@@ -650,4 +650,91 @@ test('anonymous FAQ remains available in explicitly labelled local mode when sto
   expect(writes).toBe(1);
   expect(botWrites).toBe(0);
   await expect(page.locator('.chatHint',{hasText:'Позвать сотрудника'})).toHaveCount(0);
+});
+
+test('guest retains the operation ID after a committed message loses its acknowledgement', async ({page}) => {
+  const calls = [], messages = [];
+  let committedId;
+  await page.route('**/api/chat/thread**', route => route.fulfill({json:{msgs:messages,state:'bot'}}));
+  await page.route('**/api/chat/send', async route => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    if (!committedId) {
+      committedId = body.client_message_id;
+      messages.push({id:101,who:'guest',text:body.text});
+      return route.abort('failed');
+    }
+    return route.fulfill({json:{ok:true,messageId:101,state:'bot',replayed:true}});
+  });
+  const botCalls = [];
+  await page.route('**/api/chat/botlog', route => {
+    botCalls.push(route.request().postDataJSON());
+    return route.fulfill({json:{ok:true,messageId:102}});
+  });
+  await prepare(page,'/?brand=coffee');
+  await page.locator('#chatFab').click();
+  const input = page.locator('#chatInput');
+  await input.fill('Как копить штампы?');
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('Не удалось подтвердить отправку');
+  await expect(input).toHaveValue('Как копить штампы?');
+  await expect.poll(() => calls.length).toBe(1);
+  expect(committedId).toMatch(/^[0-9a-f]{32}$/);
+  await input.press('Enter');
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls[1].client_message_id).toBe(committedId);
+  await expect(input).toHaveValue('');
+  await expect(page.locator('#chatMsgs .msg.me',{hasText:'Как копить штампы?'})).toHaveCount(1);
+  await expect.poll(() => botCalls.length).toBe(1);
+  expect(botCalls[0].client_message_id).toBe(committedId);
+});
+
+test('expired guest retry refreshes history and requires explicit confirmation for a new message ID', async ({page}) => {
+  const calls = [], messages = [];
+  let reads = 0;
+  let offline = false;
+  await page.route('**/api/chat/thread**', route => {
+    reads++;
+    return offline ? route.abort('failed') : route.fulfill({json:{msgs:messages,state:'bot'}});
+  });
+  await page.route('**/api/chat/send', async route => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    if (calls.length === 1) {
+      messages.push({id:101,who:'guest',text:body.text});
+      return route.abort('failed');
+    }
+    return route.fulfill({json:{ok:true,messageId:102,state:'human'}});
+  });
+  await prepare(page,'/?brand=coffee');
+  await page.locator('#chatFab').click();
+  const input = page.locator('#chatInput');
+  await input.fill('Проверочный вопрос');
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('Не удалось подтвердить отправку');
+  await expect.poll(() => calls.length).toBe(1);
+  await page.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 24 * 60 * 60_000;
+  });
+  offline = true;
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('Не удалось обновить историю');
+  expect(calls).toHaveLength(1);
+  offline = false;
+  const before = reads;
+  await input.press('Enter');
+  await expect(page.locator('#toasts')).toContainText('История обновлена');
+  expect(reads).toBeGreaterThan(before);
+  expect(calls).toHaveLength(1);
+  await expect(input).toHaveValue('Проверочный вопрос');
+  await expect(page.locator('#chatMsgs .msg.me',{hasText:'Проверочный вопрос'})).toHaveCount(1);
+  page.once('dialog', dialog => dialog.dismiss());
+  await input.press('Enter');
+  expect(calls).toHaveLength(1);
+  page.once('dialog', dialog => dialog.accept());
+  await input.press('Enter');
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls[1].client_message_id).not.toBe(calls[0].client_message_id);
+  await expect(input).toHaveValue('');
 });

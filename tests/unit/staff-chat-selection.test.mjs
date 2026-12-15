@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
 import { createContext, runInContext } from 'node:vm';
 
 const A = 'u0000000001:d';
@@ -24,17 +25,21 @@ function fixture() {
     }
     return elements.get(selector);
   }
+  let clock = Date.now(), confirmNew = false;
+  const confirmations = [];
+  class TestDate extends Date { static now() { return clock; } }
   const context = createContext({
+    Date: TestDate, confirm(message) { confirmations.push(message); return confirmNew; },
     $: node, esc: text => String(text), me: { id: 'dispatch', role: 'dispatch' },
     document: { activeElement: null, body: {}, visibilityState: 'visible' },
-    navigator: {}, location: { search: '' }, URLSearchParams, encodeURIComponent,
+    crypto: webcrypto, navigator: {}, location: { search: '' }, URLSearchParams, encodeURIComponent,
     syncOverlay() {}, toast() {}, setInterval(fn, delay) { intervals.push({ fn, delay }); }, setTimeout() {}, clearTimeout() {},
     api(path, opts) {
       if (path.startsWith('/chat/dialog?')) {
         return new Promise((resolve, reject) => dialogs.push({ path, resolve, reject }));
       }
       if (path === '/chat/reply') {
-        return new Promise(resolve => replies.push({ body: opts.body, resolve }));
+        return new Promise((resolve, reject) => replies.push({ body: opts.body, resolve, reject }));
       }
       return Promise.resolve({ threads: [] });
     },
@@ -51,7 +56,8 @@ function fixture() {
     await Promise.resolve();
     await Promise.resolve();
   }
-  return { context, node, dialogs, replies, select, deliver, intervals };
+  return { context, node, dialogs, replies, select, deliver, intervals, confirmations,
+    advance(ms) { clock += ms; }, confirmNew(value) { confirmNew = value; } };
 }
 
 test('late response for A cannot replace selected conversation B or misdirect a reply', async () => {
@@ -197,4 +203,118 @@ test('staff transcript labels current and legacy local answers as untrusted cust
   assert.match(html,/class="msg me"[^>]*>[^<]*Клиентская подсказка \(не проверено\): Legacy answer/);
   assert.match(html,/class="msg sys"[^>]*>Connected/);
   assert.match(html,/class="msg staff"[^>]*>Human answer/);
+});
+
+test('staff retries an ambiguous send with the same operation ID instead of duplicating a message', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Initial question');
+  f.node('#scInput').value = 'Synthetic reply';
+  const first = f.context.scSend();
+  const key = f.replies[0].body.client_message_id;
+  assert.equal(typeof key, 'string');
+  assert.match(key, /^[0-9a-f]{32}$/);
+  f.replies[0].reject(new Error('Response lost after commit'));
+  await first;
+  assert.equal(f.node('#scInput').value, 'Synthetic reply');
+  const retry = f.context.scSend();
+  assert.equal(f.replies[1].body.client_message_id, key);
+  f.replies[1].resolve({ ok: true, messageId: 123 });
+  await retry;
+  assert.equal(f.node('#scInput').value, '');
+});
+
+test('ambiguous reply in A retains its operation ID after a different conversation B is sent', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const first = f.context.scSend();
+  const id = f.replies[0].body.client_message_id;
+  assert.match(id, /^[0-9a-f]{32}$/);
+  f.replies[0].reject(new Error('Lost acknowledgement A'));
+  await first;
+  f.select(B);
+  await f.deliver(1, 'Question B');
+  f.node('#scInput').value = 'Reply B';
+  const other = f.context.scSend();
+  assert.notEqual(f.replies[1].body.client_message_id, id);
+  f.replies[1].resolve({ok:true,messageId:100});
+  await other;
+  f.select(A);
+  await f.deliver(f.dialogs.length - 1, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const retry = f.context.scSend();
+  assert.equal(f.replies[2].body.client_message_id, id);
+  f.replies[2].resolve({ok:true,messageId:101,replayed:true});
+  await retry;
+});
+
+test('same message in a different auth session never reuses a previous actor operation', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const first = f.context.scSend();
+  const old = f.replies[0].body.client_message_id;
+  f.replies[0].reject(new Error('Lost response'));
+  await first;
+  f.context.__authSessionRevision++;
+  f.select(A);
+  await f.deliver(f.dialogs.length - 1, 'Question A');
+  f.node('#scInput').value = 'Reply A';
+  const next = f.context.scSend();
+  assert.notEqual(f.replies[1].body.client_message_id, old);
+  f.replies[1].resolve({ok:true,messageId:102});
+  await next;
+});
+
+test('expired ambiguous staff reply requires fresh history and explicit confirmation before a new operation', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0, 'Initial question');
+  f.node('#scInput').value = 'Same reply';
+  const first = f.context.scSend();
+  const old = f.replies[0].body.client_message_id;
+  f.replies[0].reject(new Error('Lost acknowledgement'));
+  await first;
+  f.advance(24 * 60 * 60_000);
+  const review = f.context.scSend();
+  assert.equal(f.replies.length, 1);
+  assert.match(f.dialogs.at(-1).path, /observe=1/);
+  f.dialogs.at(-1).resolve({state:'human',msgs:[{who:'staff',text:'Same reply'}]});
+  await review;
+  assert.match(f.node('#scDialog').innerHTML,/Same reply/);
+  assert.equal(f.node('#scInput').value,'Same reply');
+  assert.equal(f.confirmations.length,0);
+  await f.context.scSend();
+  assert.equal(f.confirmations.length,1);
+  assert.equal(f.replies.length,1);
+  f.confirmNew(true);
+  const next = f.context.scSend();
+  assert.equal(f.replies.length,2);
+  assert.notEqual(f.replies[1].body.client_message_id,old);
+  f.replies[1].resolve({ok:true,messageId:103});
+  await next;
+});
+
+test('failed staff history refresh does not permit a new ID for an expired ambiguous reply', async () => {
+  const f = fixture();
+  f.select(A);
+  await f.deliver(0,'Question');
+  f.node('#scInput').value='Same reply';
+  const first=f.context.scSend();
+  f.replies[0].reject(new Error('Lost acknowledgement'));
+  await first;
+  f.advance(24*60*60_000);
+  f.confirmNew(true);
+  const review=f.context.scSend();
+  f.dialogs.at(-1).reject(new Error('Offline'));
+  await review;
+  const retry=f.context.scSend();
+  f.dialogs.at(-1).reject(new Error('Still offline'));
+  await retry;
+  assert.equal(f.replies.length,1);
+  assert.equal(f.confirmations.length,0);
+  assert.equal(f.node('#scInput').value,'Same reply');
 });

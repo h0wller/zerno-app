@@ -888,3 +888,84 @@ test('one client cannot exhaust anonymous claims or limiter storage belonging to
     db.close();
   }
 });
+
+test('message IDs deduplicate concurrent guest submissions, reject conflicts and do not bypass authorization', async () => {
+  const owner = await register('Retry Chat Owner', 93);
+  const other = await register('Retry Chat Other', 94);
+  const key = owner.customer.id + ':c';
+  const client_message_id = randomBytes(16).toString('hex');
+  const body = {key, text:'Retry synthetic message', ctx:'coffee', client_message_id};
+  const send = (payload, token = owner.token) => api('POST','/api/chat/send',{token,body:payload});
+  const [a,b] = await Promise.all([send(body),send(body)]);
+  assert.equal(a.status,200,JSON.stringify(a.json));
+  assert.equal(b.status,200,JSON.stringify(b.json));
+  assert.equal(a.json.messageId,b.json.messageId);
+  assert.equal([a,b].filter(result => result.json.replayed === true).length,1);
+  assert.equal((await send({...body,text:'Different text'})).status,409);
+  assert.equal((await send(body,other.token)).status,403);
+  const history=await api('GET','/api/chat/thread?key='+encodeURIComponent(key),{token:owner.token});
+  assert.equal(history.json.msgs.filter(message=>message.text===body.text).length,1);
+  assert.equal((await send({...body,client_message_id:'bad'})).status,400);
+});
+
+test('staff reply replay after closure does not reconnect or append another message', async () => {
+  const guest=await register('Retry Reply Guest',95);
+  const staff=await register('Retry Reply Staff',96);
+  assert.equal((await api('POST','/api/auth/activate',{token:staff.token,body:{code:'integration-chat-cashier-secret-2026'}})).status,200);
+  const key=guest.customer.id+':c';
+  assert.equal((await api('POST','/api/chat/send',{token:guest.token,body:{key,text:'Initial question',ctx:'coffee'}})).status,200);
+  const body={key,text:'Synthetic reply',client_message_id:randomBytes(16).toString('hex')};
+  const reply=payload=>api('POST','/api/chat/reply',{token:staff.token,body:payload});
+  const first=await reply(body);
+  assert.equal(first.status,200,JSON.stringify(first.json));
+  assert.equal(typeof first.json.messageId,'number');
+  assert.equal((await api('POST','/api/chat/close',{token:staff.token,body:{key}})).status,200);
+  const retry=await reply(body);
+  assert.equal(retry.status,200);
+  assert.equal(retry.json.replayed,true);
+  assert.equal(retry.json.messageId,first.json.messageId);
+  assert.equal((await reply({...body,text:'Different reply'})).status,409);
+  const history=await api('GET','/api/chat/thread?key='+encodeURIComponent(key),{token:guest.token});
+  assert.equal(history.json.state,'closed');
+  assert.equal(history.json.msgs.filter(message=>message.text===body.text).length,1);
+});
+
+test('retry of an acknowledged guest turn can persist one local bot answer without duplicate botlog', async () => {
+  const guest=await register('Retry Bot Guest',97);
+  const key=guest.customer.id+':c';
+  const client_message_id=randomBytes(16).toString('hex');
+  const body={key,text:'Synthetic question',ctx:'coffee',client_message_id};
+  const post=(route,payload)=>api('POST',route,{token:guest.token,body:payload});
+  assert.equal((await post('/api/chat/send',body)).status,200);
+  const retry=await post('/api/chat/send',body);
+  assert.equal(retry.json.replayed,true);
+  const answer={key,text:'Synthetic answer',client_message_id};
+  const first=await post('/api/chat/botlog',answer);
+  const second=await post('/api/chat/botlog',answer);
+  assert.equal(first.status,200);
+  assert.equal(second.json.replayed,true);
+  assert.equal(first.json.messageId,second.json.messageId);
+  assert.equal((await post('/api/chat/botlog',{...answer,text:'Changed answer'})).status,409);
+  const history=await api('GET','/api/chat/thread?key='+encodeURIComponent(key),{token:guest.token});
+  assert.equal(history.json.msgs.filter(message=>message.text===answer.text).length,1);
+});
+
+test('a previously saved bot answer is acknowledged after closure without changing the thread', async () => {
+  const guest=await register('Closed Bot Retry Guest',98);
+  const staff=await register('Closed Bot Retry Staff',99);
+  assert.equal((await api('POST','/api/auth/activate',{token:staff.token,body:{code:'integration-chat-cashier-secret-2026'}})).status,200);
+  const key=guest.customer.id+':c';
+  const payload={key,text:'Synthetic answer before closure',client_message_id:randomBytes(16).toString('hex')};
+  const send=body=>api('POST','/api/chat/botlog',{token:guest.token,body});
+  const first=await send(payload);
+  assert.equal(first.status,200,JSON.stringify(first.json));
+  assert.equal((await api('POST','/api/chat/close',{token:staff.token,body:{key}})).status,200);
+  const replay=await send(payload);
+  assert.equal(replay.status,200,JSON.stringify(replay.json));
+  assert.equal(replay.json.replayed,true);
+  assert.equal(replay.json.messageId,first.json.messageId);
+  assert.equal((await send({...payload,client_message_id:randomBytes(16).toString('hex')})).status,409);
+  const history=await api('GET','/api/chat/thread?key='+encodeURIComponent(key),{token:guest.token});
+  assert.equal(history.json.state,'closed');
+  assert.equal(history.json.msgs.filter(message=>message.text===payload.text).length,1);
+});

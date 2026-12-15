@@ -9,6 +9,7 @@ var scKey = null, scClosedView = false;
 var staffChatOpener = null;
 var scDialogRevision = 0, scLoadedKey = null, scLoadedSession = null;
 var scActionPending = false, scRefreshPending = null;
+var scRetryIntents = new Map(), scRetrySession = null;
 var scThreadClosed = false;
 
 (function () {
@@ -471,18 +472,66 @@ function openStaffChatThread(key) {
     const t = draft.trim();
     if (!t || scThreadClosed || !canActOnScDialog()) return;
     const key = scKey, revision = scDialogRevision, session = currentScSession();
+    if (scRetrySession !== session) {
+      scRetryIntents.clear();
+      scRetrySession = session;
+    }
+    const fingerprint = JSON.stringify([key, t]);
+    let intent = scRetryIntents.get(fingerprint);
+    if (!intent) {
+      if (scRetryIntents.size >= 100) {
+        toast('Слишком много неподтверждённых отправок. Проверьте историю чатов.', '⚠️');
+        return;
+      }
+      intent = { startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') };
+      scRetryIntents.set(fingerprint, intent);
+    }
+    if (Date.now() - intent.startedAt >= 24 * 60 * 60_000) {
+      if (intent.checkedRevision !== revision) {
+        scActionPending = true;
+        setScActionsEnabled(false);
+        try {
+          const history = await api('/chat/dialog?key=' + encodeURIComponent(key) + '&observe=1');
+          if (!isCurrentScDialog(key, revision, session) || input.value !== draft) return;
+          if (!Array.isArray(history.msgs)) throw new Error('Invalid chat history');
+          renderScMessages(history.msgs, true);
+          applyScState(history);
+          if (history.state === 'bot' || history.state === 'waiting' || scThreadClosed) {
+            scLoadedKey = null;
+            toast('Обращение изменилось. Выберите его заново.', '⚠️');
+            return;
+          }
+          intent.checkedRevision = revision;
+          toast('История обновлена. Проверьте сообщения и нажмите отправку ещё раз для новой операции.', 'ℹ️');
+        } catch {
+          if (isCurrentScDialog(key, revision, session)) toast('Не удалось обновить историю. Новая отправка пока недоступна.', '⚠️');
+        } finally {
+          if (isCurrentScDialog(key, revision, session)) {
+            scActionPending = false;
+            setScActionsEnabled(scLoadedKey === key);
+          }
+        }
+        return;
+      }
+      if (!window.confirm('Срок безопасного повтора истёк. Вы проверили историю? Отправить это как новое сообщение? Если прежняя отправка состоялась, появится ещё одно сообщение.')) return;
+      if (!isCurrentScDialog(key, revision, session) || input.value !== draft) return;
+      intent = { startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') };
+      scRetryIntents.set(fingerprint, intent);
+    }
     scActionPending = true;
     setScActionsEnabled(false);
     try {
-      await api("/chat/reply", {
+      const result = await api("/chat/reply", {
         method: "POST",
-        body: { key, text: t },
+        body: { key, text: t, client_message_id: intent.id },
       });
+      if (result?.ok !== true) throw new Error('Ответ не подтверждён');
+      if (scRetryIntents.get(fingerprint) === intent) scRetryIntents.delete(fingerprint);
       if (!isCurrentScDialog(key, revision, session)) return;
       if (input.value === draft) input.value = "";
       openScDialog();
     } catch (e) {
-      if (isCurrentScDialog(key, revision, session)) toast(e.message, "⚠️");
+      if (isCurrentScDialog(key, revision, session)) toast(e.message + ' · повторите без изменения текста или проверьте историю', "⚠️");
     } finally {
       if (isCurrentScDialog(key, revision, session)) {
         scActionPending = false;
@@ -629,6 +678,8 @@ async function updateStaffBadge() {
     const nextSession = currentScSession();
     if (nextSession === observedScSession) return;
     observedScSession = nextSession;
+    scRetryIntents.clear();
+    scRetrySession = nextSession;
     guestScope();
     $('#scList').innerHTML = "";
     if ($('#staffChatModal').classList.contains('show')) closeStaffChat();

@@ -227,6 +227,15 @@
      После подтверждённого нажатия кнопка пропадает до следующего такого вызова. */
   var callAllowed = false;
   var pendingChatSends = new Set();
+  var guestRetryIntents = new Map();
+  var guestRetryRevision = null;
+  if (window.ztBus) window.ztBus.on('auth:user-changed', function () {
+    var next = Number(window.__authSessionRevision) || 0;
+    if (next !== guestRetryRevision) {
+      guestRetryIntents.clear();
+      guestRetryRevision = next;
+    }
+  });
 
   /* An anonymous capability can send messages but cannot request staff escalation. */
   function canCallStaff() {
@@ -295,7 +304,7 @@
     };
   })(window.addMsg);
 
-  async function sendToChatApi(key, textVal, humanFlag, ctxVal) {
+  async function sendToChatApi(key, textVal, humanFlag, ctxVal, operationId) {
     var response = await fetch(API_BASE + "/api/chat/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -304,6 +313,7 @@
         text: textVal,
         human: humanFlag ? 1 : 0,
         ctx: ctxVal,
+        client_message_id: operationId,
       }),
     });
     var result = await response.json();
@@ -322,7 +332,7 @@
 
   // A server-backed answer is displayed only after storage acknowledgement.
   // Anonymous FAQ mode is explicitly labelled as local, never acknowledged.
-  async function publishBotReply(key, text, isCurrent) {
+  async function publishBotReply(key, text, isCurrent, operationId) {
     if (!isCurrent() || ['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
     const scope = window.getChatScope && window.getChatScope();
     if (scope?.localOnly) { window.addMsg('bot',text); return; }
@@ -330,12 +340,13 @@
       const response = await fetch(API_BASE + "/api/chat/botlog", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, text })
+        body: JSON.stringify({ key, text, client_message_id: operationId })
       });
       const result = await response.json();
       if (!isCurrent()) return;
       if (response.status === 409) {
-        if (window.applyChatSupportState) window.applyChatSupportState(result.state, true);
+        if (result.state && window.applyChatSupportState) window.applyChatSupportState(result.state, true);
+        if (result.code === 'CHAT_MESSAGE_CONFLICT' && typeof window.reloadChatThread === 'function') window.reloadChatThread();
         return;
       }
       if ((!response.ok || (result.localOnly===true && result.persisted===false)) &&
@@ -385,7 +396,42 @@
         else {
           if (!window.historyLoaded && typeof window.loadHistory === "function") await window.loadHistory();
           if (!isCurrent()) return;
-          result = await sendToChatApi(key, q, confirmedHumanCall, curCtx);
+          var fingerprint = JSON.stringify([key, revision, q, Boolean(confirmedHumanCall), curCtx]);
+          if (guestRetryRevision !== revision) {
+            guestRetryIntents.clear();
+            guestRetryRevision = revision;
+          }
+          var intent = guestRetryIntents.get(fingerprint);
+          if (!intent) {
+            if (guestRetryIntents.size >= 100) {
+              window.toast('Слишком много неподтверждённых отправок. Проверьте историю чата.', '⚠️');
+              return;
+            }
+            intent = { startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+            guestRetryIntents.set(fingerprint, intent);
+          }
+          if (Date.now() - intent.startedAt >= 24 * 60 * 60_000) {
+            if (intent.checkedScope !== attempt) {
+              // Force a new history read, not the cached historyLoaded result.
+              window.historyLoaded = false;
+              var refreshed = typeof window.loadHistory === 'function' && await window.loadHistory();
+              if (!isCurrent() || (inp && inp.value !== draft)) return;
+              if (!refreshed) {
+                window.toast('Не удалось обновить историю. Новая отправка пока недоступна.', '⚠️');
+                return;
+              }
+              intent.checkedScope = attempt;
+              window.toast('История обновлена. Проверьте сообщения и нажмите отправку ещё раз для новой операции.', 'ℹ️');
+              showHints();
+              return;
+            }
+            if (!window.confirm('Срок безопасного повтора истёк. Вы проверили историю? Отправить это как новое сообщение? Если прежняя отправка состоялась, появится ещё одно сообщение.')) return;
+            if (!isCurrent() || (inp && inp.value !== draft)) return;
+            intent = { startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+            guestRetryIntents.set(fingerprint, intent);
+          }
+          result = await sendToChatApi(key, q, confirmedHumanCall, curCtx, intent.id);
+          if (guestRetryIntents.get(fingerprint) === intent) guestRetryIntents.delete(fingerprint);
         }
       } catch (e) {
         if (!isCurrent()) return;
@@ -410,6 +456,14 @@
       else window.addMsg("me", q);
       var state = result.state || (confirmedHumanCall ? 'waiting' : null);
       if (state && window.applyChatSupportState) window.applyChatSupportState(state, true);
+      if (result.replayed && (confirmedHumanCall || state !== 'bot')) {
+        // A replay acknowledges the original write, not a new staff request.
+        if (typeof window.reloadChatThread === 'function') window.reloadChatThread();
+        showHints();
+        return;
+      }
+      // A lost guest acknowledgement may have prevented the local answer from
+      // being generated. Botlog uses the same ID in a separate actor namespace.
 
       if (confirmedHumanCall) {
         callAllowed = false;
@@ -437,7 +491,7 @@
       if (isExplicitRequest) {
         callAllowed = canCallStaff();
         if (!callAllowed) {
-          await publishBotReply(key, staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent);
+          await publishBotReply(key, staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent, intent?.id);
           if (!isCurrent()) return;
           showHints();
           return;
@@ -445,7 +499,7 @@
         await publishBotReply(key,
           "Хотите подключить к чату сотрудника? Нажмите кнопку «" +
             CS.CALL_HINT +
-            "» ниже и подтвердите вызов 👇", isCurrent);
+            "» ниже и подтвердите вызов 👇", isCurrent, intent?.id);
         if (!isCurrent()) return;
         showHints();
         return;
@@ -470,7 +524,7 @@
       if (isFallback) {
         callAllowed = canCallStaff();
         if (!callAllowed) {
-          await publishBotReply(key, "Не удалось подобрать ответ. " + staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent);
+          await publishBotReply(key, "Не удалось подобрать ответ. " + staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent, intent?.id);
           if (!isCurrent()) return;
           showHints();
           return;
@@ -478,7 +532,7 @@
         await publishBotReply(key,
           "Хм, не уверена, что поняла 🤔 Хотите, позову сотрудника? Тапните «" +
             CS.CALL_HINT +
-            "» ниже.", isCurrent);
+            "» ниже.", isCurrent, intent?.id);
         if (!isCurrent()) return;
         showHints();
         return;
@@ -486,7 +540,7 @@
 
       // Обычный ответ из базы знаний — кнопка «Позвать сотрудника» не нужна
       callAllowed = false;
-      await publishBotReply(key, a, isCurrent);
+      await publishBotReply(key, a, isCurrent, intent?.id);
       if (isCurrent()) showHints();
     } finally {
       pendingChatSends.delete(attempt);
