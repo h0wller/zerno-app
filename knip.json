@@ -7,7 +7,9 @@
     "public/app/core/preorder-timer.js",
     "tests/*.spec.js",
     "tests/unit/*.test.mjs",
-    "scripts/*.mjs"
+    "scripts/*.mjs",
+    "server/services/order-push-child.js",
+    "tests/fixtures/status-outbox-hanging-transport.mjs"
   ],
   "project": [
     "server/**/*.js",
