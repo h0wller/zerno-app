@@ -1,12 +1,20 @@
 import { initVapid } from '../db/seed.js';
+import { db } from '../db/connection.js';
+import { readCreationDeliveryOrder } from './order-creation-outbox.js';
 import { sendPush } from './push.js';
 
 // The parent has initialized the shared DB. VAPID configuration is process-local.
 process.once('disconnect', () => process.exit(1));
-process.once('message', async ({ cid, notification, keyboard }) => {
+process.once('message', async ({ cid, notification, keyboard, guard }) => {
   try {
     initVapid();
-    const result = await sendPush(cid, notification, keyboard);
+    let result;
+    if (guard) {
+      const order = cid === guard.recipientId ? readCreationDeliveryOrder(db, guard) : null;
+      if (!order) result = { status: 'unavailable', reason: 'recipient_or_order_changed' };
+      else if (order.status !== guard.expectedStatus) result = { status: 'failed', errors: [{ code: 'ORDER_STATUS_CHANGED', retryable: true }] };
+    }
+    if (!result) result = await sendPush(cid, notification, keyboard);
     if (!process.connected) process.exit(1);
     process.send(result, error => process.exit(error ? 1 : 0));
   } catch {
