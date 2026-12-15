@@ -257,3 +257,38 @@ test('fire-and-forget sendPush contains unexpected orchestration rejection', asy
   assert.doesNotMatch(JSON.stringify(awaited), /PRIVATE_NOTIFICATION_GETTER/);
   database.close();
 });
+
+test('guarded fan-out stops later channels when authorization is revoked during Telegram delivery', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  addSubscription(database, validSubscription());
+  let permitted = true;
+  const calls = [];
+  const sendPush = createSender(database, {
+    authorizeDelivery: () => permitted,
+    sendTelegram: async () => { calls.push('telegram'); permitted = false; return { ok: true }; },
+    sendFcm: async () => { calls.push('fcm'); return { status: 'accepted', sent: 1 }; },
+    sendNotification: async () => { calls.push('web'); },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Kitchen details' });
+  assert.deepEqual(calls, ['telegram']);
+  assert.equal(result.channels.accepted, 1);
+  assert.equal(result.channels.attempted, 1);
+});
+
+test('guarded Web Push fan-out rechecks authorization before each subscription', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  addSubscription(database, validSubscription());
+  addSubscription(database, validSubscription({ endpoint: endpoint + '/second' }));
+  let permitted = true;
+  let calls = 0;
+  const sendPush = createSender(database, {
+    authorizeDelivery: () => permitted,
+    sendNotification: async () => { calls++; permitted = false; },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Kitchen details' });
+  assert.equal(calls, 1);
+  assert.equal(result.web.attempted, 1);
+  assert.equal(result.web.sent, 1);
+});
