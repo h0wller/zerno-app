@@ -138,6 +138,16 @@ export function createFcmSender({
     let attempted = 0;
     for (const row of rows) {
       if (authorizeDelivery && !authorizeDelivery()) break;
+      // A token may have been reassigned while an earlier provider call was pending.
+      // Check the exact current binding, not merely the recipient's account role.
+      try {
+        if (!database.prepare('SELECT 1 FROM fcm WHERE cid=? AND token=?').get(cid, row.token)) continue;
+      } catch {
+        console.error('[fcm] token ownership lookup failed');
+        failed++;
+        errors.push(fcmError('FCM_TOKEN_LOOKUP_FAILED'));
+        break;
+      }
       attempted++;
       try {
         await messaging.send({
