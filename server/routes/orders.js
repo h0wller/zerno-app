@@ -8,6 +8,7 @@ import { logEv } from '../domain/helpers.js';
 import { runAdminOperation } from '../domain/admin-operations.js';
 import { nowISO, uid } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
+import { enqueueOrderStatus } from '../services/order-status-outbox.js';
 import { escapeTelegramHtml, telegramHtmlToPlainText, tgSend, TG_CHANNEL, APP_URL } from '../services/telegram.js';
 import { getStreetSuggestions, validateDeliveryAddress, validateAddressLength, ADDRESS_LIMITS } from '../domain/address.js';
 import { canTransitionOrderStatus } from '../domain/order-status.js';
@@ -659,15 +660,14 @@ ordersRouter.post('/api/orders/:id/status', dispatchGuard, (req, res) => {
     const review = s === 'done'
       ? createOrderReviewRequest(db, updatedOrder, { now: new Date(updatedAt) })
       : null;
-    return { status: 200, order: updatedOrder, review };
+    enqueueOrderStatus(db, updatedOrder, review?.state, Date.parse(updatedAt));
+    return { status: 200, order: updatedOrder };
   }).immediate();
 
   if (transition.status === 404) return res.status(404).json({ error: 'Заказ не найден' });
   if (transition.status === 409) return res.status(409).json({ error: 'Недопустимый переход статуса заказа' });
 
   const o = transition.order;
-  const { notification, keyboard } = buildOrderStatusNotification(o, transition.review?.state);
-  sendPush(o.cid, notification, keyboard);
   logEv(req.user.name, `заказ #${o.no} → ${s}`);
   res.json({ ok: true });
 });
