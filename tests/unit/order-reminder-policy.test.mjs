@@ -125,9 +125,9 @@ test('overdue dispatcher siren repeats once per minute until the stage changes',
   assert.equal(shouldRepeatOrderSiren(startedAt, startedAt + 60_000), true);
 });
 
-test('future preorders do not become overdue before the start of their slot', () => {
+test('accepted future preorders do not become overdue before the start of their slot', () => {
   const result = getOrderReminderState(order({
-    status: 'new',
+    status: 'accept',
     created: '2026-11-29T09:00:00.000Z',
     updated: '2026-11-29T09:00:00.000Z',
     is_preorder: 1,
@@ -146,6 +146,7 @@ test('terminal and unknown statuses never produce reminders', () => {
 
 test('December preorder remains overdue after the Kaliningrad year changes', () => {
   const sample = order({
+    status: 'accept',
     created: '2026-12-30T12:00:00.000Z',
     updated: '2026-12-30T12:00:00.000Z',
     is_preorder: 1, slot: '31.12 | 20:00–20:30',
@@ -157,6 +158,7 @@ test('December preorder remains overdue after the Kaliningrad year changes', () 
 
 test('January preorder created in December retains the same deadline across New Year', () => {
   const sample = order({
+    status: 'accept',
     created: '2026-12-31T12:00:00.000Z',
     updated: '2026-12-31T12:00:00.000Z',
     is_preorder: 1, slot: '01.01 | 12:00–12:30',
@@ -167,4 +169,14 @@ test('January preorder created in December retains the same deadline across New 
   assert.equal(before.level, 'scheduled');
   assert.equal(after.slotStart, before.slotStart);
   assert.equal(after.level, 'overdue');
+});
+
+test('unconfirmed future preorder is overdue after five minutes, regardless of slot', () => {
+  const sample = order({ status:'new', is_preorder:1, slot:'29.11 | 20:00–20:30',
+    created:'2026-11-29T11:55:00.000Z', status_changed_at:'2026-11-29T11:55:00.000Z',
+    updated:'2026-11-29T11:59:59.000Z' });
+  assert.equal(getOrderReminderState(sample, new Date('2026-11-29T11:59:59.000Z')).level, 'soon');
+  const result = getOrderReminderState(sample, NOW);
+  assert.equal(result.level, 'overdue');
+  assert.equal(result.dueAt, NOW.getTime());
 });

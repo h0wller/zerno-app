@@ -96,7 +96,9 @@ export function getOrderReminderState(order, nowValue = Date.now(), intensity = 
   if (statusAt === null) return null;
 
   const slotStart = preorderStart(order, now);
-  if (slotStart !== null && nowMs < slotStart) {
+  // A new preorder still needs prompt confirmation; only later stages wait for the slot.
+  const stageSlotStart = order.status === 'new' ? null : slotStart;
+  if (stageSlotStart !== null && nowMs < stageSlotStart) {
     const startsAt = Math.max(statusAt, slotStart);
     return {
       level: 'scheduled', elapsedMs: 0, thresholdMs, startsAt,
@@ -104,7 +106,7 @@ export function getOrderReminderState(order, nowValue = Date.now(), intensity = 
     };
   }
 
-  const startsAt = Math.max(statusAt, slotStart ?? statusAt);
+  const startsAt = Math.max(statusAt, stageSlotStart ?? statusAt);
   const elapsedMs = Math.max(0, nowMs - startsAt);
   const intensityValue = Math.max(1, Math.min(3, Number(intensity) || 2));
   const soonRatio = intensityValue === 1 ? 0.95 : intensityValue === 3 ? 0.65 : 0.8;
