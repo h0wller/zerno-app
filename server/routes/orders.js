@@ -684,7 +684,7 @@ export function buildOrderStatusNotification(o, reviewState, base = APP_URL || W
   };
   const msgHtml = isDone
     ? ('🏁 <b>Заказ #' + escapeTelegramHtml(o.no) + ' выполнен!</b>\n\nПриятного аппетита! Спасибо, что выбираете нас 🍕' +
-      (reviewQueued ? '\n\nОтдельно попросим оценить заказ в Telegram.' : '\nБудем рады вашему отзыву или новому заказу 👇'))
+      (reviewQueued ? '\n\nБудем рады вашей оценке в Telegram.' : '\nБудем рады вашему отзыву или новому заказу 👇'))
     : (ORDER_STATUS[s] + (s === 'way' && o.method !== 'pickup' && o.addr ? ': ' + escapeTelegramHtml(String(o.addr).slice(0, ADDRESS_LIMITS.addr)) : ''));
   return {
     notification: { title: isDone ? '' : ('🍕 Заказ #' + o.no), text: telegramHtmlToPlainText(msgHtml), html: msgHtml },
