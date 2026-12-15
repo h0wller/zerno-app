@@ -8,7 +8,7 @@ const DEFAULT_MODULE = fileURLToPath(new URL('./order-push-child.js', import.met
 // Isolate the existing provider SDKs in a process: on timeout, SIGKILL closes its
 // sockets (including Firebase SDK connections). Resolve only after child close.
 export function createBoundedPushSender({ modulePath = DEFAULT_MODULE, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  return function sendBoundedPush(cid, notification, keyboard) {
+  return function sendBoundedPush(cid, notification, keyboard, guard) {
     return new Promise(resolve => {
       let child;
       const failure = code => ({ status: 'failed', errors: [{ code, retryable: true }] });
@@ -34,7 +34,7 @@ export function createBoundedPushSender({ modulePath = DEFAULT_MODULE, timeoutMs
         resolve(timedOut ? failure('PUSH_DEADLINE_EXCEEDED')
           : code === 0 && result ? result : failure('PUSH_CHILD_FAILED'));
       });
-      child.send({ cid, notification, keyboard }, error => {
+      child.send({ cid, notification, keyboard, guard }, error => {
         if (error) stop();
       });
     });
