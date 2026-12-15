@@ -390,9 +390,13 @@
           if (!isCurrent()) return;
           var fingerprint = JSON.stringify([key, revision, q, Boolean(confirmedHumanCall), curCtx]);
           if (!guestRetryIntent || guestRetryIntent.fingerprint !== fingerprint) {
-            guestRetryIntent = { fingerprint: fingerprint, id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+            guestRetryIntent = { fingerprint: fingerprint, startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
           }
           var intent = guestRetryIntent;
+          if (Date.now() - intent.startedAt >= 24 * 60 * 60_000) {
+            window.toast('Срок безопасного повтора истёк. Проверьте историю перед новой отправкой.', '⚠️');
+            return;
+          }
           result = await sendToChatApi(key, q, confirmedHumanCall, curCtx, intent.id);
           if (guestRetryIntent === intent) guestRetryIntent = null;
         }
