@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { initOrderStatusOutboxSchema } from '../../server/db/order-status-outbox-schema.js';
 import { enqueueOrderStatus, processOrderStatusOutboxOnce } from '../../server/services/order-status-outbox.js';
 
@@ -102,4 +105,43 @@ test('retry budget prevents endless sends after repeated lease expiry', async t 
   assert.equal(await processOrderStatusOutboxOnce({ database, render, clock: () => NOW, send: async () => { calls++; } }), false);
   assert.equal(calls, 0);
   assert.equal(row().state, 'failed');
+});
+
+test('a persisted retry is recovered after closing and reopening the SQLite database', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'zerno-status-outbox-'));
+  const filename = join(dir, 'outbox.sqlite');
+  let database = new Database(filename);
+  t.after(() => {
+    if (database.open) database.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  database.pragma('foreign_keys = ON');
+  database.exec(`
+    CREATE TABLE customers(id TEXT PRIMARY KEY);
+    CREATE TABLE orders(id TEXT PRIMARY KEY,cid TEXT,status TEXT);
+    INSERT INTO customers VALUES('customer-1');
+    INSERT INTO orders VALUES('order-1','customer-1','accept');
+  `);
+  initOrderStatusOutboxSchema(database);
+  const order = database.prepare('SELECT * FROM orders').get();
+  database.transaction(() => enqueueOrderStatus(database, order, null, NOW))();
+  const render = value => ({ notification: { text: value.status }, keyboard: null });
+  await processOrderStatusOutboxOnce({
+    database, render, clock: () => NOW,
+    send: async () => ({ status: 'failed', errors: [{ retryable: true }] }),
+  });
+
+  database.close();
+  database = new Database(filename);
+  database.pragma('foreign_keys = ON');
+  initOrderStatusOutboxSchema(database);
+  let calls = 0;
+  const send = async () => {
+    calls++;
+    return { status: 'accepted' };
+  };
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send, clock: () => NOW + 29_999 }), false);
+  assert.equal(await processOrderStatusOutboxOnce({ database, render, send, clock: () => NOW + 30_000 }), true);
+  assert.equal(database.prepare('SELECT state FROM order_status_outbox').get().state, 'accepted');
+  assert.equal(calls, 1);
 });
