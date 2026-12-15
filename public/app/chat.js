@@ -473,9 +473,13 @@ function openStaffChatThread(key) {
     if (!t || scThreadClosed || !canActOnScDialog()) return;
     const key = scKey, revision = scDialogRevision, session = currentScSession();
     if (!scRetryIntent || scRetryIntent.key !== key || scRetryIntent.session !== session || scRetryIntent.text !== t) {
-      scRetryIntent = { key, session, text: t, id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') };
+      scRetryIntent = { key, session, text: t, startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') };
     }
     const intent = scRetryIntent;
+    if (Date.now() - intent.startedAt >= 24 * 60 * 60_000) {
+      toast('Срок безопасного повтора истёк. Проверьте историю перед новой отправкой.', '⚠️');
+      return;
+    }
     scActionPending = true;
     setScActionsEnabled(false);
     try {
@@ -489,7 +493,7 @@ function openStaffChatThread(key) {
       if (input.value === draft) input.value = "";
       openScDialog();
     } catch (e) {
-      if (isCurrentScDialog(key, revision, session)) toast(e.message + ' · повтор той же отправки безопасен в текущем сеансе', "⚠️");
+      if (isCurrentScDialog(key, revision, session)) toast(e.message + ' · повторите без изменения текста или проверьте историю', "⚠️");
     } finally {
       if (isCurrentScDialog(key, revision, session)) {
         scActionPending = false;
