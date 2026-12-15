@@ -9,6 +9,7 @@ import { runAdminOperation } from '../domain/admin-operations.js';
 import { nowISO, uid } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
 import { enqueueOrderStatus } from '../services/order-status-outbox.js';
+import { enqueueOrderCreation } from '../services/order-creation-outbox.js';
 import { escapeTelegramHtml, telegramHtmlToPlainText, tgSend, TG_CHANNEL, APP_URL } from '../services/telegram.js';
 import { getStreetSuggestions, validateDeliveryAddress, validateAddressLength, ADDRESS_LIMITS } from '../domain/address.js';
 import { canTransitionOrderStatus } from '../domain/order-status.js';
@@ -148,7 +149,8 @@ export function buildOrderStaffText(o, encode = value => String(value ?? '')) {
 export function buildOrderCustomerText(o, encode = value => String(value ?? '')) {
   const html = value => encode(value);
   const isPickup = o.method === 'pickup';
-  const timeLabel = o.is_preorder ? (`⏰ Предзаказ на: <b>${html(o.slot)}</b>`) : '⏰ Время уточним после подтверждения';
+  const awaiting = !o.status || o.status === 'new';
+  const timeLabel = o.is_preorder ? (`⏰ Предзаказ на: <b>${html(o.slot)}</b>`) : (awaiting ? '⏰ Время уточним после подтверждения' : '⏰ Актуальное время — в деталях заказа');
   const dest = isPickup
     ? '🛍 Самовывоз: ул. Советская, 38А'
     : ('🚗 Доставка: ' + (o.place ? html(o.place) + ', ' : '') + html(o.addr));
@@ -172,7 +174,7 @@ export function buildOrderCustomerText(o, encode = value => String(value ?? ''))
     itemsText + '\n\n' +
     'Итого: <b>' + html(o.total) + ' ₽</b> · 💳 ' + payText + discountLine + '\n' +
     dest + '\n' + timeLabel + '\n\n' +
-    'Заказ ожидает подтверждения. Статус обновится здесь автоматически 👇';
+    (awaiting ? 'Заказ ожидает подтверждения. Статус обновится здесь автоматически 👇' : 'Актуальный статус — в деталях заказа 👇');
 }
 
 export function buildStaffOrderKeyboard(base) {
@@ -181,38 +183,16 @@ export function buildStaffOrderKeyboard(base) {
   ]] };
 }
 
-function orderNotifyStaff(o) {
-  const telegramHtml = buildOrderStaffText(o, escapeTelegramHtml);
-  const pushText = telegramHtmlToPlainText(telegramHtml);
-  const staff = db.prepare("SELECT id, tg FROM customers WHERE role IN ('cashier','admin','dispatch')").all();
-  const sentTg = new Set();
-
-  const buyer = db.prepare('SELECT tg FROM customers WHERE id=?').get(o.cid);
-  if (buyer && buyer.tg) sentTg.add(String(buyer.tg));
-
-  const base = (typeof APP_URL !== 'undefined' && APP_URL) || 'https://friday.andcoffee.online';
-  const staffKb = buildStaffOrderKeyboard(base);
-
-  for (const staffMember of staff) {
-    // Avoid sending kitchen details twice to the buyer's Telegram chat, but
-    // do not exclude staff who have only Web Push/FCM registered.
-    const telegramId = staffMember.tg ? String(staffMember.tg) : '';
-    if (telegramId && sentTg.has(telegramId)) continue;
-    if (telegramId) sentTg.add(telegramId);
-    sendPush(staffMember.id, { title: '', text: pushText, html: telegramHtml }, staffKb);
-  }
-  logEv(o.name, `${o.is_preorder ? 'предзаказ' : 'заказ'} #${o.no} на ${o.total} ₽`);
-}
-
-function orderNotifyCustomer(o) {
-  try {
-    const telegramHtml = buildOrderCustomerText(o, escapeTelegramHtml);
-    const pushText = telegramHtmlToPlainText(telegramHtml);
-    const kb = typeof orderActionKb === 'function' ? orderActionKb(o.no) : undefined;
-    sendPush(o.cid, { title: '', text: pushText, html: telegramHtml }, kb);
-  } catch (err) {
-    console.error('[orders] orderNotifyCustomer error:', err.message);
-  }
+export function buildOrderCreationNotification(o, kind) {
+  const staff = kind === 'staff';
+  const telegramHtml = staff
+    ? buildOrderStaffText(o, escapeTelegramHtml)
+    : buildOrderCustomerText(o, escapeTelegramHtml);
+  const base = APP_URL || WEBAPP_URL || 'https://friday.andcoffee.online';
+  return {
+    notification: { title: '', text: telegramHtmlToPlainText(telegramHtml), html: telegramHtml },
+    keyboard: staff ? buildStaffOrderKeyboard(base) : orderActionKb(o.no),
+  };
 }
 
 /* ── публичный конфиг доставки + занятые слоты ── */
@@ -566,6 +546,8 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
         clientOrderId, requestHash,
       );
 
+    enqueueOrderCreation(db, o);
+    logEv(o.name, `${o.is_preorder ? 'предзаказ' : 'заказ'} #${o.no} на ${o.total} ₽`);
     return { created: true, order: o };
   }).immediate();
 
@@ -580,8 +562,6 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   if (!creation.created) return res.json({ order: creation.order });
 
   const o = creation.order;
-  orderNotifyStaff(o);
-  orderNotifyCustomer(o);
   res.json({ order: o });
 });
 
