@@ -175,3 +175,34 @@ test('pending status action remains locked after queue rerender and offline refr
   await expect(card.locator('.ocActionState')).toBeHidden();
   expect(requests).toBe(1);
 });
+
+test('dispatcher card reflects stored ETA and replacement after a delay', async ({ page }) => {
+  const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'ETA Dispatcher' } });
+  expect(seeded.ok()).toBe(true);
+  const staff = await seeded.json();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_role', 'dispatch');
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    sessionStorage.setItem('splashDone', '1');
+  }, staff.token);
+  const order = { id:'eta-card',no:63,status:'cook',name:'Synthetic Guest',phone:'',method:'pickup',
+    slot:'asap',pay:'cash',created:new Date().toISOString(),total:500,items:[],eta:'+15 мин' };
+  await page.route('**/api/orders', route => route.fulfill({ json:{orders:[order]} }));
+  await page.route('**/api/orders/eta-card/delay', route => {
+    order.eta = '+' + route.request().postDataJSON().min + ' мин';
+    return route.fulfill({ json:{ok:true} });
+  });
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(() => window.me?.role === 'dispatch' &&
+    document.documentElement.getAttribute('data-staff-ready') === '1' &&
+    typeof window.renderOrders === 'function');
+  await page.evaluate(() => window.setMode('orders'));
+  const card = page.locator('.orderCard[data-oid="eta-card"]');
+  await expect(card).toContainText('Задержка: +15 мин');
+  page.once('dialog', dialog => dialog.accept(''));
+  await card.locator('[data-dly="30"]').click();
+  await expect(card).toContainText('Задержка: +30 мин');
+  await expect(card).not.toContainText('Задержка: +15 мин');
+});
