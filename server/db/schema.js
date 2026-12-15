@@ -1,4 +1,5 @@
 import { initOrderStatusOutboxSchema } from './order-status-outbox-schema.js';
+import { initOrderCreationOutboxSchema } from './order-creation-outbox-schema.js';
 import { db } from './connection.js';
 import { USER_SESSION_TTL_MS } from '../utils/session-policy.js';
 import { ph10 } from '../utils/phone.js';
@@ -279,6 +280,7 @@ CREATE TABLE IF NOT EXISTS fcm(
 
 
   initOrderStatusOutboxSchema(db);
+  initOrderCreationOutboxSchema(db);
 
   /* Order-linked feedback and its durable Telegram delivery ledger. */
   db.exec(`
