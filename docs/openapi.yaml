@@ -1300,7 +1300,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Задержка применена }
+        '200': { description: Задержка и событие уведомления сохранены атомарно; доставка не подтверждена }
         '400':
           description: min must be an integer from 1 to 180
           content:
@@ -1332,7 +1332,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: Массовая задержка активных обычных заказов и предзаказов на сегодня; будущие предзаказы не меняются }
+        '200': { description: Задержки и события уведомлений сохранены атомарно для активных обычных заказов и предзаказов на сегодня; count — число изменённых заказов, не доставленных уведомлений; будущие предзаказы не меняются }
         '400':
           description: min must be an integer from 1 to 180
           content:
