@@ -277,3 +277,37 @@ test('guarded FCM delivery stops before the next token after authorization is re
   assert.equal(result.attempted, 1);
   assert.equal(result.sent, 1);
 });
+
+
+test('FCM skips a token rebound to another account during fan-out and still delivers to the remaining owner', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  database.exec("INSERT INTO customers(id,tg) VALUES('customer-2','70002')");
+  const tokens = ['device-a', 'device-b', 'device-c'];
+  for (const token of tokens) database.prepare('INSERT INTO fcm(cid,token) VALUES(?,?)').run('customer-1', token);
+  const calls = [];
+  let rebound;
+  const sendFcm = createFcmSender({
+    database, isReady: () => true,
+    getMessagingClient: () => ({
+      send: async ({ token }) => {
+        calls.push(token);
+        if (calls.length === 1) {
+          rebound = tokens.find(value => value !== token);
+          // Same ownership change as POST /api/push/fcm.
+          database.prepare("INSERT INTO fcm(cid,token) VALUES(?,?) ON CONFLICT(token) DO UPDATE SET cid=excluded.cid")
+            .run('customer-2', rebound);
+        }
+      },
+    }),
+  });
+  const result = await sendFcm('customer-1', 'Test', 'Synthetic kitchen details', () => true);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(new Set(calls), new Set(tokens.filter(token => token !== rebound)));
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.attempted, 2);
+  assert.equal(result.sent, 2);
+  assert.equal(result.failed, 0);
+  assert.equal(database.prepare('SELECT cid FROM fcm WHERE token=?').get(rebound).cid, 'customer-2');
+  assert.doesNotMatch(JSON.stringify(result), /device-[abc]/);
+});
