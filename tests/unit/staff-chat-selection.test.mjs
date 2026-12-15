@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
 import { createContext, runInContext } from 'node:vm';
 
 const A = 'u0000000001:d';
@@ -27,7 +28,7 @@ function fixture() {
   const context = createContext({
     $: node, esc: text => String(text), me: { id: 'dispatch', role: 'dispatch' },
     document: { activeElement: null, body: {}, visibilityState: 'visible' },
-    navigator: {}, location: { search: '' }, URLSearchParams, encodeURIComponent,
+    crypto: webcrypto, navigator: {}, location: { search: '' }, URLSearchParams, encodeURIComponent,
     syncOverlay() {}, toast() {}, setInterval(fn, delay) { intervals.push({ fn, delay }); }, setTimeout() {}, clearTimeout() {},
     api(path, opts) {
       if (path.startsWith('/chat/dialog?')) {
@@ -206,7 +207,8 @@ test('staff retries an ambiguous send with the same operation ID instead of dupl
   f.node('#scInput').value = 'Synthetic reply';
   const first = f.context.scSend();
   const key = f.replies[0].body.client_message_id;
-  assert.match(String(key), /^[A-Za-z0-9_-]{8,128}$/);
+  assert.equal(typeof key, 'string');
+  assert.match(key, /^[0-9a-f]{32}$/);
   f.replies[0].reject(new Error('Response lost after commit'));
   await first;
   assert.equal(f.node('#scInput').value, 'Synthetic reply');
