@@ -176,7 +176,7 @@ test('pending status action remains locked after queue rerender and offline refr
   expect(requests).toBe(1);
 });
 
-test('dispatcher card reflects stored ETA and replacement after a delay', async ({ page }) => {
+test('dispatcher card reflects stored ETA and replacement after a delay', async ({ page }, testInfo) => {
   const seeded = await page.request.post('/__test/staff-session', { data: { role: 'dispatch', name: 'ETA Dispatcher' } });
   expect(seeded.ok()).toBe(true);
   const staff = await seeded.json();
@@ -190,6 +190,10 @@ test('dispatcher card reflects stored ETA and replacement after a delay', async 
   const order = { id:'eta-card',no:63,status:'cook',name:'Synthetic Guest',phone:'',method:'pickup',
     slot:'asap',pay:'cash',created:new Date().toISOString(),total:500,items:[],eta:'+15 мин' };
   await page.route('**/api/orders', route => route.fulfill({ json:{orders:[order]} }));
+  await page.route('**/api/orders/delay-all', route => {
+    order.eta = '+' + route.request().postDataJSON().min + ' мин';
+    return route.fulfill({ json:{ok:true,count:1} });
+  });
   await page.route('**/api/orders/eta-card/delay', route => {
     order.eta = '+' + route.request().postDataJSON().min + ' мин';
     return route.fulfill({ json:{ok:true} });
@@ -205,4 +209,10 @@ test('dispatcher card reflects stored ETA and replacement after a delay', async 
   await card.locator('[data-dly="30"]').click();
   await expect(card).toContainText('Задержка: +30 мин');
   await expect(card).not.toContainText('Задержка: +15 мин');
+  await testInfo.attach('dispatcher-saved-eta', { body: await page.screenshot({ animations:'disabled' }), contentType:'image/png' });
+  page.once('dialog', dialog => dialog.accept(''));
+  await page.locator('[data-dlyall="15"]').click();
+  await expect(page.locator('#toasts')).toContainText('Задержка обновлена у заказов: 1');
+  await expect(page.locator('#toasts')).not.toContainText('Уведомлено заказов');
+  await expect(card).toContainText('Задержка: +15 мин');
 });
