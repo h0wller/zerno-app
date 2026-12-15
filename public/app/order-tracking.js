@@ -8,6 +8,23 @@ import { restoreOrderItems } from './core/order-reorder.js';
   var activeTrackOrder = null;
   var trackGeneration = 0;
   var trackReturnFocus = null;
+  var lastTrackRefreshAt = null;
+
+  function updateTrackFreshness(stale) {
+    var modal = document.getElementById("orderTrackModal");
+    var notice = modal && modal.querySelector("[data-ot-freshness]");
+    if (!notice) return;
+    if (!stale) {
+      notice.hidden = true;
+      notice.textContent = "";
+      return;
+    }
+    var last = lastTrackRefreshAt === null ? "" : " Последнее обновление: " +
+      new Date(lastTrackRefreshAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) + ".";
+    var message = "Не удалось обновить статус. Показаны последние известные данные." + last;
+    if (notice.textContent !== message) notice.textContent = message;
+    notice.hidden = false;
+  }
 
   // Layer 3: order-tracking owns the layout of its item/modifier/price rows.
   // Keep the text column shrinkable and the amount in a dedicated no-wrap column.
@@ -264,6 +281,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
         '<div class="ot-head-badge">' + (statusLabels[status] || statusLabels.new) + "</div>" +
         '<h3 id="orderTrackTitle" class="ot-title">Заказ #' + window.esc(order.no || order.id || "—") + "</h3>" +
         '<div class="msub">' + destination + "<br>" + schedule + "</div>" +
+        '<div class="msub" data-ot-freshness role="status" aria-live="polite" hidden></div>' +
         etaHtml + cancelHtml +
         (canceled ? "" : '<div class="ot-progress" data-method="' + (isPickup ? "pickup" : "delivery") + '" data-step-idx="' + stepIdx + '">' + stepsHtml + "</div>") +
         '<div class="ot-items-box">' +
@@ -330,10 +348,14 @@ import { restoreOrderItems } from './core/order-reorder.js';
         if (found) {
           // A response belongs only to its own modal generation, never a later order.
           renderTrackModalContent(found);
+          lastTrackRefreshAt = Date.now();
+          updateTrackFreshness(false);
           if (found.status === "done" || found.status === "cancel") stopTrackingPoll();
+        } else {
+          updateTrackFreshness(true);
         }
       } catch (_) {
-        // Keep tracking the current order on transient network failures.
+        if (isCurrent()) updateTrackFreshness(true);
       } finally {
         inFlight = false;
       }
@@ -344,7 +366,9 @@ import { restoreOrderItems } from './core/order-reorder.js';
     if (!order) return;
     var modal = document.getElementById("orderTrackModal");
     if (!modal || !modal.classList.contains("show")) trackReturnFocus = document.activeElement;
+    lastTrackRefreshAt = null;
     renderTrackModalContent(order);
+    updateTrackFreshness(false);
     modal = document.getElementById("orderTrackModal");
     if (modal) {
       modal.classList.add("show");
@@ -362,6 +386,7 @@ import { restoreOrderItems } from './core/order-reorder.js';
     if (modal) modal.classList.remove("show");
     lastRenderedSignature = '';
     activeTrackOrder = null;
+    lastTrackRefreshAt = null;
     if (typeof window.syncOverlay === "function") window.syncOverlay();
     var returnTarget = trackReturnFocus;
     trackReturnFocus = null;
