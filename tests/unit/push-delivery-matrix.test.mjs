@@ -324,3 +324,21 @@ test('Web Push skips a subscription rebound to another account during fan-out an
   assert.equal(database.prepare('SELECT cid FROM subs WHERE sub=?').get(JSON.stringify(rebound)).cid, 'customer-2');
   assert.doesNotMatch(JSON.stringify(result), /push\.example\.invalid/);
 });
+
+
+test('Web Push fails closed when the next subscription ownership cannot be checked', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  addSubscription(database, validSubscription());
+  addSubscription(database, validSubscription({ endpoint: endpoint + '/second' }));
+  let calls = 0;
+  const sendPush = createSender(database, {
+    sendNotification: async () => { calls++; database.exec('DROP TABLE subs'); },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Synthetic details' });
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.web.sent, 1);
+  assert.equal(result.web.failed, 1);
+  assert.equal(result.web.errors[0].code, 'WEB_PUSH_LOOKUP_FAILED');
+});
