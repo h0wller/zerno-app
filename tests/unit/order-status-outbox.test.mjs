@@ -151,7 +151,7 @@ test('a persisted retry is recovered after closing and reopening the SQLite data
 });
 
 test('live worker closes a hung transport and delivers the second order without restarting', { timeout: 15_000 }, async t => {
-  const { database, enqueue } = fixture(t);
+  const { database } = fixture(t);
   const started = Date.now();
   database.exec("INSERT INTO orders VALUES('order-2','customer-1','accept')");
   database.transaction(() => {
