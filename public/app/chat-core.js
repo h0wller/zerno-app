@@ -324,7 +324,7 @@
 
   // A server-backed answer is displayed only after storage acknowledgement.
   // Anonymous FAQ mode is explicitly labelled as local, never acknowledged.
-  async function publishBotReply(key, text, isCurrent) {
+  async function publishBotReply(key, text, isCurrent, operationId) {
     if (!isCurrent() || ['waiting', 'human'].includes(window.getChatSupportState && window.getChatSupportState())) return;
     const scope = window.getChatScope && window.getChatScope();
     if (scope?.localOnly) { window.addMsg('bot',text); return; }
@@ -332,12 +332,13 @@
       const response = await fetch(API_BASE + "/api/chat/botlog", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, text })
+        body: JSON.stringify({ key, text, client_message_id: operationId })
       });
       const result = await response.json();
       if (!isCurrent()) return;
       if (response.status === 409) {
-        if (window.applyChatSupportState) window.applyChatSupportState(result.state, true);
+        if (result.state && window.applyChatSupportState) window.applyChatSupportState(result.state, true);
+        if (result.code === 'CHAT_MESSAGE_CONFLICT' && typeof window.reloadChatThread === 'function') window.reloadChatThread();
         return;
       }
       if ((!response.ok || (result.localOnly===true && result.persisted===false)) &&
@@ -418,12 +419,14 @@
       else window.addMsg("me", q);
       var state = result.state || (confirmedHumanCall ? 'waiting' : null);
       if (state && window.applyChatSupportState) window.applyChatSupportState(state, true);
-      if (result.replayed) {
-        // A replay acknowledges the original write, not a new conversation turn.
+      if (result.replayed && (confirmedHumanCall || state !== 'bot')) {
+        // A replay acknowledges the original write, not a new staff request.
         if (typeof window.reloadChatThread === 'function') window.reloadChatThread();
         showHints();
         return;
       }
+      // A lost guest acknowledgement may have prevented the local answer from
+      // being generated. Botlog uses the same ID in a separate actor namespace.
 
       if (confirmedHumanCall) {
         callAllowed = false;
@@ -451,7 +454,7 @@
       if (isExplicitRequest) {
         callAllowed = canCallStaff();
         if (!callAllowed) {
-          await publishBotReply(key, staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent);
+          await publishBotReply(key, staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent, intent?.id);
           if (!isCurrent()) return;
           showHints();
           return;
@@ -459,7 +462,7 @@
         await publishBotReply(key,
           "Хотите подключить к чату сотрудника? Нажмите кнопку «" +
             CS.CALL_HINT +
-            "» ниже и подтвердите вызов 👇", isCurrent);
+            "» ниже и подтвердите вызов 👇", isCurrent, intent?.id);
         if (!isCurrent()) return;
         showHints();
         return;
@@ -484,7 +487,7 @@
       if (isFallback) {
         callAllowed = canCallStaff();
         if (!callAllowed) {
-          await publishBotReply(key, "Не удалось подобрать ответ. " + staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent);
+          await publishBotReply(key, "Не удалось подобрать ответ. " + staffCallRequirement() + " Пока можно продолжить переписку со мной.", isCurrent, intent?.id);
           if (!isCurrent()) return;
           showHints();
           return;
@@ -492,7 +495,7 @@
         await publishBotReply(key,
           "Хм, не уверена, что поняла 🤔 Хотите, позову сотрудника? Тапните «" +
             CS.CALL_HINT +
-            "» ниже.", isCurrent);
+            "» ниже.", isCurrent, intent?.id);
         if (!isCurrent()) return;
         showHints();
         return;
@@ -500,7 +503,7 @@
 
       // Обычный ответ из базы знаний — кнопка «Позвать сотрудника» не нужна
       callAllowed = false;
-      await publishBotReply(key, a, isCurrent);
+      await publishBotReply(key, a, isCurrent, intent?.id);
       if (isCurrent()) showHints();
     } finally {
       pendingChatSends.delete(attempt);
