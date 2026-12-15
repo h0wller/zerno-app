@@ -200,3 +200,29 @@ test('isolated production sender rejects a revoked kitchen recipient before prov
     db.prepare('DELETE FROM customers WHERE id IN (?,?)').run(buyer, staff);
   }
 });
+
+test('isolated production sender rejects a superseded ETA revision before provider delivery', { timeout: 15_000 }, async () => {
+  const buyer = 'eta-guard-buyer';
+  const orderId = 'eta-guard-order';
+  db.prepare('INSERT INTO customers(id,name,phone,created_at,role,notify_tg,notify_web) VALUES(?,?,?,?,?,0,0)')
+    .run(buyer, 'Buyer', '+7 900 000-00-06', new Date().toISOString(), 'guest');
+  db.prepare("INSERT INTO orders(id,no,cid,status,eta) VALUES(?,?,?,'cook','+35 мин')").run(orderId, 998, buyer);
+  try {
+    const insert = db.prepare('INSERT INTO order_eta_outbox(order_id,customer_id,minutes,comment,created_at,next_attempt_at) VALUES(?,?,?,?,?,?)');
+    const old = insert.run(orderId,buyer,35,'old',Date.now(),Date.now()).lastInsertRowid;
+    const latest = insert.run(orderId,buyer,35,'new',Date.now(),Date.now()).lastInsertRowid;
+    const send = eventId => sendBoundedOrderPush(buyer, { title:'Test', text:'No external send' }, null, {
+      kind:'eta',orderId,recipientId:buyer,eventId,
+    });
+    const stale = await send(old);
+    assert.equal(stale.status, 'unavailable');
+    assert.equal(stale.reason, 'recipient_or_order_changed');
+    const current = await send(latest);
+    assert.equal(current.status, 'unavailable');
+    assert.equal(current.telegram?.reason, 'disabled');
+    assert.equal(current.web?.reason, 'disabled');
+  } finally {
+    db.prepare('DELETE FROM orders WHERE id=?').run(orderId);
+    db.prepare('DELETE FROM customers WHERE id=?').run(buyer);
+  }
+});
