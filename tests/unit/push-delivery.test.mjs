@@ -261,3 +261,19 @@ test('FCM distinguishes missing configuration from an empty token set', async ()
   assert.equal(noTokens.reason, 'no_token');
   database.close();
 });
+
+test('guarded FCM delivery stops before the next token after authorization is revoked', async t => {
+  const database = new Database(':memory:');
+  t.after(() => database.close());
+  database.exec("CREATE TABLE fcm(cid TEXT,token TEXT); INSERT INTO fcm VALUES('staff','first'),('staff','second')");
+  let permitted = true;
+  const calls = [];
+  const sendFcm = createFcmSender({
+    database, isReady: () => true,
+    getMessagingClient: () => ({ send: async message => { calls.push(message.token); permitted = false; } }),
+  });
+  const result = await sendFcm('staff', 'Test', 'Kitchen details', () => permitted);
+  assert.deepEqual(calls, ['first']);
+  assert.equal(result.attempted, 1);
+  assert.equal(result.sent, 1);
+});
