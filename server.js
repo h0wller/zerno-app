@@ -39,7 +39,7 @@ import reviewsRouter from './server/routes/reviews.js';
 import vitalsRouter from './server/routes/vitals.js';
 import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
 import { startOrderStatusOutbox, stopOrderStatusOutbox } from './server/services/order-status-outbox.js';
-import { sendPush } from './server/services/push.js';
+import { sendBoundedOrderPush } from './server/services/bounded-order-push.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
 import { runAdminOperation } from './server/domain/admin-operations.js';
 import { menuImageForResponse, menuImageSrcsetForResponse } from './server/utils/menu-image.js';
@@ -487,7 +487,7 @@ const server = app.listen(PORT, HOST, async () => {
     await migrateBase64ImagesToWebP();
     startupState = 'ready';
     startOrderReviewOutbox();
-    startOrderStatusOutbox({ database: db, send: sendPush, render: buildOrderStatusNotification });
+    startOrderStatusOutbox({ database: db, send: sendBoundedOrderPush, render: buildOrderStatusNotification });
   } catch (err) {
     startupState = 'failed';
     console.error('[startup] API readiness blocked by migration failure');
