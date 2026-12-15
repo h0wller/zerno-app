@@ -292,3 +292,35 @@ test('guarded Web Push fan-out rechecks authorization before each subscription',
   assert.equal(result.web.attempted, 1);
   assert.equal(result.web.sent, 1);
 });
+
+
+test('Web Push skips a subscription rebound to another account during fan-out and still delivers to the remaining owner', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  database.exec("INSERT INTO customers(id,tg) VALUES('customer-2','70002')");
+  const subscriptions = ['a', 'b', 'c'].map(suffix => validSubscription({ endpoint: endpoint + '/' + suffix }));
+  for (const subscription of subscriptions) addSubscription(database, subscription);
+  const calls = [];
+  let rebound;
+  const sendPush = createSender(database, {
+    authorizeDelivery: () => true,
+    sendNotification: async subscription => {
+      calls.push(subscription.endpoint);
+      if (calls.length === 1) {
+        rebound = subscriptions.find(value => value.endpoint !== subscription.endpoint);
+        // Same ownership change as POST /api/push/subscribe.
+        database.prepare("INSERT INTO subs(cid,sub) VALUES(?,?) ON CONFLICT(sub) DO UPDATE SET cid=excluded.cid")
+          .run('customer-2', JSON.stringify(rebound));
+      }
+    },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Synthetic kitchen details' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(new Set(calls), new Set(subscriptions.filter(value => value !== rebound).map(value => value.endpoint)));
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.web.attempted, 2);
+  assert.equal(result.web.sent, 2);
+  assert.equal(result.web.failed, 0);
+  assert.equal(database.prepare('SELECT cid FROM subs WHERE sub=?').get(JSON.stringify(rebound)).cid, 'customer-2');
+  assert.doesNotMatch(JSON.stringify(result), /push\.example\.invalid/);
+});
