@@ -166,6 +166,7 @@
 | `server/routes/*` | auth, staff, promos, orders, chat, tg (webhook-бот), push, stats |
 | `server/domain/customer-phone-lookup.js` | Read-only exact-phone customer matching for cashier guest reuse; indexed `phone10` rows plus canonicalized legacy `NULL` fallback, preserves duplicate detection and row order | `findCustomerPhoneMatches(database, phoneDigits)` |
 | `server/domain/*` | customers, loyalty (штампы/подарки; кассовые операции с optional UUID атомарны в staff.js, уведомления после commit), `coffee-stats.js` (агрегация месячных списаний по часовому поясу кофейни), helpers, валидация адреса |
+| `server/domain/chat-message-operations.js` | Ограниченный транзакционный журнал повторов сообщений по треду и авторизованному отправителю, 24 часа, без текста сообщений | `initChatMessageOperations`, `validChatOperationId`, `beginChatMessageOperation`, `commitChatMessageOperation` |
 | `server/utils/session-policy.js` | Единая политика абсолютного TTL пользовательских bearer-сессий; используется выпуском токенов и миграцией SQLite | `USER_SESSION_TTL_MS` |
 | `server/utils/registration-fallback.js` | Stateless encrypted short Telegram registration invitation for launch-cache pressure; binds phone, optional Telegram identity, source and expiry | `issueRegistrationFallback`, `readRegistrationFallback` |
 | `server/utils/client-network.js` | Canonical IPv4 / IPv6 /64 network admission identity; uses Express trust proxy policy | `clientNetwork(req)` |
