@@ -98,7 +98,7 @@ export function startOrderStatusOutbox(options) {
       busy = false;
     }
   };
-  timer = setInterval(tick, INTERVAL_MS);
+  timer = setInterval(tick, options.intervalMs ?? INTERVAL_MS);
   timer.unref?.();
   void tick();
 }
