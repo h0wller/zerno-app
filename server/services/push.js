@@ -190,14 +190,14 @@ function summarizeChannels(telegram, web, fcm) {
   };
 }
 
-export async function sendTg(cid, title, htmlBody, markup) {
+export async function sendTg(cid, title, htmlBody, markup, authorizeDelivery) {
   try {
     const customer = db.prepare('SELECT id, tg FROM customers WHERE id=?').get(cid);
     if (!customer || !customer.tg) return { ok: false, reason: 'no_tg' };
     const html = title
       ? escapeTelegramHtml(title) + (htmlBody ? String.fromCharCode(10) + htmlBody : '')
       : String(htmlBody || '');
-    const result = await tgSend(customer.tg, html, markup);
+    const result = await tgSend(customer.tg, html, markup, authorizeDelivery);
     if (!result?.ok) {
       console.error('[push] Telegram provider did not accept the message');
       return result || { ok: false, reason: 'empty_result' };
@@ -220,6 +220,7 @@ export function createPushSender({
   sendTelegram = sendTg,
   sendFcm: sendFcmMessage = sendFcm,
   sendNotification: sendWebPush = sendNotification,
+  authorizeDelivery,
 } = {}) {
   return async function sendPush(cid, notification, bodyOrMarkup, legacyMarkup, legacyTelegramBody) {
     try {
@@ -255,7 +256,9 @@ export function createPushSender({
       const wantWeb = customer.notify_web !== 0;
       let telegram;
 
-      if (!wantTelegram) {
+      if (authorizeDelivery && !authorizeDelivery()) {
+        telegram = { ok: false, status: 'skipped', reason: 'delivery_not_authorized', attempted: 0, sent: 0, failed: 0, errors: [] };
+      } else if (!wantTelegram) {
         telegram = { ok: false, status: 'skipped', reason: 'disabled', attempted: 0, sent: 0, failed: 0, errors: [] };
       } else if (skipTelegram) {
         telegram = { ok: false, status: 'skipped', reason: 'skipped_for_dedicated_flow', attempted: 0, sent: 0, failed: 0, errors: [] };
@@ -263,11 +266,13 @@ export function createPushSender({
         telegram = { ok: false, status: 'unavailable', reason: 'no_tg', attempted: 0, sent: 0, failed: 0, errors: [] };
       } else {
         try {
-          const response = await sendTelegram(cid, title, html, markup);
+          const response = await sendTelegram(cid, title, html, markup, authorizeDelivery);
           if (response?.ok && response?.skipped === 'dev_channel') {
             telegram = { ok: false, status: 'skipped', reason: 'dev_channel', attempted: 0, sent: 0, failed: 0, errors: [] };
           } else if (response?.ok) {
             telegram = { ok: true, status: 'accepted', attempted: 1, sent: 1, failed: 0, errors: [] };
+          } else if (response?.reason === 'delivery_not_authorized') {
+            telegram = { ok: false, status: 'skipped', reason: response.reason, attempted: 0, sent: 0, failed: 0, errors: [] };
           } else if (['no_tg', 'no_chat', 'no_token'].includes(response?.reason)) {
             telegram = { ok: false, status: 'unavailable', reason: response.reason, attempted: 0, sent: 0, failed: 0, errors: [] };
           } else {
@@ -286,12 +291,15 @@ export function createPushSender({
       let fcm;
       let web;
 
-      if (!wantWeb) {
+      if (authorizeDelivery && !authorizeDelivery()) {
+        fcm = { ok: false, status: 'skipped', reason: 'delivery_not_authorized', attempted: 0, sent: 0, failed: 0, errors: [] };
+        web = { ...fcm };
+      } else if (!wantWeb) {
         fcm = { ok: false, status: 'skipped', reason: 'disabled', attempted: 0, sent: 0, failed: 0, errors: [] };
         web = { ok: false, status: 'skipped', reason: 'disabled', attempted: 0, sent: 0, failed: 0, errors: [] };
       } else {
         try {
-          fcm = normalizeFcmResult(await sendFcmMessage(cid, title, text));
+          fcm = normalizeFcmResult(await sendFcmMessage(cid, title, text, authorizeDelivery));
         } catch {
           fcm = {
             ok: false, status: 'failed', reason: 'send_failed', attempted: 0, sent: 0, failed: 1,
@@ -319,7 +327,20 @@ export function createPushSender({
           let failed = 0;
           const errors = [];
 
+          let attempted = 0;
           for (const row of subscriptions) {
+            if (authorizeDelivery && !authorizeDelivery()) break;
+            // Subscription registration can move the same stored subscription to another account.
+            // Never send or clean up a stale binding from the earlier snapshot.
+            try {
+              if (!database.prepare('SELECT 1 FROM subs WHERE cid=? AND sub=?').get(cid, row.sub)) continue;
+            } catch {
+              console.error('[push] subscription ownership lookup failed');
+              failed++;
+              errors.push({ channel: 'web', code: 'WEB_PUSH_LOOKUP_FAILED', retryable: false });
+              break;
+            }
+            attempted++;
             let subscription;
             try {
               subscription = JSON.parse(row.sub);
@@ -357,7 +378,7 @@ export function createPushSender({
           web = {
             ok: sent > 0,
             status: deliveryStatus(sent, failed),
-            attempted: subscriptions.length,
+            attempted,
             sent,
             failed,
             errors: errors.slice(0, 5),

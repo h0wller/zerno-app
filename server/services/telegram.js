@@ -176,7 +176,7 @@ function getNetworkErrorDiagnostics(error) {
   };
 }
 
-export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
+export async function tgSend(chatId, text, kb, authorizeDelivery) { // [tg-logging-v1]
   const token = TG_TOKEN;
   if (!token) return { ok: false, reason: 'no_token' };
   if (!chatId) return { ok: false, reason: 'no_chat' };
@@ -212,12 +212,14 @@ export async function tgSend(chatId, text, kb) { // [tg-logging-v1]
   };
 
   try {
+    if (authorizeDelivery && !authorizeDelivery()) return { ok: false, reason: 'delivery_not_authorized' };
     let sent = await send(html, parseMode);
     const description = String(sent.result?.description || '');
     const parseError = /can't parse entities|can't find end of the entity|unsupported start tag|unsupported end tag/i.test(description);
     if ((!sent.response.ok || !sent.result?.ok) && parseMode === 'HTML' && parseError) {
       let plain = telegramHtmlToPlainText(html);
       if (plain.length > TG_MAX) plain = plain.slice(0, TG_MAX - 1) + '…';
+      if (authorizeDelivery && !authorizeDelivery()) return { ok: false, reason: 'delivery_not_authorized' };
       sent = await send(plain, null);
       if (sent.response.ok && sent.result?.ok) {
         return { ok: true, messageId: sent.result.result?.message_id ?? null, parseModeFallback: true };

@@ -257,3 +257,88 @@ test('fire-and-forget sendPush contains unexpected orchestration rejection', asy
   assert.doesNotMatch(JSON.stringify(awaited), /PRIVATE_NOTIFICATION_GETTER/);
   database.close();
 });
+
+test('guarded fan-out stops later channels when authorization is revoked during Telegram delivery', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  addSubscription(database, validSubscription());
+  let permitted = true;
+  const calls = [];
+  const sendPush = createSender(database, {
+    authorizeDelivery: () => permitted,
+    sendTelegram: async () => { calls.push('telegram'); permitted = false; return { ok: true }; },
+    sendFcm: async () => { calls.push('fcm'); return { status: 'accepted', sent: 1 }; },
+    sendNotification: async () => { calls.push('web'); },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Kitchen details' });
+  assert.deepEqual(calls, ['telegram']);
+  assert.equal(result.channels.accepted, 1);
+  assert.equal(result.channels.attempted, 1);
+});
+
+test('guarded Web Push fan-out rechecks authorization before each subscription', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  addSubscription(database, validSubscription());
+  addSubscription(database, validSubscription({ endpoint: endpoint + '/second' }));
+  let permitted = true;
+  let calls = 0;
+  const sendPush = createSender(database, {
+    authorizeDelivery: () => permitted,
+    sendNotification: async () => { calls++; permitted = false; },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Kitchen details' });
+  assert.equal(calls, 1);
+  assert.equal(result.web.attempted, 1);
+  assert.equal(result.web.sent, 1);
+});
+
+
+test('Web Push skips a subscription rebound to another account during fan-out and still delivers to the remaining owner', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  database.exec("INSERT INTO customers(id,tg) VALUES('customer-2','70002')");
+  const subscriptions = ['a', 'b', 'c'].map(suffix => validSubscription({ endpoint: endpoint + '/' + suffix }));
+  for (const subscription of subscriptions) addSubscription(database, subscription);
+  const calls = [];
+  let rebound;
+  const sendPush = createSender(database, {
+    authorizeDelivery: () => true,
+    sendNotification: async subscription => {
+      calls.push(subscription.endpoint);
+      if (calls.length === 1) {
+        rebound = subscriptions.find(value => value.endpoint !== subscription.endpoint);
+        // Same ownership change as POST /api/push/subscribe.
+        database.prepare("INSERT INTO subs(cid,sub) VALUES(?,?) ON CONFLICT(sub) DO UPDATE SET cid=excluded.cid")
+          .run('customer-2', JSON.stringify(rebound));
+      }
+    },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Synthetic kitchen details' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(new Set(calls), new Set(subscriptions.filter(value => value !== rebound).map(value => value.endpoint)));
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.web.attempted, 2);
+  assert.equal(result.web.sent, 2);
+  assert.equal(result.web.failed, 0);
+  assert.equal(database.prepare('SELECT cid FROM subs WHERE sub=?').get(JSON.stringify(rebound)).cid, 'customer-2');
+  assert.doesNotMatch(JSON.stringify(result), /push\.example\.invalid/);
+});
+
+
+test('Web Push fails closed when the next subscription ownership cannot be checked', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  addSubscription(database, validSubscription());
+  addSubscription(database, validSubscription({ endpoint: endpoint + '/second' }));
+  let calls = 0;
+  const sendPush = createSender(database, {
+    sendNotification: async () => { calls++; database.exec('DROP TABLE subs'); },
+  });
+  const result = await sendPush('customer-1', { title: 'Test', text: 'Synthetic details' });
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.web.sent, 1);
+  assert.equal(result.web.failed, 1);
+  assert.equal(result.web.errors[0].code, 'WEB_PUSH_LOOKUP_FAILED');
+});

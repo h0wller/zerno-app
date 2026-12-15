@@ -261,3 +261,73 @@ test('FCM distinguishes missing configuration from an empty token set', async ()
   assert.equal(noTokens.reason, 'no_token');
   database.close();
 });
+
+test('guarded FCM delivery stops before the next token after authorization is revoked', async t => {
+  const database = new Database(':memory:');
+  t.after(() => database.close());
+  database.exec("CREATE TABLE fcm(cid TEXT,token TEXT); INSERT INTO fcm VALUES('staff','first'),('staff','second')");
+  let permitted = true;
+  const calls = [];
+  const sendFcm = createFcmSender({
+    database, isReady: () => true,
+    getMessagingClient: () => ({ send: async message => { calls.push(message.token); permitted = false; } }),
+  });
+  const result = await sendFcm('staff', 'Test', 'Kitchen details', () => permitted);
+  assert.deepEqual(calls, ['first']);
+  assert.equal(result.attempted, 1);
+  assert.equal(result.sent, 1);
+});
+
+
+test('FCM skips a token rebound to another account during fan-out and still delivers to the remaining owner', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  database.exec("INSERT INTO customers(id,tg) VALUES('customer-2','70002')");
+  const tokens = ['device-a', 'device-b', 'device-c'];
+  for (const token of tokens) database.prepare('INSERT INTO fcm(cid,token) VALUES(?,?)').run('customer-1', token);
+  const calls = [];
+  let rebound;
+  const sendFcm = createFcmSender({
+    database, isReady: () => true,
+    getMessagingClient: () => ({
+      send: async ({ token }) => {
+        calls.push(token);
+        if (calls.length === 1) {
+          rebound = tokens.find(value => value !== token);
+          // Same ownership change as POST /api/push/fcm.
+          database.prepare("INSERT INTO fcm(cid,token) VALUES(?,?) ON CONFLICT(token) DO UPDATE SET cid=excluded.cid")
+            .run('customer-2', rebound);
+        }
+      },
+    }),
+  });
+  const result = await sendFcm('customer-1', 'Test', 'Synthetic kitchen details', () => true);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(new Set(calls), new Set(tokens.filter(token => token !== rebound)));
+  assert.equal(result.status, 'accepted');
+  assert.equal(result.attempted, 2);
+  assert.equal(result.sent, 2);
+  assert.equal(result.failed, 0);
+  assert.equal(database.prepare('SELECT cid FROM fcm WHERE token=?').get(rebound).cid, 'customer-2');
+  assert.doesNotMatch(JSON.stringify(result), /device-[abc]/);
+});
+
+
+test('FCM fails closed when the next token ownership cannot be checked', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  for (const token of ['first', 'second']) database.prepare('INSERT INTO fcm(cid,token) VALUES(?,?)').run('customer-1', token);
+  let calls = 0;
+  const sendFcm = createFcmSender({
+    database, isReady: () => true,
+    getMessagingClient: () => ({
+      send: async () => { calls++; database.exec('DROP TABLE fcm'); },
+    }),
+  });
+  const result = await sendFcm('customer-1', 'Test', 'Synthetic details');
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.sent, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.errors[0].code, 'FCM_TOKEN_LOOKUP_FAILED');
+});

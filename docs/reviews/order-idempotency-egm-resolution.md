@@ -17,7 +17,7 @@
 - A partial unique index enforces `(cid, client_order_id)` for non-null keys.
 - The handler checks for a replay before mutable menu, promo, and slot validation, then repeats the lookup inside a SQLite `BEGIN IMMEDIATE` transaction.
 - Promo validation and consumption, promo usage counter updates, order-number allocation, and order insertion commit or roll back together.
-- Notifications and the order event log are invoked only after the transaction reports a newly created order. Replays do not invoke them again.
+- Notification events and the order event log are committed in the creation transaction, once per new order. Replays do not enqueue them again.
 
 ## Client retry lifecycle
 
@@ -36,6 +36,6 @@
 - **Complexity / maintenance:** one additive migration, one partial unique index, one transaction boundary, and one client-side pending-key lifecycle.
 - **Compatibility:** missing keys preserve legacy behavior; the client field remains additive.
 - **Observability:** changed-payload conflicts have a stable error code; the order is returned to the authenticated owner for recovery.
-- **Failure boundary:** notifications are post-commit and invoked only for the first successful create. This prevents duplicate invocation on retries, but is not a transactional outbox: a process crash after commit and before notification can still lose a notification. Exactly-once external delivery is not claimed.
+- **Failure boundary:** creation notification events are now persisted transactionally in order_creation_outbox. A crash before provider delivery no longer loses the queued event; retry is bounded, terminal orders are skipped, and acceptance before persistence can still cause duplicate external delivery. Exactly-once external delivery is not claimed.
 
 Independent Goldfish review was not available in this execution environment; this is a same-context review ledger, not an independent reviewer verdict.

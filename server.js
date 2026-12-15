@@ -30,7 +30,7 @@ import { tgEnsureWebhook, TG_BOT_USERNAME } from './server/services/telegram.js'
 import { authRouter } from './server/routes/auth.js';
 import { staffRouter } from './server/routes/staff.js';
 import { promosRouter } from './server/routes/promos.js';
-import ordersRouter, { buildOrderStatusNotification } from './server/routes/orders.js';
+import ordersRouter, { buildOrderStatusNotification, buildOrderCreationNotification } from './server/routes/orders.js';
 import chatRouter from './server/routes/chat.js';
 import { createTgRouter } from './server/routes/tg.js';
 import pushRouter from './server/routes/push.js';
@@ -39,6 +39,7 @@ import reviewsRouter from './server/routes/reviews.js';
 import vitalsRouter from './server/routes/vitals.js';
 import { startOrderReviewOutbox, stopOrderReviewOutbox } from './server/services/order-review-outbox.js';
 import { startOrderStatusOutbox, stopOrderStatusOutbox } from './server/services/order-status-outbox.js';
+import { startOrderCreationOutbox, stopOrderCreationOutbox } from './server/services/order-creation-outbox.js';
 import { sendBoundedOrderPush } from './server/services/bounded-order-push.js';
 import { item, getMeta, touch } from './server/domain/helpers.js';
 import { runAdminOperation } from './server/domain/admin-operations.js';
@@ -488,6 +489,7 @@ const server = app.listen(PORT, HOST, async () => {
     startupState = 'ready';
     startOrderReviewOutbox();
     startOrderStatusOutbox({ database: db, send: sendBoundedOrderPush, render: buildOrderStatusNotification });
+    startOrderCreationOutbox({ database: db, send: sendBoundedOrderPush, render: buildOrderCreationNotification });
   } catch (err) {
     startupState = 'failed';
     console.error('[startup] API readiness blocked by migration failure');
@@ -496,6 +498,7 @@ const server = app.listen(PORT, HOST, async () => {
 });
 
 process.on('SIGTERM', () => {
+  stopOrderCreationOutbox();
   stopOrderStatusOutbox();
   stopOrderReviewOutbox();
   stopWebVitalsMaintenance();

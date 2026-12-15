@@ -806,3 +806,38 @@ test('admin retries create one menu item and schedule one weekly broadcast, not 
   assert.equal((await request('/delivery/info')).json.pizzaMonth, null);
   db.prepare("DELETE FROM meta WHERE key IN ('week_promo','pizza_month')").run();
 });
+
+test('order creation and recipient outbox commit atomically, including promo and idempotent retry', async () => {
+  const token = await register('Outbox Guest', '+7 900 200-00-91');
+  const customerId = customerIdForToken(token);
+  const body = orderBody('ord_creation_outbox_091', 1, 'RETRY10');
+  db.exec(`
+    CREATE TRIGGER fail_creation_notification_enqueue
+    BEFORE INSERT ON order_creation_outbox
+    WHEN NEW.kind='customer'
+    BEGIN
+      SELECT RAISE(ABORT, 'forced creation notification failure');
+    END;
+  `);
+  try {
+    const result = await request('/orders', { method: 'POST', token, body });
+    assert.equal(result.status, 500);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM order_creation_outbox').get().n, 0);
+    assert.equal(db.prepare("SELECT uses FROM promos WHERE code='RETRY10'").get().uses, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM promo_use WHERE promo='idempotency-promo'").get().n, 0);
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key='order_no'").get().value, '40');
+  } finally {
+    db.exec('DROP TRIGGER fail_creation_notification_enqueue');
+  }
+  const created = await request('/orders', { method: 'POST', token, body });
+  assert.equal(created.status, 200, JSON.stringify(created.json));
+  const events = () => db.prepare('SELECT id,customer_id,kind FROM order_creation_outbox WHERE order_id=? ORDER BY id').all(created.json.order.id);
+  const before = events();
+  assert.equal(before.filter(row => row.kind === 'customer' && row.customer_id === customerId).length, 1);
+  const replay = await request('/orders', { method: 'POST', token, body });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.json.order.id, created.json.order.id);
+  assert.deepEqual(events(), before);
+  assert.equal(db.prepare("SELECT uses FROM promos WHERE code='RETRY10'").get().uses, 1);
+});
