@@ -173,3 +173,30 @@ test('isolated production sender opens the same DB and honors disabled notificat
     db.prepare('DELETE FROM customers WHERE id=?').run(id);
   }
 });
+
+test('a delayed receipt for an already accepted order does not claim that confirmation is pending', () => {
+  const receipt = buildOrderCustomerText({ ...hostileOrder, is_preorder: 0, slot: 'asap', status: 'accept' });
+  assert.match(receipt, /Заказ #73 оформлен/);
+  assert.match(receipt, /Актуальный статус/);
+  assert.doesNotMatch(receipt, /ожидает подтверждения|Время уточним после подтверждения/);
+});
+
+test('isolated production sender rejects a revoked kitchen recipient before provider delivery', { timeout: 15_000 }, async () => {
+  const buyer = 'creation-guard-buyer';
+  const staff = 'creation-guard-staff';
+  const orderId = 'creation-guard-order';
+  const insert = db.prepare('INSERT INTO customers(id,name,phone,created_at,role,notify_tg,notify_web) VALUES(?,?,?,?,?,0,0)');
+  insert.run(buyer, 'Buyer', '+7 900 000-00-04', new Date().toISOString(), 'guest');
+  insert.run(staff, 'Staff', '+7 900 000-00-05', new Date().toISOString(), 'guest');
+  db.prepare("INSERT INTO orders(id,no,cid,status) VALUES(?,?,?,'new')").run(orderId, 999, buyer);
+  try {
+    const result = await sendBoundedOrderPush(staff, { title: 'Test', text: 'No external send' }, null, {
+      orderId, buyerId: buyer, recipientId: staff, kind: 'staff', expectedStatus: 'new',
+    });
+    assert.equal(result.status, 'unavailable');
+    assert.equal(result.reason, 'recipient_or_order_changed');
+  } finally {
+    db.prepare('DELETE FROM orders WHERE id=?').run(orderId);
+    db.prepare('DELETE FROM customers WHERE id IN (?,?)').run(buyer, staff);
+  }
+});
