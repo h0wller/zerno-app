@@ -311,3 +311,23 @@ test('FCM skips a token rebound to another account during fan-out and still deli
   assert.equal(database.prepare('SELECT cid FROM fcm WHERE token=?').get(rebound).cid, 'customer-2');
   assert.doesNotMatch(JSON.stringify(result), /device-[abc]/);
 });
+
+
+test('FCM fails closed when the next token ownership cannot be checked', async t => {
+  const database = setup();
+  t.after(() => database.close());
+  for (const token of ['first', 'second']) database.prepare('INSERT INTO fcm(cid,token) VALUES(?,?)').run('customer-1', token);
+  let calls = 0;
+  const sendFcm = createFcmSender({
+    database, isReady: () => true,
+    getMessagingClient: () => ({
+      send: async () => { calls++; database.exec('DROP TABLE fcm'); },
+    }),
+  });
+  const result = await sendFcm('customer-1', 'Test', 'Synthetic details');
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.sent, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.errors[0].code, 'FCM_TOKEN_LOOKUP_FAILED');
+});
