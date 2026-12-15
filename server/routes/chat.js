@@ -6,6 +6,7 @@ import { db } from '../db/connection.js';
 import { authUser, chatGuard } from '../middleware/auth.js';
 import { nowISO } from '../utils/id-time.js';
 import { sendPush } from '../services/push.js';
+import { validChatOperationId, beginChatMessageOperation, commitChatMessageOperation } from '../domain/chat-message-operations.js';
 import {
   shouldNotifyStaffForGuestMessage,
   staffRolesForChatContext,
@@ -376,8 +377,16 @@ chatRouter.post('/api/chat/send', (req, res) => {
     });
   }
 
+  const operationId = req.body.client_message_id;
+  if (!validChatOperationId(operationId)) return res.status(400).json({ error: 'Некорректный ключ сообщения' });
   if (!applyGuestWriteLimits(req, res, 'send', authorized, 10)) return;
   const accepted = db.transaction(() => {
+    const admission = admitAnonymousWrite(authorized,req,res,'send',10);
+    if (admission) return admission;
+    const actor = authorized.kind === 'anonymous' ? ['anonymous', authorized.tokenHash] : ['guest', authorized.ownerId];
+    const operation = beginChatMessageOperation(db, key, actor, operationId, [text, human, authorized.ctx]);
+    if (operation?.status) return operation;
+    if (operation?.replayed) return { ...operation, state: supportState(key), notify: false };
     const before = supportState(key);
     if (human && before !== 'waiting' && before !== 'human') {
       // Only new guest admissions consume capacity. Existing conversations are never
@@ -391,8 +400,6 @@ chatRouter.post('/api/chat/send', (req, res) => {
       `).get(authorized.ctx, MAX_ACTIVE_SUPPORT_THREADS_PER_BRAND - 1);
       if (full) return null;
     }
-    const admission = admitAnonymousWrite(authorized,req,res,'send',10);
-    if (admission) return admission;
     let messageText = text;
     if (human && before !== 'waiting' && before !== 'human') {
       const last = db.prepare(
@@ -432,7 +439,9 @@ chatRouter.post('/api/chat/send', (req, res) => {
         WHERE key=? AND (last_staff_notify_at=0 OR last_staff_notify_at<=?)
       `).run(now, key, now - STAFF_PUSH_COOLDOWN_MS).changes === 1;
     }
-    return { messageText, state, messageId: Number(inserted.lastInsertRowid), notify };
+    const messageId = Number(inserted.lastInsertRowid);
+    commitChatMessageOperation(db, operation, messageId);
+    return { messageText, state, messageId, notify };
   }).immediate();
   if (!accepted) {
     return res.status(503).json({
@@ -461,7 +470,7 @@ chatRouter.post('/api/chat/send', (req, res) => {
       Promise.resolve(sendPush(person.id, notification, kb)).catch(() => {});
     }
   }
-  res.json({ ok: true, state: accepted.state, messageId: accepted.messageId });
+  res.json({ ok: true, state: accepted.state, messageId: accepted.messageId, ...(accepted.replayed ? { replayed: true } : {}) });
 });
 
 chatRouter.post('/api/chat/botlog', (req, res) => {
@@ -626,12 +635,23 @@ chatRouter.post('/api/chat/reply', chatGuard, (req, res) => {
   const thread = getStaffThread(req, res, key);
   if (!thread) return;
 
-  const state = supportState(thread.key);
-  if (state === 'closed') return res.status(409).json({ error: 'Сначала переоткройте чат' });
-  if (state !== 'human') connectStaff(thread.key);
-  db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
-    .run(thread.key, 'staff', text, nowISO());
-  pruneThread(thread.key);
+  const operationId = req.body.client_message_id;
+  if (!validChatOperationId(operationId)) return res.status(400).json({ error: 'Некорректный ключ сообщения' });
+  const accepted = db.transaction(() => {
+    const operation = beginChatMessageOperation(db, thread.key, ['staff', req.user.id], operationId, [text]);
+    if (operation?.status || operation?.replayed) return operation;
+    const state = supportState(thread.key);
+    if (state === 'closed') return { status: 409, error: 'Сначала переоткройте чат' };
+    if (state !== 'human') connectStaff(thread.key);
+    const inserted = db.prepare('INSERT INTO chat(key,who,text,ts,read_g) VALUES(?,?,?,?,0)')
+      .run(thread.key, 'staff', text, nowISO());
+    pruneThread(thread.key);
+    const messageId = Number(inserted.lastInsertRowid);
+    commitChatMessageOperation(db, operation, messageId);
+    return { messageId };
+  }).immediate();
+  if (accepted.status) return respondWriteFailure(res, accepted);
+  if (accepted.replayed) return res.json({ ok: true, messageId: accepted.messageId, replayed: true });
 
   const customerKey = thread.key.match(/^(u[a-f0-9]{10}):[cd]$/);
   if (customerKey) {
@@ -640,7 +660,7 @@ chatRouter.post('/api/chat/reply', chatGuard, (req, res) => {
       { title: thread.ctx === 'delivery' ? '💬 Ответ поддержки «Пятница»' : '💬 Вам ответили из «…и кофе»', text: text.slice(0, 80) }
     )).catch(() => {});
   }
-  res.json({ ok: true });
+  res.json({ ok: true, ...(operationId !== undefined ? { messageId: accepted.messageId } : {}) });
 });
 
 chatRouter.post('/api/chat/close', chatGuard, (req, res) => {
