@@ -1512,7 +1512,7 @@ paths:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Непроверенный клиентский текст сохранён как guest_bot; метаданные треда созданы или обновлены; ok: true, messageId: целочисленный ID, при повторе replayed: true' }
         '202': { description: 'Новый анонимный чат в локальном режиме; localOnly=true, persisted=false; ответ не сохранён' }
-        '409': { description: 'Чат ожидает сотрудника, ведётся сотрудником, закрыт либо конфликт ключа сообщения (CHAT_MESSAGE_CONFLICT)' }
+        '409': { description: 'Чат ожидает сотрудника или ведётся сотрудником либо закрыт; также конфликт ключа сообщения (CHAT_MESSAGE_CONFLICT)' }
         '400':
           description: Некорректный ключ или текст
           content:
