@@ -411,8 +411,24 @@
             guestRetryIntents.set(fingerprint, intent);
           }
           if (Date.now() - intent.startedAt >= 24 * 60 * 60_000) {
-            window.toast('Срок безопасного повтора истёк. Проверьте историю перед новой отправкой.', '⚠️');
-            return;
+            if (intent.checkedScope !== attempt) {
+              // Force a new history read, not the cached historyLoaded result.
+              window.historyLoaded = false;
+              var refreshed = typeof window.loadHistory === 'function' && await window.loadHistory();
+              if (!isCurrent() || (inp && inp.value !== draft)) return;
+              if (!refreshed) {
+                window.toast('Не удалось обновить историю. Новая отправка пока недоступна.', '⚠️');
+                return;
+              }
+              intent.checkedScope = attempt;
+              window.toast('История обновлена. Проверьте сообщения и нажмите отправку ещё раз для новой операции.', 'ℹ️');
+              showHints();
+              return;
+            }
+            if (!window.confirm('Срок безопасного повтора истёк. Вы проверили историю? Отправить это как новое сообщение? Если прежняя отправка состоялась, появится ещё одно сообщение.')) return;
+            if (!isCurrent() || (inp && inp.value !== draft)) return;
+            intent = { startedAt: Date.now(), id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, '0'); }).join('') };
+            guestRetryIntents.set(fingerprint, intent);
           }
           result = await sendToChatApi(key, q, confirmedHumanCall, curCtx, intent.id);
           if (guestRetryIntents.get(fingerprint) === intent) guestRetryIntents.delete(fingerprint);
