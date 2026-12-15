@@ -15,6 +15,7 @@ initDatabase();
 const { escapeTelegramHtml } = await import('../../server/services/telegram.js');
 const { buildOrderStaffText, buildOrderCustomerText, buildOrderStatusNotification, buildStaffOrderKeyboard } = await import('../../server/routes/orders.js');
 const { sendPush } = await import('../../server/services/push.js');
+const { sendBoundedOrderPush } = await import('../../server/services/bounded-order-push.js');
 const { db } = await import('../../server/db/connection.js');
 
 const hostileOrder = {
@@ -143,6 +144,8 @@ test('completed order retains Telegram receipt and reorder link independently of
   const queued = buildOrderStatusNotification(order, 'queued', 'https://example.test');
   assert.notEqual(queued.notification.skipTelegram, true);
   assert.match(queued.notification.text, /Заказ #73 выполнен/);
+  assert.match(queued.notification.text, /Будем рады вашей оценке в Telegram/);
+  assert.doesNotMatch(queued.notification.text, /попросим|позже|затем/);
   assert.equal(queued.keyboard.inline_keyboard.length, 1);
   assert.equal(new URL(queued.keyboard.inline_keyboard[0][0].web_app.url).searchParams.get('reorder'), order.id);
   const skipped = buildOrderStatusNotification(order, 'skipped_unlinked', 'https://example.test');
@@ -154,4 +157,19 @@ test('completed order retains Telegram receipt and reorder link independently of
 test('staff order notification opens a role-aware staff route, not guest history', () => {
   const keyboard = buildStaffOrderKeyboard('https://example.test');
   assert.equal(new URL(keyboard.inline_keyboard[0][0].web_app.url).searchParams.get('tab'), 'staff_orders');
+});
+
+test('isolated production sender opens the same DB and honors disabled notification channels', { timeout: 15_000 }, async () => {
+  const id = 'bounded-push-disabled-test';
+  db.prepare('INSERT INTO customers(id,name,phone,created_at,role,tg,notify_tg,notify_web) VALUES(?,?,?,?,?,?,0,0)')
+    .run(id, 'Disabled channels', '+7 900 000-00-03', new Date().toISOString(), 'guest', '777000333');
+  try {
+    const result = await sendBoundedOrderPush(id, { title: 'Test', text: 'No external send' });
+    assert.equal(result.status, 'unavailable');
+    assert.equal(result.telegram?.reason, 'disabled');
+    assert.equal(result.web?.reason, 'disabled');
+    assert.equal(result.fcm?.reason, 'disabled');
+  } finally {
+    db.prepare('DELETE FROM customers WHERE id=?').run(id);
+  }
 });
