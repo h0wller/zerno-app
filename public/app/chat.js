@@ -9,6 +9,7 @@ var scKey = null, scClosedView = false;
 var staffChatOpener = null;
 var scDialogRevision = 0, scLoadedKey = null, scLoadedSession = null;
 var scActionPending = false, scRefreshPending = null;
+var scRetryIntent = null;
 var scThreadClosed = false;
 
 (function () {
@@ -471,18 +472,24 @@ function openStaffChatThread(key) {
     const t = draft.trim();
     if (!t || scThreadClosed || !canActOnScDialog()) return;
     const key = scKey, revision = scDialogRevision, session = currentScSession();
+    if (!scRetryIntent || scRetryIntent.key !== key || scRetryIntent.session !== session || scRetryIntent.text !== t) {
+      scRetryIntent = { key, session, text: t, id: Array.from(window.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') };
+    }
+    const intent = scRetryIntent;
     scActionPending = true;
     setScActionsEnabled(false);
     try {
-      await api("/chat/reply", {
+      const result = await api("/chat/reply", {
         method: "POST",
-        body: { key, text: t },
+        body: { key, text: t, client_message_id: intent.id },
       });
+      if (result?.ok !== true) throw new Error('Ответ не подтверждён');
+      if (scRetryIntent === intent) scRetryIntent = null;
       if (!isCurrentScDialog(key, revision, session)) return;
       if (input.value === draft) input.value = "";
       openScDialog();
     } catch (e) {
-      if (isCurrentScDialog(key, revision, session)) toast(e.message, "⚠️");
+      if (isCurrentScDialog(key, revision, session)) toast(e.message + ' · повтор той же отправки безопасен в текущем сеансе', "⚠️");
     } finally {
       if (isCurrentScDialog(key, revision, session)) {
         scActionPending = false;
