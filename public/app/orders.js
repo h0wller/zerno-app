@@ -404,7 +404,7 @@ function orderCard(o, includeDate = false) {
   var createdAt = new Date(o.created);
   var createdLabel = includeDate
     ? createdAt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Kaliningrad' }) + ' · ' + createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kaliningrad' })
-    : createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    : createdAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kaliningrad' });
   const progress = isTerminal || includeDate ? '' : orderStatusProgress(o);
 
   return '<div class="orderCard' + (isFresh ? ' is-new-arrival' : '') + '" data-oid="' + o.id + '" data-new-arrival="' + (isFresh ? 'true' : 'false') + '" data-reminder-level="' + reminderLevel + '">' +
@@ -417,6 +417,7 @@ function orderCard(o, includeDate = false) {
     (urgencyText ? '<div class="ocUrgency">' + esc(urgencyText) + '</div>' : '') +
     '<div class="ocWho">' + esc(o.name) + ' · ' + esc(o.phone) + '</div>' +
     '<div class="ocAddr">' + addrString + '<br>' + slotDisplay + ' · 💳 ' + (o.pay === 'cash' ? 'наличные' : 'карта при получении') + '</div>' +
+    (o.eta ? '<div class="ocAddr">Задержка: ' + esc(o.eta) + '</div>' : '') +
     '<div class="ocItems">' + items + (gifts ? '<br>' + gifts : '') + '</div>' +
     '<div class="ocTotal">Итого: <b>' + fmt(o.total) + '</b>' +
       (o.discount ? ' · ' + esc(o.discount_label || 'скидка') + ' −' + fmt(o.discount) : '') +
@@ -744,7 +745,7 @@ document.addEventListener('click', async function (e) {
     if (id !== null) await api('/orders/' + encodeURIComponent(id) + '/delay', { method: 'POST', body: { min: min, comment: comment } });
     else {
       const r = await api('/orders/delay-all', { method: 'POST', body: { min: min, comment: comment } });
-      if (action.session === queueSession()) toast('Уведомлено заказов: ' + r.count, '⏰');
+      if (action.session === queueSession()) toast('Задержка обновлена у заказов: ' + r.count, '⏰');
     }
   } catch (err) {
     if (action.session === queueSession()) toast(err.message + ' · проверьте время заказа перед повторной задержкой', '⚠️');
