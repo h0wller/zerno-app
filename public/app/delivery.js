@@ -105,7 +105,11 @@ async function fetchDeliveryInfo() {
 }
 
 var deliveryInfoRequest = null;
-window.refreshDeliveryInfo = function () {
+window.refreshDeliveryInfo = function (afterWrite = false) {
+  // A read started before the admin save cannot confirm the new offer.
+  if (afterWrite && deliveryInfoRequest) {
+    return deliveryInfoRequest.catch(function () {}).then(function () { return window.refreshDeliveryInfo(); });
+  }
   if (!deliveryInfoRequest) {
     deliveryInfoRequest = fetchDeliveryInfo()
       .then(function (info) {

@@ -191,7 +191,7 @@
         var s = [];
         if (d.weekPromo) s.push(d.weekPromo.text);
         if (d.pizzaMonth)
-          s.push("2 пиццы 35 см → «" + d.pizzaMonth.name + "» в подарок");
+          s.push("При заказе двух пицц по 35 см — «" + d.pizzaMonth.name + "» 30 см в подарок");
         return s.length
           ? "Сейчас у нас: " + s.join("; ")
           : "Акции обновляются по пятницам — следите за баннером 🍕";

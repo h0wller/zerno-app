@@ -691,7 +691,7 @@ window.loadPending = async function () {
   try {
     var r = await api('/staff/pending');
     var html = r.pending.length ? r.pending.map(function (p) {
-      return '<div class="hmini"><b>' + esc(p.name) + '</b> · ' + esc(p.phone) + ' · код: <b style="font-size:15px">' + p.actcode + '</b> <button class="btn fire" data-actg="' + p.id + '" style="margin-left:6px;padding:4px 10px;font-size:11px">Активировать</button></div>';
+      return '<div class="hmini"><b>' + esc(p.name) + '</b> · ' + esc(p.phone) + ' · код для гостя (8 цифр): <b style="font-size:15px">' + p.actcode + '</b> <button class="btn fire" data-actg="' + p.id + '" style="margin-left:6px;padding:4px 10px;font-size:11px">Активировать</button></div>';
     }).join('') : '<div class="hmini">Все гости активированы ✅</div>';
     var a = document.getElementById('pendingBox'); if (a) a.innerHTML = html;
     var b = document.getElementById('pendingBoxD'); if (b) b.innerHTML = html;

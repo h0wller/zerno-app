@@ -342,6 +342,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   if (!raw.length) return res.status(400).json({ error: 'Корзина пуста' });
 
   const items = [];
+  let largePizzas = 0;
   let sum = 0;
 
   for (const li of raw) {
@@ -378,6 +379,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       }
     }
 
+    if (m.cat === 'pizza' && oi >= 0 && Number(opts[oi].sz) === 35) largePizzas += qty;
     items.push({
       id: m.id,
       name: m.name,
@@ -432,7 +434,7 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   const wp = weekPromo();
   if (wp && wp.gift) { const q = wp.threshold > 0 ? Math.floor(sum / wp.threshold) : 1; if (q > 0) gifts.push({ name: wp.gift, qty: q }); }
   const pm = pizzaMonth();
-  if (pm) { const big = items.reduce((a, i) => a + (i.sz === 35 ? i.qty : 0), 0); if (big >= 2) gifts.push({ name: pm.name + ' — подарок', qty: 1 }); }
+  if (pm && largePizzas >= 2) gifts.push({ name: pm.name + ' 30 см — подарок', qty: 1 });
 
   const pc = String(b.promo || '').trim().toUpperCase();
   const registrationFreeDeliveryCode = findFreeDeliveryCode(req.user.id);

@@ -112,14 +112,14 @@ before(async () => {
     JSON.stringify([{ l: '30 см', p: 800, sz: 30 }, { l: '35 см', p: 1000, sz: 35 }]),
     1,
   );
-  db.prepare("INSERT INTO meta(key,value) VALUES('week_promo',?)")
+  db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('week_promo',?)")
     .run(JSON.stringify({
       text: 'Тестовая неделя',
       threshold: 1000,
       gift: 'Подарок недели',
       until: '2099-11-03T23:59:00.000Z',
     }));
-  db.prepare("INSERT INTO meta(key,value) VALUES('pizza_month',?)")
+  db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('pizza_month',?)")
     .run(JSON.stringify({ on: true, name: 'Пицца месяца' }));
   const now = new Date().toISOString();
   db.prepare(`INSERT INTO promos(id,code,kind,value,active,expires,maxuses,uses,created,scope)
@@ -224,7 +224,7 @@ test('preorder slot does not activate lunch pricing outside the checkout lunch w
   assert.equal(guestLunch.json.order.discount_label, '');
   assert.deepEqual(guestLunch.json.order.gifts, [
     { name: 'Подарок недели', qty: 2 },
-    { name: 'Пицца месяца — подарок', qty: 1 },
+    { name: 'Пицца месяца 30 см — подарок', qty: 1 },
   ]);
   assert.equal(guestLunch.json.order.total, 2200);
 
@@ -239,7 +239,7 @@ test('preorder slot does not activate lunch pricing outside the checkout lunch w
   assert.equal(staffLunch.json.order.discount_label, '10% для своих');
   assert.deepEqual(staffLunch.json.order.gifts, [
     { name: 'Подарок недели', qty: 2 },
-    { name: 'Пицца месяца — подарок', qty: 1 },
+    { name: 'Пицца месяца 30 см — подарок', qty: 1 },
   ]);
   assert.equal(staffLunch.json.order.total, 2000);
 
@@ -283,6 +283,7 @@ test('preorder slot does not activate lunch pricing outside the checkout lunch w
   assert.equal(singleItemOrder.json.order.items.length, 1);
   assert.equal(singleItemOrder.json.order.items[0].qty, 1);
   assert.equal(singleItemOrder.json.order.total, 1200);
+  assert.deepEqual(singleItemOrder.json.order.gifts, [{ name: 'Подарок недели', qty: 1 }]);
 
   const mine = await request('/orders/mine', { token: staffToken });
   const saved = (mine.json.orders || []).find((order) => order.id === staffLunch.json.order.id);

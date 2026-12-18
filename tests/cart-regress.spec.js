@@ -114,7 +114,12 @@ test('delivery schedule and promo ticker hydrate before the cart is opened', asy
 
   await expect.poll(() => page.evaluate(() => !!window.deliveryInfo)).toBe(true);
   await expect(page.locator('#tickerTrack')).toContainText(info.weekPromo.text);
-  await expect(page.locator('#tickerTrack')).toContainText(info.pizzaMonth.name);
+  await expect(page.locator('#tickerTrack')).toContainText('«Тестовая пицца» 30 см в подарок');
+  info.pizzaMonth = null;
+  info.weekPromo = null;
+  await page.evaluate(() => window.refreshDeliveryInfo());
+  await expect(page.locator('#tickerTrack')).not.toContainText('в подарок');
+  await expect(page.locator('#tickerTrack')).toContainText('Пятница');
   await expect(page.locator('#cartPanel')).not.toHaveClass(/open/);
 });
 
@@ -147,7 +152,7 @@ test('корзина: 1 клик = +1, подарок 2×35, пустая = 0 �
 
   await page.waitForFunction(() => window.deliveryInfo, null, { timeout: 10000 });
   const pm = await page.evaluate(() => (window.deliveryInfo && window.deliveryInfo.pizzaMonth && window.deliveryInfo.pizzaMonth.name) || '');
-  if (pm) await expect(page.locator('#cartGifts')).toContainText('подарок', { timeout: 5000 });
+  if (pm) await expect(page.locator('#cartGifts')).toContainText(pm + ' 30 см — подарок', { timeout: 5000 });
   else await expect(page.locator('#cartGifts')).toHaveText('', { timeout: 5000 });
 
   /* Ф5.23: снятие количества карточным «−» за один тап */
@@ -1101,3 +1106,46 @@ for (const dismissal of ['backdrop', 'Escape']) {
     await expect(page.locator('#cartFab')).toBeVisible();
   });
 }
+
+test('delivery admin edits the ticker and disables the pizza without a reload', async ({ page }) => {
+  test.skip(!!process.env.TEST_URL, 'Isolated test session only');
+  const response = await page.request.post('/__test/staff-session', { data: { role: 'admin' } });
+  expect(response.ok()).toBeTruthy();
+  await page.addInitScript(token => {
+    localStorage.setItem('zt_user', token);
+    localStorage.setItem('zt_onb', '1');
+    localStorage.setItem('zt_inst_hide', '1');
+    sessionStorage.setItem('splashDone', '1');
+  }, (await response.json()).token);
+  const config = { weekPromo: null, pizzaMonth: { name: 'Новогодняя', on: true } };
+  await page.route('**/api/admin/weekpromo', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: config });
+    const data = route.request().postDataJSON();
+    if ('pmOn' in data) config.pizzaMonth = { name: data.pmName, on: data.pmOn };
+    else config.weekPromo = { text: data.text };
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/delivery/info', route => route.fulfill({ json: {
+    today: { open: 11, close: 22 }, days: [], zones: [],
+    weekPromo: config.weekPromo, pizzaMonth: config.pizzaMonth.on ? config.pizzaMonth : null
+  } }));
+  await page.goto('/?brand=delivery');
+  const ticker = page.locator('#tickerTrack');
+  await expect(ticker).toContainText('«Новогодняя» 30 см в подарок');
+  await page.waitForFunction(() => document.documentElement.dataset.staffRole === 'admin');
+  await page.evaluate(() => window.setMode('admin'));
+  await page.locator('#promoToggle').click();
+  await expect(page.locator('#pmSave')).toBeEnabled();
+  await page.locator('#pmName').fill('Зимняя');
+  await expect(page.locator('#pmPreview')).toContainText('«Зимняя» 30 см');
+  await expect(ticker).toContainText('Новогодняя');
+  await page.locator('#pmSave').click();
+  await expect(ticker).toContainText('«Зимняя» 30 см');
+  await page.locator('#pmOn').uncheck();
+  await page.locator('#pmSave').click();
+  await expect(ticker).not.toContainText('в подарок');
+  await page.locator('#wpText').fill('Сегодня <b>до 22</b>');
+  await page.locator('#wpSave').click();
+  await expect(ticker).toContainText('Сегодня <b>до 22</b>');
+  await expect(ticker.locator('b')).toHaveCount(0);
+});

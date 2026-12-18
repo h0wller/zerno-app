@@ -211,10 +211,21 @@
         try { return window.adminIntent.read('week-promo'); }
         catch (error) { toast(error.message, '⚠️'); return null; }
       }
+      function previewPizza() {
+        const name = $('#pmName').value.trim();
+        $('#pmPreview').textContent = !$('#pmOn').checked ? 'Акция выключена' :
+          name ? '🍕 При заказе двух пицц по 35 см — «' + name + '» 30 см в подарок' : 'Укажите название пиццы';
+      }
+      $('#pmName').oninput = previewPizza;
+      $('#pmOn').onchange = previewPizza;
       function syncWeekControls() {
         const disabled = !weekReady || weekSaving || window.me?.role !== 'admin';
         const pending = weekIntent();
         const monthly = pending && Object.hasOwn(pending.payload, 'pmName');
+        for (const id of ['wpText', 'wpThreshold', 'wpGift', 'wpUntil', 'wpPush', 'pmName', 'pmOn']) {
+          $('#' + id).disabled = disabled || !!pending;
+        }
+        $('#pmPreview').hidden = !weekReady;
         $("#wpSave").disabled = disabled || !!monthly;
         $("#pmSave").disabled = disabled || (!!pending && !monthly);
         $("#wpSave").textContent = pending && !monthly ? 'Повторить сохранение акции' : 'Сохранить акцию';
@@ -249,6 +260,7 @@
             ? [until.getFullYear(), String(until.getMonth()+1).padStart(2,'0'), String(until.getDate()).padStart(2,'0')].join('-') : "";
           $("#pmName").value = month.name || "";
           $("#pmOn").checked = !!month.on;
+          previewPizza();
           $("#wpPush").checked = !!(pending && Object.hasOwn(pending, 'text') && pending.push);
           weekReady = true;
           if (pending) {
@@ -266,6 +278,11 @@
         if (!weekReady || weekSaving || window.me?.role !== 'admin' || $(pizzaMonth ? '#pmSave' : '#wpSave').disabled) return;
         const revision = weekRevision, session = promoSession();
         const isCurrent = () => revision === weekRevision && session === promoSession();
+        if (pizzaMonth && $('#pmOn').checked && !$('#pmName').value.trim()) {
+          setWeekStatus('Укажите название подарочной пиццы', true);
+          $('#pmName').focus();
+          return;
+        }
         weekSaving = true;
         weekSavingTarget = pizzaMonth;
         let confirmed = false, replayed = false;
@@ -293,7 +310,9 @@
           } else {
             setWeekStatus(weekSuccessText(pizzaMonth), pizzaMonth);
           }
-          loadDelivery();
+          window.refreshDeliveryInfo?.(true).catch(() => {
+            if (isCurrent()) setWeekStatus('Сохранено. Не удалось обновить строку, перезагрузите страницу.', pizzaMonth);
+          });
         } catch (e) {
           if (isCurrent()) {
             weekReady = false;
@@ -330,6 +349,7 @@ window.ztBus?.on('auth:user-changed', () => {
   })) $('#' + id).value = value;
   $('#wpPush').checked = false;
   $('#pmOn').checked = false;
+  $('#pmPreview').textContent = '';
   document.querySelectorAll('[data-bz]').forEach(el => { el.value = '0'; });
   document.querySelectorAll('[data-bzf]').forEach(el => { el.checked = false; });
   guestPromo = null;
