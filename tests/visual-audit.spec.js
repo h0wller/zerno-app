@@ -757,7 +757,7 @@ for (const brand of ['coffee', 'delivery']) {
         await expect(save).toBeDisabled();
         releaseRetry();
         await expect(save).toBeEnabled();
-        await expect(save).toHaveText('Сохранить акцию');
+        await expect(save).toHaveText('Сохранить объявление');
         await expect(status).toHaveText('Операция подтверждена. Показаны актуальные настройки.');
         await expect(page.locator('#toasts')).not.toContainText('Результат не подтверждён');
         await expect(modal.locator('#pmSave')).toBeEnabled();
@@ -828,7 +828,7 @@ test('visual audit: delivery search states for admin at 390x844', async ({ page 
       weekPromo: {
         text: 'Каждые 2000 ₽ в чеке — подарок',
         threshold: 2000,
-        gift: 'Пиво 0.5',
+        gift: 'Сырный соус',
         until: null
       },
       pizzaMonth: { name: 'Грибная' }
@@ -844,7 +844,7 @@ test('visual audit: delivery search states for admin at 390x844', async ({ page 
       weekPromo: {
         text: 'Каждые 2000 ₽ в чеке — подарок',
         threshold: 2000,
-        gift: 'Пиво 0.5',
+        gift: 'Сырный соус',
         until: null
       },
       pizzaMonth: { name: 'Грибная', on: true }

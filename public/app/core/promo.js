@@ -205,20 +205,118 @@
         }
       }
       function weekSuccessText(pizzaMonth) {
-        return pizzaMonth ? 'Пицца месяца сохранена' : 'Пятничный подарок сохранён';
+        return pizzaMonth ? 'Настройки подарка сохранены' : 'Объявление сохранено';
       }
       function weekIntent() {
         try { return window.adminIntent.read('week-promo'); }
         catch (error) { toast(error.message, '⚠️'); return null; }
       }
+      let publishedPizza = null, publishedNotice = null, showPublished = false;
+      function pizzaDraft() {
+        return { name: $('#pmName').value.trim(), on: !!$('#pmOn').checked };
+      }
+      const thresholdInput = $('#wpThreshold');
+      function noticeDraft() {
+        const date = $('#wpUntil').value;
+        return {
+          text: $('#wpText').value.trim(), gift: $('#wpGift').value.trim(),
+          threshold: Number(thresholdInput.value) || 0,
+          until: date ? new Date(date + 'T23:59:59').toISOString() : null,
+        };
+      }
+      function noticeDate(until) {
+        const d = new Date(until);
+        return until && !Number.isNaN(d.getTime())
+          ? [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-') : '';
+      }
+      function fillNotice(w, push = false) {
+        $('#wpText').value = w.text || '';
+        $('#wpGift').value = w.gift || '';
+        thresholdInput.value = w.threshold || 0;
+        $('#wpUntil').value = noticeDate(w.until);
+        $('#wpPush').checked = push;
+        $('#wpOptions').open = !!(w.gift || w.until || w.threshold);
+      }
+      function fillPizza(m) {
+        $('#pmName').value = m.name || '';
+        $('#pmOn').checked = !!m.on;
+      }
+      function activeNotice(w) {
+        return !!w.text && (!w.until || new Date(w.until).getTime() >= Date.now());
+      }
+      function offerState(id, label, active) {
+        const node = $(id);
+        node.textContent = label;
+        node.dataset.live = active ? 'yes' : 'no';
+      }
+      function previewOffers() {
+        if (!weekReady) {
+          $('#pmPreview').textContent = '';
+          $('#previewLabel').textContent = 'Бегущая строка';
+          for (const id of ['#pmState','#wpState','#pmUndo','#wpUndo','#wpClear','#previewSwitch']) $(id).hidden = true;
+          return;
+        }
+        const pizza = pizzaDraft(), notice = noticeDraft();
+        const pizzaChanged = pizza.name !== publishedPizza.name || pizza.on !== publishedPizza.on;
+        const noticeChanged = notice.text !== publishedNotice.text || notice.gift !== publishedNotice.gift ||
+          notice.threshold !== publishedNotice.threshold || noticeDate(notice.until) !== noticeDate(publishedNotice.until);
+        const changed = pizzaChanged || noticeChanged;
+        if (!changed) showPublished = false;
+        const locked = weekSaving || !!weekIntent();
+        $('#pmState').hidden = $('#wpState').hidden = false;
+        const pizzaLive = publishedPizza.on && !!publishedPizza.name;
+        const noticeLive = activeNotice(publishedNotice);
+        offerState('#pmState', pizzaChanged ? 'Изменено' : pizzaLive ? 'Активна' : 'Выключена', !pizzaChanged && pizzaLive);
+        offerState('#wpState', noticeChanged ? 'Изменено' : noticeLive ? 'В эфире' : publishedNotice.text ? 'Истекло' : 'Скрыто', !noticeChanged && noticeLive);
+        $('#pmUndo').hidden = locked || !pizzaChanged;
+        $('#wpClear').hidden = locked || !notice.text;
+        $('#wpPush').disabled = locked || !activeNotice(notice);
+        if (!locked && !activeNotice(notice)) $('#wpPush').checked = false;
+        $('#wpUndo').hidden = locked || !(noticeChanged || $('#wpPush').checked);
+        $('#previewSwitch').hidden = !changed;
+        $('#previewSwitch').textContent = showPublished ? 'Черновик' : 'На сайте';
+        $('#previewLabel').textContent = changed && !showPublished ? 'Черновик строки' : 'Сейчас в строке';
+        const m = showPublished ? publishedPizza : pizza;
+        const w = showPublished || !noticeChanged ? publishedNotice : notice;
+        renderOfferText(m, w);
+      }
+      function renderOfferText(m, w) {
+        const messages = [];
+        if (activeNotice(w)) messages.push('🎁 ' + w.text);
+        if (m.on && m.name) messages.push('🍕 При заказе двух пицц по 35 см — «' + m.name + '» 30 см в подарок');
+        $('#pmPreview').textContent = messages.join('  •  ') || 'В строке только информация о доставке';
+      }
+      function edited(monthly) {
+        if (!weekReady || weekSaving || weekIntent()) return;
+        showPublished = false;
+        const status = $(monthly ? '#pmStatus' : '#wpStatus');
+        status.textContent = '';
+        status.hidden = true;
+        previewOffers();
+      }
+      $('#previewSwitch').onclick = () => { showPublished = !showPublished; previewOffers(); };
+      $('#pmName').oninput = $('#pmOn').onchange = () => edited(true);
+      for (const id of ['#wpText','#wpGift','#wpThreshold','#wpUntil','#wpPush']) $(id).oninput = () => edited(false);
+      $('#pmUndo').onclick = () => { fillPizza(publishedPizza); edited(true); $('#pmName').focus(); };
+      $('#wpUndo').onclick = () => { fillNotice(publishedNotice); edited(false); $('#wpText').focus(); };
+      $('#wpClear').onclick = () => {
+        fillNotice({});
+        edited(false);
+        $('#wpText').focus();
+        setWeekStatus('Сохраните, чтобы убрать объявление и связанный подарок.', false);
+      };
       function syncWeekControls() {
         const disabled = !weekReady || weekSaving || window.me?.role !== 'admin';
         const pending = weekIntent();
         const monthly = pending && Object.hasOwn(pending.payload, 'pmName');
+        for (const id of ['wpText', 'wpThreshold', 'wpGift', 'wpUntil', 'wpPush', 'pmName', 'pmOn']) {
+          $('#' + id).disabled = disabled || !!pending;
+        }
+        previewOffers();
         $("#wpSave").disabled = disabled || !!monthly;
         $("#pmSave").disabled = disabled || (!!pending && !monthly);
-        $("#wpSave").textContent = pending && !monthly ? 'Повторить сохранение акции' : 'Сохранить акцию';
-        $("#pmSave").textContent = monthly ? 'Повторить сохранение пиццы' : 'Сохранить пиццу месяца';
+        $("#wpSave").textContent = pending && !monthly ? 'Повторить сохранение акции' : 'Сохранить объявление';
+        $("#pmSave").textContent = monthly ? 'Повторить сохранение пиццы' : 'Сохранить подарок';
       }
       syncWeekControls();
       async function loadWeekPromo(confirmedTarget, replayed = false) {
@@ -241,15 +339,12 @@
           const pending = weekIntent()?.payload;
           const w = pending && Object.hasOwn(pending, 'text') ? pending : d.weekPromo || {};
           const month = pending && Object.hasOwn(pending, 'pmName') ? { name: pending.pmName, on: pending.pmOn } : d.pizzaMonth || {};
-          $("#wpText").value = w.text || "";
-          $("#wpThreshold").value = w.threshold || 0;
-          $("#wpGift").value = w.gift || "";
-          const until = w.until ? new Date(w.until) : null;
-          $("#wpUntil").value = until && !Number.isNaN(until.getTime())
-            ? [until.getFullYear(), String(until.getMonth()+1).padStart(2,'0'), String(until.getDate()).padStart(2,'0')].join('-') : "";
-          $("#pmName").value = month.name || "";
-          $("#pmOn").checked = !!month.on;
-          $("#wpPush").checked = !!(pending && Object.hasOwn(pending, 'text') && pending.push);
+          const current = d.weekPromo || {};
+          publishedPizza = { name: d.pizzaMonth?.name || '', on: !!d.pizzaMonth?.on };
+          publishedNotice = { text: current.text || '', gift: current.gift || '', threshold: Number(current.threshold) || 0, until: current.until || null };
+          showPublished = false;
+          fillNotice(w, !!(pending && Object.hasOwn(pending, 'text') && pending.push));
+          fillPizza(month);
           weekReady = true;
           if (pending) {
             setWeekStatus('Повторите исходную операцию без изменений.', Object.hasOwn(pending, 'pmName'));
@@ -266,6 +361,23 @@
         if (!weekReady || weekSaving || window.me?.role !== 'admin' || $(pizzaMonth ? '#pmSave' : '#wpSave').disabled) return;
         const revision = weekRevision, session = promoSession();
         const isCurrent = () => revision === weekRevision && session === promoSession();
+        if (pizzaMonth && $('#pmOn').checked && !$('#pmName').value.trim()) {
+          setWeekStatus('Укажите название подарочной пиццы', true);
+          $('#pmName').focus();
+          return;
+        }
+        if (!pizzaMonth && !weekIntent() && Number(thresholdInput.value) < 0) {
+          $('#wpOptions').open = true;
+          setWeekStatus('Порог не может быть отрицательным.', false);
+          thresholdInput.focus();
+          return;
+        }
+        if (!pizzaMonth && !weekIntent() && $('#wpText').value.trim() && !activeNotice(noticeDraft())) {
+          $('#wpOptions').open = true;
+          setWeekStatus('Выберите сегодняшнюю или более позднюю дату.', false);
+          $('#wpUntil').focus();
+          return;
+        }
         weekSaving = true;
         weekSavingTarget = pizzaMonth;
         let confirmed = false, replayed = false;
@@ -274,13 +386,7 @@
         try {
           const body = pizzaMonth ? {
             pmName: $("#pmName").value.trim(), pmOn: $("#pmOn").checked,
-          } : {
-            text: $("#wpText").value.trim(),
-            threshold: +$("#wpThreshold").value || 0,
-            gift: $("#wpGift").value.trim(),
-            until: $("#wpUntil").value ? new Date($("#wpUntil").value + "T23:59:59").toISOString() : null,
-            push: $("#wpPush").checked,
-          };
+          } : { ...noticeDraft(), push: $("#wpPush").checked };
           const result = await window.adminIntent.send('week-promo', '/admin/weekpromo', 'PUT', body);
           confirmed = true;
           replayed = result.replayed === true;
@@ -291,9 +397,14 @@
             weekReady = false;
             setWeekStatus('Обновляем настройки…', pizzaMonth);
           } else {
+            if (pizzaMonth) publishedPizza = { name: body.pmName, on: body.pmOn };
+            else publishedNotice = body;
+            showPublished = false;
             setWeekStatus(weekSuccessText(pizzaMonth), pizzaMonth);
           }
-          loadDelivery();
+          window.refreshDeliveryInfo?.(true).catch(() => {
+            if (isCurrent()) setWeekStatus('Сохранено. Не удалось обновить строку, перезагрузите страницу.', pizzaMonth);
+          });
         } catch (e) {
           if (isCurrent()) {
             weekReady = false;
@@ -330,6 +441,7 @@ window.ztBus?.on('auth:user-changed', () => {
   })) $('#' + id).value = value;
   $('#wpPush').checked = false;
   $('#pmOn').checked = false;
+  publishedPizza = publishedNotice = null;
   document.querySelectorAll('[data-bz]').forEach(el => { el.value = '0'; });
   document.querySelectorAll('[data-bzf]').forEach(el => { el.checked = false; });
   guestPromo = null;

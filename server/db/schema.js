@@ -145,6 +145,25 @@ CREATE TABLE IF NOT EXISTS fcm(
     END;
   `);
 
+  // Apply once across workers. Keep the prior configuration for rollback.
+  db.transaction(() => {
+    const key = 'new_year_pizza_2026';
+    const read = db.prepare('SELECT value FROM meta WHERE key=?');
+    if (read.get(key)) return;
+    const week = read.get('week_promo')?.value;
+    const previous = read.get('pizza_month')?.value;
+    const put = db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)');
+    put.run(key, JSON.stringify({ week, previous }));
+    if (week) {
+      let offer;
+      try { offer = JSON.parse(week); } catch { offer = null; }
+      if (/(?:^|[^а-яё])пив[оауы](?:$|[^а-яё])|🍺/iu.test([offer?.text, offer?.gift].join(' '))) {
+        db.prepare("DELETE FROM meta WHERE key='week_promo'").run();
+      }
+    }
+    put.run('pizza_month', JSON.stringify({ name: 'Новогодняя', on: true }));
+  }).immediate();
+
   const mcols = db.prepare('PRAGMA table_info(chat_meta)').all().map(c => c.name);
   if (mcols.length && !mcols.includes('staff_in')) db.exec('ALTER TABLE chat_meta ADD COLUMN staff_in INTEGER DEFAULT 0');
   if (mcols.length && !mcols.includes('ctx')) db.exec(`ALTER TABLE chat_meta ADD COLUMN ctx TEXT DEFAULT 'coffee'`);

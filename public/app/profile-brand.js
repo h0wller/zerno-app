@@ -241,10 +241,10 @@ window.renderVerifyNote=function(){
       '<details class="profile-activation-details"' + (activationDetailsWasOpen ? ' open' : '') + '>' +
         '<summary><span>Активировать через кассира</span><span class="profile-activation-chevron" aria-hidden="true">⌄</span></summary>' +
         '<div class="profile-activation-details-content">' +
-          '<p>Получите 8-значный код у кассира и введите его здесь.</p>' +
+          '<p>Введите 8-значный код от кассира. PIN из 4 цифр нужен только для входа.</p>' +
           '<div class="profile-activation-row">' +
             '<label class="profile-activation-label" for="actCode">Код кассира</label>' +
-            '<input id="actCode" inputmode="numeric" maxlength="8" placeholder="8 цифр" aria-label="Восьмизначный код кассира" autocomplete="one-time-code">' +
+            '<input id="actCode" pattern="[0-9]{8}" inputmode="numeric" maxlength="8" placeholder="8 цифр" aria-label="Восьмизначный код кассира" autocomplete="one-time-code">' +
             '<button class="btn fire" id="actBtn" type="button">Активировать</button>' +
           '</div>' +
         '</div>' +

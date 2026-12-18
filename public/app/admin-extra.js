@@ -295,7 +295,7 @@
       }
       if (pm && pm.name && String(pm.name).trim()) {
         promoItems.push(
-          '🍕 2 пиццы 35 см → «' + String(pm.name).trim() + '» в подарок'
+          '🍕 При заказе двух пицц по 35 см — «' + String(pm.name).trim() + '» 30 см в подарок'
         );
       }
       if (promoItems.length) {
@@ -324,7 +324,7 @@
     track.innerHTML = L.length
       ? '<div class="tickerGroup">' +
         L.map(function (x) {
-          return '<span class="ti">' + x + '</span>';
+          return '<span class="ti">' + esc(x) + '</span>';
         }).join('') +
         '</div>'
       : '';

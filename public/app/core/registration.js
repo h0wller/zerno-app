@@ -117,7 +117,7 @@ import { openTelegramLink } from './telegram-link.js';
 
     if (!customerIsVerified(customer)) {
       openProfileAfterAuth();
-      var pendingMessage = 'Профиль создан, но пока не активирован. В профиле нажмите «Подтвердить через Telegram» или введите код кассира.';
+      var pendingMessage = 'Профиль создан, но пока не активирован. В профиле нажмите «Подтвердить через Telegram» или введите 8-значный код кассира.';
       toast(pendingMessage, '🔒');
       return;
     }

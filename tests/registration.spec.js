@@ -761,9 +761,12 @@ test.describe('P0 cashier activation UI', () => {
       await expect(page.locator('#verifyNote .profile-activation-details summary')).toContainText('Активировать через кассира');
       await page.locator('#verifyNote .profile-activation-details summary').click();
       await expect(page.locator('#actCode')).toBeVisible();
+      await expect(page.locator('#actCode')).toHaveAttribute('maxlength', '8');
+      await expect(page.locator('#actCode')).toHaveAttribute('placeholder', '8 цифр');
+      await expect(page.locator('#verifyNote')).toContainText('8-значный код от кассира');
       if (scenario.brand === 'coffee') {
         const beforeInvalid = activationCalls;
-        await page.locator('#actCode').fill('12');
+        await page.locator('#actCode').fill('1234');
         await page.locator('#actBtn').click();
         await expect(page.locator('#toasts .toast').last()).toContainText('8-значный код');
         expect(activationCalls).toBe(beforeInvalid);

@@ -787,18 +787,15 @@ function clearPromo() {
     var gifts = [];
 
     /* Подарок от суммы (weekPromo) не показываем — см. updateDeliveryPromoBar. */
-    if (isLunchPromoActive()) {
-      el.innerHTML = "";
-      return;
-    }
     var pm2 = di && di.pizzaMonth;
     if (pm2 && pm2.name) {
       var big = list.reduce(function (a, c) {
-        return a + ((Number(c.sz) === 35) ? (Number(c.qty) || 1) : 0);
+        var product = window.DMENU?.find(function (item) { return item.id === c.id; });
+        return a + (product?.cat === "pizza" && Number(c.sz) === 35 ? Number(c.qty) || 0 : 0);
       }, 0);
-      if (big >= 2) gifts.push("🎁 " + pm2.name + " — подарок");
+      if (big >= 2) gifts.push("🎁 " + pm2.name + " 30 см — подарок");
     }
-    el.innerHTML = gifts.join("<br>");
+    el.textContent = gifts.join(", ");
   }
 
     /* ── Хелперы рендеринга модификаторов и карточек позиций ── */
