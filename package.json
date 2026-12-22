@@ -72,6 +72,7 @@
       "glob": "^14.0.2"
     },
     "braces": "^3.0.3",
-    "micromatch": "^4.0.8"
+    "micromatch": "^4.0.8",
+    "plist": "5.0.1"
   }
 }
