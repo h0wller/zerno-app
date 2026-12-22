@@ -104,4 +104,36 @@ test.describe('Оценочный калькулятор КБЖУ в увели�
     await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText(/^[0-9]+$/);
     await expect(nutrition).toContainText('на порцию (290 г)');
   });
+  test('новые ТТК: выход ролла и 100 г сыра на большой пицце', async ({ page }, info) => {
+    await page.evaluate(() => {
+      window.DMENU.push(
+        { id: 'p70d61cdb85', cat: 'rolls', name: 'Пряная креветка', section: 'delivery', vol: '230г', comp: ['рис', 'нори', 'креветка'], price: '0' },
+        { id: 'p2940aa252e', cat: 'pizza', name: 'С колбасками и беконом', section: 'delivery', vol: '', comp: ['моцарелла', 'бекон'], opts: [
+          { l: '25 см, пышное', w: '490 г', sz: 25, p: 750 },
+          { l: '35 см, пышное', w: '880 г', sz: 35, p: 1070 },
+          { l: '25 см, тонкое', w: '390 г', sz: 25, p: 650 },
+          { l: '35 см, тонкое', w: '680 г', sz: 35, p: 970 }
+        ] }
+      );
+    });
+    await openDeliveryItem(page, 'p70d61cdb85');
+    const nutrition = page.locator('#zoomKbjuBox');
+    await expect(nutrition).toContainText('на порцию (234 г)');
+    await nutrition.locator('[data-kbju-mode="portion"]').click();
+    await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText('444');
+    await page.screenshot({ path: info.outputPath('new-roll.png') });
+    await page.locator('#itemZoomOverlay').getByRole('button', { name: 'Закрыть' }).click();
+    await expect(page.locator('#itemZoomOverlay')).toHaveCount(0);
+    await openDeliveryItem(page, 'p2940aa252e');
+    await expect(nutrition).toContainText('на порцию (490 г)');
+    await nutrition.locator('[data-kbju-option="1"]').click();
+    await expect(nutrition).toContainText('на порцию (880 г)');
+    await nutrition.locator('[data-kbju-mode="portion"]').click();
+    await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText('2588');
+    await page.screenshot({ path: info.outputPath('large-pizza.png') });
+    await nutrition.locator('[data-kbju-option="2"]').click();
+    await expect(nutrition).toContainText('на порцию (390 г)');
+    await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText(/^\d+$/);
+  });
+
 });

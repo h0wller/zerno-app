@@ -22,6 +22,9 @@ export const NUTRITION_INGREDIENTS = {
   'soy-sauce': { label: 'Соевый соус', kcal: 53, p: 8.0, f: 0.6, c: 4.9 },
   'unagi-sauce': { label: 'Соус унаги', kcal: 224, p: 2.9, f: 0.1, c: 52.8 },
   'kimchi': { label: 'Кимчи', kcal: 15, p: 1.1, f: 0.5, c: 2.4 },
+  'kimchi-sauce': { label: 'Соус кимчи товарный, оценка', kcal: 90, p: 4, f: 0.5, c: 16 },
+  'sesame-sauce': { label: 'Кунжутный соус товарный, оценка', kcal: 332, p: 3.7, f: 24, c: 21 },
+  'sweet-chili-sauce': { label: 'Соус свит-чили товарный, оценка', kcal: 180, p: 1, f: 0, c: 44 },
 
   // Dough and rice
   flour: { label: 'Мука пшеничная', kcal: 364, p: 10.3, f: 1.0, c: 76.3 },
@@ -42,6 +45,7 @@ export const NUTRITION_INGREDIENTS = {
   pepperoni: { label: 'Пепперони', kcal: 465, p: 20.0, f: 42.0, c: 1.8 },
   tuna: { label: 'Тунец, филе', kcal: 130, p: 24.0, f: 4.0, c: 0 },
   salmon: { label: 'Лосось, филе', kcal: 208, p: 20.4, f: 13.4, c: 0 },
+  trout: { label: 'Форель, филе без кожи, оценка', kcal: 141, p: 19.9, f: 6.2, c: 0 },
   shrimp: { label: 'Креветка, готовая', kcal: 99, p: 21.0, f: 1.4, c: 0.2 },
   'ground-beef': { label: 'Фарш говяжий, усреднённый', kcal: 250, p: 26.0, f: 16.0, c: 0 },
   'bonito-flakes': { label: 'Стружка сушёного тунца, оценка', kcal: 350, p: 77.0, f: 3.0, c: 0 },
@@ -65,6 +69,9 @@ export const NUTRITION_INGREDIENTS = {
   pineapple: { label: 'Ананас консервированный', kcal: 60, p: 0.4, f: 0.1, c: 14.5 },
   sesame: { label: 'Кунжут', kcal: 573, p: 17.7, f: 49.7, c: 23.4 },
   'masago-orange': { label: 'Масаго оранжевая', kcal: 132, p: 17.5, f: 6.2, c: 1.5 },
+  'masago-red': { label: 'Масаго красная, оценка по масаго', kcal: 132, p: 17.5, f: 6.2, c: 1.5 },
+  'pickled-pepper': { label: 'Перец сладкий маринованный, оценка', kcal: 54, p: 1.3, f: 2, c: 9 },
+  chuka: { label: 'Салат чука, оценка', kcal: 116, p: 2.3, f: 6, c: 13 },
 
   // Egg, milk and seasonings
   egg: { label: 'Яйцо куриное', kcal: 143, p: 12.6, f: 9.5, c: 0.7 },
@@ -286,6 +293,33 @@ export const NUTRITION_DISHES = {
     }
   },
 
+  // New delivery items, source: owner-supplied TTK photos, 2026-12-22.
+  // Finished pizza weights are not given in these TTKs; use the selected menu option.
+  'p7aec8ddf68': {
+    label: 'С форелью и овощами',
+    kind: 'pizza',
+    sizes: {
+      M: { ingredients: { 'red-sauce': 60, mozzarella: 60, 'pickled-pepper': 40, broccoli: 30, trout: 60, 'unagi-sauce': 15, arugula: 10 } },
+      B: { ingredients: { 'red-sauce': 100, mozzarella: 100, 'pickled-pepper': 60, broccoli: 50, trout: 100, 'unagi-sauce': 30, arugula: 10 } }
+    }
+  },
+  'p20b20a70ed': {
+    label: 'С колбасками',
+    kind: 'pizza',
+    sizes: {
+      M: { ingredients: { 'red-sauce': 60, mozzarella: 60, 'охотничьи колбаски': 50, 'red-onion': 15, 'pickled-cucumber': 20, mushrooms: 20, 'соус барбекю': 40 } },
+      B: { ingredients: { 'red-sauce': 100, mozzarella: 100, 'охотничьи колбаски': 90, 'red-onion': 30, 'pickled-cucumber': 30, mushrooms: 50, 'соус барбекю': 40 } }
+    }
+  },
+  'p2940aa252e': {
+    label: 'С колбасками и беконом',
+    kind: 'pizza',
+    sizes: {
+      M: { ingredients: { 'white-sauce': 50, bacon: 30, 'охотничьи колбаски': 25, mushrooms: 40, 'red-onion': 20, 'sweet-chili-sauce': 20, mozzarella: 60 } },
+      B: { ingredients: { 'white-sauce': 100, bacon: 50, 'охотничьи колбаски': 50, mushrooms: 80, 'red-onion': 30, 'sweet-chili-sauce': 30, mozzarella: 100 } }
+    }
+  },
+
   // Rolls
   'rl-phil-og': {
     label: 'Филадельфия с огурцом',
@@ -444,6 +478,38 @@ export const NUTRITION_DISHES = {
       shrimp: 30,
       'spicy-sauce': 10
     }
+  },
+
+  // New rolls and onigiri, using the stated finished outputs, not the sum of inputs.
+  'pc29ab40657': {
+    label: 'Калифорния: новая волна',
+    yieldWeight: 215,
+    ingredients: { 'nori-sheet': { amount: 1, unit: 'sheet' }, 'sushi-rice': 140, 'masago-orange': 16, 'spicy-sauce': 6, 'cream-cheese': 30, cucumber: 16, shrimp: 30 }
+  },
+  'p70d61cdb85': {
+    label: 'Пряная креветка',
+    yieldWeight: 234,
+    ingredients: { 'nori-sheet': { amount: 0.5, unit: 'sheet' }, 'sushi-rice': 120, 'cream-cheese': 40, pineapple: 30, shrimp: 50, 'kimchi-sauce': 4, 'masago-red': 6, 'bonito-flakes': 6 }
+  },
+  'pdacd92895b': {
+    label: 'Хосомаки с чуккой',
+    yieldWeight: 176,
+    ingredients: { 'nori-sheet': { amount: 1, unit: 'sheet' }, 'sushi-rice': 130, chuka: 30, 'cream-cheese': 20, 'sesame-sauce': 16 }
+  },
+  'pe5723998f9': {
+    label: 'Онигири с тунцом',
+    yieldWeight: 190,
+    ingredients: { 'nori-sheet': { amount: 1, unit: 'sheet' }, 'sushi-rice': 140, 'bonito-flakes': 6, tuna: 20, 'cream-cheese': 20, cucumber: 16 }
+  },
+  'p2cc74f8e85': {
+    label: 'Онигири с креветкой',
+    yieldWeight: 210,
+    ingredients: { 'nori-sheet': { amount: 1, unit: 'sheet' }, 'sushi-rice': 140, 'masago-orange': 10, shrimp: 30, 'cream-cheese': 20, cucumber: 10 }
+  },
+  'pb04562f4a0': {
+    label: 'Онигири с лососем',
+    yieldWeight: 220,
+    ingredients: { 'nori-sheet': { amount: 1, unit: 'sheet' }, 'sushi-rice': 140, salmon: 40, 'cream-cheese': 40 }
   },
 
   // Sauce portions sold separately; batch macros are scaled to the 40 g menu portion.
