@@ -198,7 +198,7 @@ test('new pizzas use the selected size/crust and catalog weight when TTK lacks a
   }
 });
 
-test('large bacon and sausage pizza does not silently count missing mozzarella as zero', () => {
+test('bacon and sausage pizza uses confirmed 100 g mozzarella on 35 cm', () => {
   const id = 'p2940aa252e';
   for (const option of [{ l: '25 см, пышное', sz: 25, w: '490 г' }, { l: '25 см, тонкое', sz: 25, w: '390 г' }]) {
     const result = calculateDishKbju({ id }, '', { option });
@@ -207,9 +207,9 @@ test('large bacon and sausage pizza does not silently count missing mozzarella a
   }
   for (const option of [{ l: '35 см, пышное', sz: 35, w: '880 г' }, { l: '35 см, тонкое', sz: 35, w: '680 г' }]) {
     const result = calculateDishKbju({ id }, '', { option });
-    assert.equal(result.status, 'incomplete');
-    assert.deepEqual(result.missingIngredients, ['массе моцареллы для большой пиццы']);
-    assert.equal(result.perPortion, undefined);
-    assert.equal(result.per100, undefined);
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.breakdown.find(row => row.name === 'Моцарелла'), { name: 'Моцарелла', grams: 100 });
+    assert.equal(result.totalWeight, option.w === '880 г' ? 880 : 680);
+    assert.equal(result.perPortion.kcal, option.w === '880 г' ? 2588 : 2012);
   }
 });

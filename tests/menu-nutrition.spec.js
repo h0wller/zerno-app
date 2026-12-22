@@ -104,7 +104,7 @@ test.describe('Оценочный калькулятор КБЖУ в увели�
     await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText(/^[0-9]+$/);
     await expect(nutrition).toContainText('на порцию (290 г)');
   });
-  test('новые ТТК: выход ролла и недостающая масса сыра на большой пицце', async ({ page }, info) => {
+  test('новые ТТК: выход ролла и 100 г сыра на большой пицце', async ({ page }, info) => {
     await page.evaluate(() => {
       window.DMENU.push(
         { id: 'p70d61cdb85', cat: 'rolls', name: 'Пряная креветка', section: 'delivery', vol: '230г', comp: ['рис', 'нори', 'креветка'], price: '0' },
@@ -127,9 +127,10 @@ test.describe('Оценочный калькулятор КБЖУ в увели�
     await openDeliveryItem(page, 'p2940aa252e');
     await expect(nutrition).toContainText('на порцию (490 г)');
     await nutrition.locator('[data-kbju-option="1"]').click();
-    await expect(nutrition).toContainText('массе моцареллы для большой пиццы');
-    await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath('missing-cheese.png') });
+    await expect(nutrition).toContainText('на порцию (880 г)');
+    await nutrition.locator('[data-kbju-mode="portion"]').click();
+    await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText('2588');
+    await page.screenshot({ path: info.outputPath('large-pizza.png') });
     await nutrition.locator('[data-kbju-option="2"]').click();
     await expect(nutrition).toContainText('на порцию (390 г)');
     await expect(nutrition.locator('[data-kbju-val="kcal"]')).toHaveText(/^\d+$/);

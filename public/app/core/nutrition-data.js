@@ -316,7 +316,7 @@ export const NUTRITION_DISHES = {
     kind: 'pizza',
     sizes: {
       M: { ingredients: { 'white-sauce': 50, bacon: 30, 'охотничьи колбаски': 25, mushrooms: 40, 'red-onion': 20, 'sweet-chili-sauce': 20, mozzarella: 60 } },
-      B: { ingredients: { 'white-sauce': 100, bacon: 50, 'охотничьи колбаски': 50, mushrooms: 80, 'red-onion': 30, 'sweet-chili-sauce': 30 }, missingIngredients: ['массе моцареллы для большой пиццы'] }
+      B: { ingredients: { 'white-sauce': 100, bacon: 50, 'охотничьи колбаски': 50, mushrooms: 80, 'red-onion': 30, 'sweet-chili-sauce': 30, mozzarella: 100 } }
     }
   },
 
