@@ -182,7 +182,7 @@ function evaluateRecipe(recipe, sources, stack = []) {
   }
 
   const totals = emptyTotals();
-  const missingIngredients = new Set();
+  const missingIngredients = new Set(Array.isArray(recipe.missingIngredients) ? recipe.missingIngredients : []);
   const breakdown = [];
 
   for (const [rawKey, rawValue] of recipeEntries(recipe)) {
@@ -331,7 +331,7 @@ function calculatePizza(item, recipe, sources, option) {
   };
   const ttkYieldWeight = Number(sizeRecipe.yieldWeight) || 0;
   const portionWeight = ttkYieldWeight || optionInfo.optionWeight;
-  const recipeForPortion = { ingredients, yieldWeight: portionWeight || undefined };
+  const recipeForPortion = { ingredients, yieldWeight: portionWeight || undefined, missingIngredients: sizeRecipe.missingIngredients };
   const evaluated = evaluateRecipe(recipeForPortion, sources);
 
   return makeResult(evaluated, {

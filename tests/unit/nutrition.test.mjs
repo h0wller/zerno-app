@@ -158,3 +158,58 @@ test('custom ingredient recipes remain supported for deterministic extensions', 
   assert.equal(result.totalWeight, 250);
   assert.equal(result.per100.kcal, 336);
 });
+
+test('new rolls and onigiri use exact TTK output instead of the catalog or ingredient sum', () => {
+  const cases = [
+    ['pc29ab40657', 215, 429, 199], ['p70d61cdb85', 234, 444, 190],
+    ['pdacd92895b', 176, 393, 223], ['pe5723998f9', 190, 372, 196],
+    ['p2cc74f8e85', 210, 367, 175], ['pb04562f4a0', 220, 468, 213]
+  ];
+  for (const [id, yieldWeight, kcal, per100] of cases) {
+    const result = calculateDishKbju({ id, vol: '999 г' });
+    assert.equal(result.status, 'ready', id);
+    assert.equal(result.totalWeight, yieldWeight, id);
+    assert.equal(result.perPortion.kcal, kcal, id);
+    assert.equal(result.per100.kcal, per100, id);
+    assert.equal(result.estimated, true, id);
+  }
+  const spicy = calculateDishKbju({ id: 'p70d61cdb85' });
+  assert.ok(spicy.breakdown.some(row => /Нори/.test(row.name) && row.grams === 1.3));
+  assert.ok(spicy.breakdown.some(row => row.name.includes('Соус кимчи товарный') && row.grams === 4));
+  assert.equal(calculateDishKbju({ id: 'p944dc1cb43' }), null, 'no TTK for caramel Philadelphia');
+});
+
+test('new pizzas use the selected size/crust and catalog weight when TTK lacks a finished yield', () => {
+  const cases = [
+    ['p7aec8ddf68', [490, 820, 390, 620], [1150, 1961, 919, 1385]],
+    ['p20b20a70ed', [490, 845, 390, 645], [1286, 2169, 1055, 1593]]
+  ];
+  const labels = ['25 см, пышное', '35 см, пышное', '25 см, тонкое', '35 см, тонкое'];
+  for (const [id, weights, calories] of cases) {
+    const opts = labels.map((l, index) => ({ l, sz: index % 2 ? 35 : 25, w: weights[index] + ' г' }));
+    for (const [index, option] of opts.entries()) {
+      const result = calculateDishKbju({ id, opts }, '', { option });
+      assert.equal(result.status, 'ready', id);
+      assert.equal(result.totalWeight, weights[index], id);
+      assert.equal(result.perPortion.kcal, calories[index], id);
+      assert.equal(result.weightSource, 'вес выбранной опции меню', id);
+      assert.equal(result.estimated, true, id);
+    }
+  }
+});
+
+test('large bacon and sausage pizza does not silently count missing mozzarella as zero', () => {
+  const id = 'p2940aa252e';
+  for (const option of [{ l: '25 см, пышное', sz: 25, w: '490 г' }, { l: '25 см, тонкое', sz: 25, w: '390 г' }]) {
+    const result = calculateDishKbju({ id }, '', { option });
+    assert.equal(result.status, 'ready');
+    assert.deepEqual(result.breakdown.find(row => row.name === 'Моцарелла'), { name: 'Моцарелла', grams: 60 });
+  }
+  for (const option of [{ l: '35 см, пышное', sz: 35, w: '880 г' }, { l: '35 см, тонкое', sz: 35, w: '680 г' }]) {
+    const result = calculateDishKbju({ id }, '', { option });
+    assert.equal(result.status, 'incomplete');
+    assert.deepEqual(result.missingIngredients, ['массе моцареллы для большой пиццы']);
+    assert.equal(result.perPortion, undefined);
+    assert.equal(result.per100, undefined);
+  }
+});
