@@ -1,15 +1,16 @@
 /* Seasonal visual layer only: no layout, text, controls or animation. All brand
-   art values live in brand-tokens.css. Staff and narrow landscape stay clean. */
-html.winter-2026:not([data-staff-role]) body:not(.is-cashier,.is-admin,.is-dispatcher) .wrap {
+   art values live in brand-tokens.css. Staff gets background and garland only;
+   constrained staff controls retain their original geometry. */
+html.winter-2026 .wrap {
   background-image: var(--winter-snow, none);
   background-size: 132px 146px;
   background-repeat: repeat;
 }
-html.winter-2026:not([data-staff-role]) header.topbar::before {
+html.winter-2026 header.topbar::before {
   content: "";
   position: absolute;
   inset-inline: 0;
-  top: env(safe-area-inset-top, 0px);
+  top: var(--sat, env(safe-area-inset-top, 0px));
   height: 9px;
   pointer-events: none;
   background: var(--winter-garland, none) center top / min(390px, 100%) 9px repeat-x;
@@ -58,7 +59,7 @@ html.winter-2026:not([data-staff-role]) header.topbar::before {
 }
 /* The chooser has room above its title only on taller screens. */
 @media (min-height: 760px) {
-  html.winter-2026:not([data-staff-role]) :is(#brandSplashStatic, #brandSplash)::before {
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before {
     content: "";
     position: absolute;
     top: env(safe-area-inset-top, 0px);
@@ -71,10 +72,10 @@ html.winter-2026:not([data-staff-role]) header.topbar::before {
   }
 }
 @media (forced-colors: active) {
-  html.winter-2026:not([data-staff-role]) body:not(.is-cashier,.is-admin,.is-dispatcher) .wrap { background-image: none; }
-  html.winter-2026:not([data-staff-role]) header.topbar::before,
+  html.winter-2026 .wrap { background-image: none; }
+  html.winter-2026 header.topbar::before,
   html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::before,
   html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::after,
   html.winter-2026:not([data-staff-role]) body :is(#menuView, #deliveryView) .menu-head::after,
-  html.winter-2026:not([data-staff-role]) :is(#brandSplashStatic, #brandSplash)::before { content: none; }
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before { content: none; }
 }

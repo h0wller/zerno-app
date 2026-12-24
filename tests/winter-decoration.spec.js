@@ -8,14 +8,14 @@ const inSeason = new Date('2026-12-24T12:00:00+02:00');
 
 test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' });
 
-async function ready(page, brand) {
+async function ready(page, brand, platform='web') {
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
     localStorage.setItem('zt_inst_hide', '1');
     sessionStorage.setItem('splashDone', '1');
   });
   await page.clock.setFixedTime(inSeason);
-  await page.goto(`/?brand=${brand}`);
+  await page.goto(`/?brand=${brand}${platform==='tg'?'&src=tg':''}`);
   await expect(page.locator('html')).toHaveAttribute('data-brand', brand);
   await expect(page.locator('html')).toHaveClass(/winter-2026/);
   await expect(page.locator('#venueToggle')).toBeVisible();
@@ -66,8 +66,6 @@ for (const viewport of views) {
       await page.locator('#profileTopBtn').click({trial: true});
       await page.locator(brand === 'coffee' ? '#searchInput' : '#dSearch').focus();
       await expect(page.locator(brand === 'coffee' ? '#searchInput' : '#dSearch')).toBeFocused();
-      await page.evaluate(() => document.documentElement.setAttribute('data-staff-role', 'cashier'));
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('header.topbar'), '::before').content)).toBe('none');
     });
   }
 }
@@ -124,3 +122,102 @@ test('winter does not activate before its date window',async ({page})=>{
   await page.goto('/?brand=coffee');
   await expect(page.locator('html')).not.toHaveClass(/winter-2026/);
 });
+
+const staffCases = [
+  { role: 'admin', mode: 'admin', view: null },
+  { role: 'cashier', mode: 'cashier', view: '#cashierView' },
+  { role: 'dispatch', mode: 'orders', view: '#ordersView' },
+];
+async function staffSession(request, role) {
+  // Existing isolated test seam creates a real database customer and token.
+  const seeded=await request.post('/__test/staff-session',{data:{role,name:'Season fixture'}});
+  expect(seeded.ok()).toBeTruthy();
+  const {token}=await seeded.json();
+  expect(token).toBeTruthy();
+  const headers={Authorization:'Bearer '+token};
+  const me=await request.get('/api/me',{headers});
+  expect(me.ok()).toBeTruthy();
+  expect((await me.json()).customer.role).toBe(role);
+  return token;
+}
+async function staffReady(page, brand, role, token, platform) {
+  await page.addInitScript(({token,role,platform})=>{
+    localStorage.setItem('zt_user',token);
+    localStorage.setItem('zt_role',role); // Actual server-verified cached hint.
+    Object.defineProperty(navigator,'userAgent',{get:()=>
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'+(platform==='tg'?' Telegram':''),configurable:true});
+    if(platform==='standalone') Object.defineProperty(navigator,'standalone',{get:()=>true,configurable:true});
+  },{token,role,platform});
+  await ready(page,brand,platform);
+  await expect(page.locator('html')).toHaveAttribute('data-staff-role',role);
+  await expect(page.locator('html')).toHaveAttribute('data-staff-ready','1');
+  await page.waitForFunction(role=>window.me?.role===role,role);
+  await expect(page.locator('#modeSeg button[data-mode="guest"]')).toBeVisible();
+  if(platform==='standalone') await expect(page.locator('html')).toHaveClass(/is-ios-standalone/);
+  else await expect(page.locator('body')).toHaveClass(/in-tg/);
+}
+const staffGeometry=page=>page.evaluate(()=>{
+  const snapshot=()=>{
+    const selectors=['header.topbar','#headerBrand','#venueToggle','#profileTopBtn','#modeSeg','#modeSeg button','.menu-head','#adminBar','#adminBar button','#editToggle','#searchInput','#dSearch','#chatFab','#cashierView','#ordersView'];
+    return {
+      width:document.documentElement.scrollWidth,
+      viewport:document.documentElement.clientWidth,
+      entries:selectors.flatMap(s=>[...document.querySelectorAll(s)].flatMap(el=>{
+        const r=el.getBoundingClientRect();
+        if(!r.width||!r.height||getComputedStyle(el).visibility==='hidden')return [];
+        const target=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+        return [{selector:s,rect:[r.x,r.y,r.width,r.height],hit:!!target&&el.contains(target)}];
+      })),
+    };
+  };
+  document.documentElement.classList.remove('winter-2026');
+  const baseline=snapshot();
+  document.documentElement.classList.add('winter-2026');
+  return {baseline,decorated:snapshot()};
+});
+const staffArt=page=>page.evaluate(()=>{
+  const topbar=document.querySelector('header.topbar'),head=getComputedStyle(topbar,'::before'),brand=document.querySelector('#headerBrand');
+  return {
+    header:head.content,background:head.backgroundImage,pointer:head.pointerEvents,top:head.top,
+    snow:getComputedStyle(document.querySelector('.wrap')).backgroundImage,
+    sides:['::before','::after'].map(p=>getComputedStyle(brand,p).content),
+    menus:[...document.querySelectorAll('.menu-head')].map(e=>getComputedStyle(e,'::after').content),
+  };
+});
+for(const brand of ['coffee','delivery'])for(const platform of ['standalone','tg'])for(const {role,mode,view} of staffCases){
+  test(`winter staff safe decor ${role} ${brand} ${platform}`,async({page,request},testInfo)=>{
+    const token=await staffSession(request,role);
+    await page.setViewportSize({width:320,height:640});
+    await staffReady(page,brand,role,token,platform);
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:width===320?640:844});
+      for(const activeMode of ['guest',mode]){
+        const button=page.locator(`#modeSeg button[data-mode="${activeMode}"]`);
+        await button.click();
+        await expect(button).toHaveClass(/on/);
+        if(activeMode===mode&&view)await expect(page.locator(view)).toBeVisible();
+        else await expect(page.locator(brand==='coffee'?'#menuView':'#deliveryView')).toBeVisible();
+        const {baseline,decorated}=await staffGeometry(page);
+        const art=await staffArt(page);
+        expect(art.header).toBe('""');
+        expect(art.background).toContain(`${brand}-garland.svg`);
+        expect(art.pointer).toBe('none');
+        expect(art.snow).toContain(`${brand}-snow.svg`);
+        expect(art.sides).toEqual(['none','none']);
+        expect(art.menus.every(v=>v==='none')).toBeTruthy();
+        if(platform==='standalone')expect(art.top).toBe('47px');
+        expect(decorated).toEqual(baseline);
+        await page.locator('#venueToggle').click({trial:true});
+        await page.locator('#profileTopBtn').click({trial:true});
+        await button.click({trial:true});
+        // Capture the settled UI, not transient role-change toasts.
+        await expect(page.locator('#toasts .toast')).toHaveCount(0, {timeout:8000});
+        await page.screenshot({path:testInfo.outputPath(`${width}-${activeMode}.png`),animations:'disabled'});
+      }
+    }
+    await page.emulateMedia({forcedColors:'active'});
+    const forced=await staffArt(page);
+    expect(forced.header).toBe('none');
+    expect(forced.snow).toBe('none');
+  });
+}
