@@ -132,12 +132,21 @@ async function staffSession(request, role) {
   // Existing isolated test seam creates a real database customer and token.
   const seeded=await request.post('/__test/staff-session',{data:{role,name:'Season fixture'}});
   expect(seeded.ok()).toBeTruthy();
-  const {token}=await seeded.json();
+  const {token,customer}=await seeded.json();
   expect(token).toBeTruthy();
   const headers={Authorization:'Bearer '+token};
+  // This matrix isolates seasonal hit targets, not push onboarding. With
+  // service workers blocked, the existing delayed push hint can cover the
+  // profile button on iOS standalone. Use the real per-account preference.
+  const notify=await request.put('/api/me/notify',{headers,data:{tg:customer.notify_tg===1,web:false}});
+  expect(notify.ok()).toBeTruthy();
   const me=await request.get('/api/me',{headers});
   expect(me.ok()).toBeTruthy();
-  expect((await me.json()).customer.role).toBe(role);
+  const verified=(await me.json()).customer;
+  expect(verified.id).toBe(customer.id);
+  expect(verified.role).toBe(role);
+  expect(verified.notify_tg).toBe(customer.notify_tg);
+  expect(verified.notify_web).toBe(0);
   return token;
 }
 async function staffReady(page, brand, role, token, platform) {
@@ -151,7 +160,7 @@ async function staffReady(page, brand, role, token, platform) {
   await ready(page,brand,platform);
   await expect(page.locator('html')).toHaveAttribute('data-staff-role',role);
   await expect(page.locator('html')).toHaveAttribute('data-staff-ready','1');
-  await page.waitForFunction(role=>window.me?.role===role,role);
+  await page.waitForFunction(role=>window.me?.role===role&&window.me.notify_web===0,role);
   await expect(page.locator('#modeSeg button[data-mode="guest"]')).toBeVisible();
   if(platform==='standalone') await expect(page.locator('html')).toHaveClass(/is-ios-standalone/);
   else await expect(page.locator('body')).toHaveClass(/in-tg/);
