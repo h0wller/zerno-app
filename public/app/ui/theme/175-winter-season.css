@@ -1,0 +1,80 @@
+/* Seasonal visual layer only: no layout, text, controls or animation. All brand
+   art values live in brand-tokens.css. Staff and narrow landscape stay clean. */
+html.winter-2026:not([data-staff-role]) body:not(.is-cashier,.is-admin,.is-dispatcher) .wrap {
+  background-image: var(--winter-snow, none);
+  background-size: 132px 146px;
+  background-repeat: repeat;
+}
+html.winter-2026:not([data-staff-role]) header.topbar::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: env(safe-area-inset-top, 0px);
+  height: 9px;
+  pointer-events: none;
+  background: var(--winter-garland, none) center top / min(390px, 100%) 9px repeat-x;
+  z-index: 0;
+}
+@media (orientation: portrait) and (max-width: 520px) {
+  /* The centered mobile mark is 148px (coffee) or min(196px, 60vw)
+     (delivery). Reserve the full interactive side columns first. */
+  html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand {
+    position: relative;
+  }
+  html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::before,
+  html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    height: 45px;
+    pointer-events: none;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: contain;
+  }
+  html.winter-2026:not([data-staff-role]) header.topbar #headerBrand::before {
+    right: calc(100% + 6px);
+    width: clamp(0px, calc(50vw - var(--winter-brand-half, 98px) - 70px), 43px);
+    background-image: var(--winter-left, none);
+  }
+  html.winter-2026:not([data-staff-role]) header.topbar #headerBrand::after {
+    left: calc(100% + 6px);
+    width: clamp(0px, calc(50vw - var(--winter-brand-half, 98px) - 62px), 43px);
+    background-image: var(--winter-right, none);
+  }
+  html.winter-2026:not([data-staff-role]) body :is(#menuView, #deliveryView) .menu-head {
+    position: relative;
+  }
+  html.winter-2026:not([data-staff-role]) body :is(#menuView, #deliveryView) .menu-head::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    right: 10px;
+    width: 78px;
+    height: 26px;
+    pointer-events: none;
+    background: var(--winter-menu, none) center / contain no-repeat;
+  }
+}
+/* The chooser has room above its title only on taller screens. */
+@media (min-height: 760px) {
+  html.winter-2026:not([data-staff-role]) :is(#brandSplashStatic, #brandSplash)::before {
+    content: "";
+    position: absolute;
+    top: env(safe-area-inset-top, 0px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(100%, 520px);
+    height: min(143px, 17vh);
+    pointer-events: none;
+    background: url("/images/winter-2026/splash.svg") center top / 100% 100% no-repeat;
+  }
+}
+@media (forced-colors: active) {
+  html.winter-2026:not([data-staff-role]) body:not(.is-cashier,.is-admin,.is-dispatcher) .wrap { background-image: none; }
+  html.winter-2026:not([data-staff-role]) header.topbar::before,
+  html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::before,
+  html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::after,
+  html.winter-2026:not([data-staff-role]) body :is(#menuView, #deliveryView) .menu-head::after,
+  html.winter-2026:not([data-staff-role]) :is(#brandSplashStatic, #brandSplash)::before { content: none; }
+}

@@ -14,6 +14,14 @@
 
 html[data-brand="coffee"],
 body[data-brand="coffee"] {
+  /* Temporary winter decoration (2026–27); no semantic content. */
+  --winter-garland: url("/images/winter-2026/coffee-garland.svg");
+  --winter-left: url("/images/winter-2026/coffee-left.svg");
+  --winter-right: url("/images/winter-2026/coffee-right.svg");
+  --winter-menu: url("/images/winter-2026/coffee-menu.svg");
+  --winter-snow: url("/images/winter-2026/coffee-snow.svg");
+  --winter-brand-half: 74px;
+
 
   /* ── Геометрия марки в шапке ─────────────────────────────── */
   --c-text-on-accent: #FFFFFF;
@@ -235,6 +243,14 @@ body[data-brand="coffee"] {
 
 html[data-brand="delivery"],
 body[data-brand="delivery"] {
+  /* Temporary winter decoration (2026–27); no semantic content. */
+  --winter-garland: url("/images/winter-2026/delivery-garland.svg");
+  --winter-left: url("/images/winter-2026/delivery-left.svg");
+  --winter-right: url("/images/winter-2026/delivery-right.svg");
+  --winter-menu: url("/images/winter-2026/delivery-menu.svg");
+  --winter-snow: url("/images/winter-2026/delivery-snow.svg");
+  --winter-brand-half: min(98px, 30vw);
+
 
   /* ── Геометрия марки в шапке ─────────────────────────────── */
   --c-text-on-accent: #3A2A1C;

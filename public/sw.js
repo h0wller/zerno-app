@@ -1,5 +1,5 @@
 // public/sw.js
-const STATIC_CACHE = 'zerno-static-v679';
+const STATIC_CACHE = 'zerno-static-v681';
 const MEDIA_CACHE = 'zerno-media-v20';
 const API_CACHE = 'zerno-api-v14';
 
@@ -44,6 +44,7 @@ const STATIC_ASSETS = [
   '/app/ui/theme/160-14-auth-modal.css',
   '/app/ui/theme/160-15-mobile-support-toolbar.css',
   '/app/ui/theme/170-profile-button.css',
+  '/app/ui/theme/175-winter-season.css',
   '/app/ui/brand-tokens.css',
   '/app/ui/fonts.css',
   '/app/core/address-autocomplete.js',
