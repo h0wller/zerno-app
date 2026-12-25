@@ -107,7 +107,7 @@ test('TMA cart uses one native checkout action when Telegram becomes ready after
     const discount = document.createElement('div');
     discount.id = 'test-discount-row';
     discount.className = 'csl-row discount';
-    discount.innerHTML = '<span class="csl-main"><span>Обеденная акция</span><strong>−131 ₽</strong><small class="csl-explain">Скидка действует в обеденное окно</small></span>';
+    discount.innerHTML = '<span class="csl-main"><span>Скидка</span><strong>−131 ₽</strong><small class="csl-explain">Пояснение к скидке</small></span>';
     document.querySelector('.cart-summary-lines').append(discount);
 
     const fab = document.getElementById('cartFab');

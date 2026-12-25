@@ -88,7 +88,7 @@ before(async () => {
     env: {
       ...process.env,
       NODE_ENV: 'test',
-      ZERNO_TEST_NOW: '2026-11-02T08:00:00.000Z',
+      ZERNO_TEST_NOW: '2026-11-02T09:00:00.000Z',
       DB_PATH: dbPath,
       PORT: String(port),
       ADMIN_CODE: 'ci-admin-role-code-2026',
@@ -150,7 +150,7 @@ after(async () => {
   }
 });
 
-test('preorder slot does not activate lunch pricing outside the checkout lunch window', async () => {
+test('будни 11:00–15:00: обеденной скидки нет, промокоды действуют', async () => {
   const { token: guestToken, customerId: guestId } = await register('Lunch Guest', '+7 900 100-00-11');
   const { token: staffToken } = await register('Lunch Staff', '+7 900 100-00-12');
   const registrationFreeCode = 'SIGNUPFREE1';

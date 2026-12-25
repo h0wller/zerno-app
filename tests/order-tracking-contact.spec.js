@@ -39,7 +39,7 @@ test('самовывоз скрывает адресную группу без �
   expect(pageErrors).toEqual([]);
 });
 
-test('регистрационная бесплатная доставка сохраняется во время обеденной акции', async ({ page }) => {
+test('регистрационная бесплатная доставка сохраняется; в 12:00 буднего дня обеденной скидки нет', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-11-02T10:00:00.000Z') });
   await page.addInitScript(() => {
     localStorage.setItem('zt_onb', '1');
@@ -115,15 +115,13 @@ test('регистрационная бесплатная доставка со�
   await page.locator('#checkoutPlace').selectOption('Янтарный');
 
   await expect(page.locator('#cartSubtotal')).toContainText('1 000 ₽');
-  await expect(page.locator('#cartDiscount')).toContainText('Обеденная акция · 20%');
-  await expect(page.locator('#cartDiscount')).toContainText('−200 ₽');
-  await expect(page.locator('#cartDiscount')).toContainText('Будни, 11:00–15:00');
+  await expect(page.locator('#cartDiscount')).not.toContainText('20%');
   await expect(page.locator('#cartFee')).toContainText('Бесплатно');
   await expect(page.locator('#cartFee')).toHaveClass(/is-free/);
   await expect(page.locator('#cartFee')).toContainText('Бонус за регистрацию');
   await expect(page.locator('#cartFee')).toContainText('экономия 200 ₽');
   await expect(page.locator('#cartPromoLine')).toContainText('Бонус за регистрацию применён');
-  await expect.poll(() => page.evaluate(() => window.totalsNow().total)).toBe(800);
+  await expect.poll(() => page.evaluate(() => window.totalsNow().total)).toBe(1000);
 });
 
 test('контакт из заказа открывает доставочный чат с историей и номером заказа', async ({ page }) => {

@@ -66,7 +66,6 @@ async function assertFreeDeliveryIsSingleUse(request, token) {
     method: 'delivery',
     place: 'Янтарный',
     addr: 'Тестовая, 1',
-    // Keep the free-delivery lifecycle test independent of the real-time lunch promo window.
     slot: nextDayAt16Slot(),
     pay: 'cash',
     items: [{ id: item.id, qty: 1, oi: Array.isArray(item.opts) && item.opts.length ? 0 : -1 }],

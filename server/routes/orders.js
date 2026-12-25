@@ -20,7 +20,6 @@ import {
   getDeliveryHours,
   validateDeliverySlot,
   MAX_DELIVERY_SLOT_BYTES,
-  isWeekdayLunchDiscountActive,
 } from '../domain/delivery-hours.js';
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
@@ -422,10 +421,9 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
     });
   }
 
-  const lunchPromoActive = isWeekdayLunchDiscountActive(hoursNow);
   const byStaff = STAFF_ROLES.includes(req.user.role) ? 1 : 0;
   const pricing = calculateOrderDiscounts({
-    subtotal: sum, method, byStaff, lunchPromo: lunchPromoActive,
+    subtotal: sum, method, byStaff,
     pickupRate: DELIVERY.pickupDiscount, staffRate: DELIVERY.staffDiscount,
   });
   const discount = pricing.discount;
@@ -494,14 +492,6 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
       }
       if (p.owner && p.owner !== req.user.id) {
         return { status: 400, error: 'Промокод не найден для доставки' };
-      }
-      // Return the promo's own lifecycle error before the lunch-promo conflict.
-      // A spent one-time free-shipping code must stay 410 even during lunch hours.
-      if (lunchPromoActive && !isRegistrationFreeDelivery) {
-        return {
-          status: 400,
-          error: 'Во время обеденной акции промокоды и другие скидки не применяются',
-        };
       }
       if (p.kind === 'freeship') {
         // Первая доставка бесплатно: сумма блюд не меняется, обнуляется только плата за доставку.
