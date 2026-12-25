@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getVisibleComposition } from '../../public/app/core/menu-content.js';
+import { getVisibleComposition, guestRailCategories } from '../../public/app/core/menu-content.js';
 
 test('delivery pizza renders text composition instead of duplicate ingredient chips', () => {
   const pizza = {
@@ -51,4 +51,13 @@ test('other categories can show description and structured composition independe
 test('missing composition data is handled safely', () => {
   assert.deepEqual(getVisibleComposition(null), []);
   assert.deepEqual(getVisibleComposition({ comp: null }), []);
+});
+
+test('guest rail omits only empty drinks, restores them when active, and leaves staff categories intact', () => {
+  const cats = [{id:'coffee'}, {id:'drinks'}, {id:'food'}];
+  assert.deepEqual(guestRailCategories(cats, []), [cats[0],cats[2]]);
+  assert.deepEqual(guestRailCategories(cats, [{cat:'drinks',on:0}]), [cats[0],cats[2]]);
+  assert.deepEqual(guestRailCategories(cats, [{cat:'drinks',on:1}]), cats);
+  assert.deepEqual(guestRailCategories(cats, [{cat:'coffee',on:1}], true), cats);
+  assert.equal(cats.length,3);
 });

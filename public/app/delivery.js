@@ -1,5 +1,5 @@
 import { attachGridDnD, canDragMenu, dragAttr } from './core/dnd.js';
-import { getVisibleComposition } from './core/menu-content.js';
+import { getVisibleComposition, guestRailCategories } from './core/menu-content.js';
 import { getMenuBadgeClass, getMenuBadgeLabel } from './core/menu-badges.js';
 function getKaliningradTime() {
   if (typeof window !== "undefined" && typeof window.getKaliningradTime === "function" && window.getKaliningradTime !== getKaliningradTime) {
@@ -357,7 +357,13 @@ function renderDeliveryRail() {
   var current = new Map(
     Array.from(rail.querySelectorAll('button[data-dcat]')).map(button => [button.dataset.dcat, button])
   );
-  DCATS.forEach(function (c) {
+  const categories = guestRailCategories(DCATS, DMENU, editMode || ['admin', 'cashier', 'dispatch'].includes(me?.role));
+  if (!categories.some(c => c.id === dcat)) {
+    dcat = categories[0]?.id || 'pizza';
+    activeAddonTab = 'all';
+    activeIngredient = 'all';
+  }
+  categories.forEach(function (c, index) {
     var button = current.get(c.id);
     if (!button) {
       button = document.createElement('button');
@@ -366,7 +372,8 @@ function renderDeliveryRail() {
       button.setAttribute('aria-label', c.l);
       button.title = c.l;
       button.innerHTML = '<span class="re">' + c.e + '</span><span class="category-label">' + esc(c.shortLabel || c.l) + '</span>';
-      rail.appendChild(button);
+      const next = categories.slice(index + 1).map(item => current.get(item.id)).find(Boolean);
+      rail.insertBefore(button, next || null);
     }
     var selected = c.id === dcat;
     button.classList.toggle('on', selected);
@@ -375,7 +382,7 @@ function renderDeliveryRail() {
     else button.removeAttribute('aria-current');
   });
   rail.querySelectorAll('button[data-dcat]').forEach(function (button) {
-    if (!DCATS.some(function (c) { return c.id === button.dataset.dcat; })) button.remove();
+    if (!categories.some(function (c) { return c.id === button.dataset.dcat; })) button.remove();
   });
 }
 $('#deliveryRail').setAttribute('role', 'group');
@@ -674,6 +681,7 @@ function getDeliverySearchText(item) {
 }
 
 function renderDeliveryMenu() {
+  renderDeliveryRail();
   const catItems = DMENU.filter(p => p.cat === dcat);
 
   if (dcat === 'sauces') {

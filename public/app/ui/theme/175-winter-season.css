@@ -79,3 +79,83 @@ html.winter-2026 header.topbar::before {
   html.winter-2026:not([data-staff-role]) body :is(#menuView, #deliveryView) .menu-head::after,
   html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before { content: none; }
 }
+
+/* Customer-only festive overlay surfaces. Paint underneath content; never
+   change dimensions, scroll containers, hit targets, QR pixels, or backdrop. */
+html.winter-2026:not([data-staff-role]) #panel #pvProfile {
+  background-image: var(--winter-snow, none), var(--profile-canvas-image, none);
+  background-size: 132px 146px, auto;
+}
+html.winter-2026:not([data-staff-role]) :is(
+  #profileBox > .profile-identity, #profileCoffeeSection, #profileOrdersSection,
+  #ordersModal .omCard, #orderTrackModal .ot-card,
+  #cartPanel .cart-panel-header, #chatPanel .chat-h
+) {
+  background-image: var(--winter-garland, none);
+  background-position: center top;
+  background-size: min(390px, 100%) 9px;
+  background-repeat: repeat-x;
+}
+/* Delivery's dynamically injected brand surface uses background shorthand
+   and a two-ID :is() selector. Apply only the winter image above that layer. */
+html.winter-2026:not([data-staff-role]) #panel #profileBox > .profile-identity,
+html.winter-2026:not([data-staff-role]) #panel #profileBox #profileOrdersSection,
+html.winter-2026:not([data-staff-role]) #panel #profileBox #bonusBox {
+  background-image: var(--winter-garland, none);
+  background-position: center top;
+  background-size: min(390px, 100%) 9px;
+  background-repeat: repeat-x;
+}
+html.winter-2026:not([data-staff-role]) :is(#cartScrollBody, #chatPanel .chat-m) {
+  background-image: var(--winter-snow, none);
+  background-size: 132px 146px;
+  background-repeat: repeat;
+}
+/* The white scan region remains untouched, including the surrounding space
+   addressed by the cashier. Garlands stay at the top/bottom screen edges. */
+html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard {
+  background-image: var(--winter-garland, none), var(--winter-garland, none);
+  background-position: center top, center bottom;
+  background-size: min(390px, 100%) 9px, min(390px, 100%) 9px;
+  background-repeat: repeat-x, repeat-x;
+}
+@media (orientation: portrait) and (min-height: 640px) {
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::before,
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+    background-repeat: no-repeat;
+  }
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::before {
+    top: calc(20px + env(safe-area-inset-top, 0px));
+    width: min(172px, 48vw);
+    height: 64px;
+    background-image: var(--winter-left, none), var(--winter-right, none);
+    background-size: 56px 64px, 56px 64px;
+    background-position: left center, right center;
+  }
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::after {
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    width: 120px;
+    height: 40px;
+    background: var(--winter-menu, none) center / contain no-repeat;
+  }
+}
+@media (forced-colors: active) {
+  html.winter-2026:not([data-staff-role]) #panel #pvProfile { background-image: var(--profile-canvas-image, none); background-size: auto; }
+  html.winter-2026:not([data-staff-role]) :is(
+    #profileBox > .profile-identity, #profileCoffeeSection, #profileOrdersSection,
+    #ordersModal .omCard, #orderTrackModal .ot-card,
+    #cartPanel .cart-panel-header, #chatPanel .chat-h,
+    #cartScrollBody, #chatPanel .chat-m
+  ) { background-image: none; }
+  html.winter-2026:not([data-staff-role]) #panel #profileBox > .profile-identity,
+  html.winter-2026:not([data-staff-role]) #panel #profileBox #profileOrdersSection,
+  html.winter-2026:not([data-staff-role]) #panel #profileBox #bonusBox { background-image: none; }
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard { background-image: var(--modal-bg-image, none); background-size: var(--modal-bg-size, auto); }
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::before,
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::after { content: none; }
+}

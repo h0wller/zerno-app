@@ -487,6 +487,8 @@ async function refreshPromoLine(sum) {
 
     var cartList = typeof cart !== "undefined" && Array.isArray(cart) ? cart : [];
 
+    var hasDrinks = available.some(function (p) { return p.cat === "drinks"; });
+    if (activeAddonTab === "drinks" && !hasDrinks) activeAddonTab = "all";
     var filtered = available;
     if (activeAddonTab === "drinks") {
       filtered = available.filter(function (p) { return p.cat === "drinks"; });
@@ -497,7 +499,7 @@ async function refreshPromoLine(sum) {
     var tabs = [
       { id: "all", l: "Все" },
       { id: "sauces", l: "🥫 Соусы" },
-      { id: "drinks", l: "🥤 Напитки" }
+      ...(hasDrinks ? [{ id: "drinks", l: "🥤 Напитки" }] : [])
     ];
 
     var tabsHtml = tabs.map(function (t) {
