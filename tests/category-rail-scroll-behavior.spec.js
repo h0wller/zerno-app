@@ -43,6 +43,8 @@ for (const brand of BRANDS) {
     await expect(page.locator(brand.active)).toBeVisible({ timeout: 15000 });
     const rail = page.locator(brand.rail);
     const cartFab = page.locator('#cartFab');
+    // Keep the delayed in-flow install guide out of the measured scroll sequence.
+    await expect(page.locator('#installBanner')).toBeVisible({ timeout: 5000 });
     if (brand.brand === 'delivery') {
       const card = page.locator('#deliveryGrid .card:not(.skeleton-card)').first();
       await expect(card).toBeVisible({ timeout: 15000 });
@@ -52,10 +54,23 @@ for (const brand of BRANDS) {
       await expect(cartFab).toBeVisible();
     }
 
+    const catalog = page.locator(brand.brand === 'coffee' ? '#grid' : '#deliveryGrid');
+    const before = await catalog.evaluate(el => ({
+      y: scrollY, top: el.getBoundingClientRect().top,
+      installHeight: document.getElementById('installBanner').getBoundingClientRect().height
+    }));
+    expect(before.installHeight).toBeGreaterThan(0);
+    expect(before.y).toBeLessThan(700);
     await scrollPageAsUser(page, 700);
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
     await expect(rail).toHaveClass(/is-scroll-fading/);
     if (brand.brand === 'delivery') await expect(cartFab).toHaveClass(/is-scroll-fading/);
+    await expect.poll(() => catalog.evaluate((el, expectedTop) =>
+      Math.abs(el.getBoundingClientRect().top - expectedTop), before.top - (700 - before.y)
+    )).toBeLessThanOrEqual(1);
+    await expect.poll(() => page.locator('#installBanner').evaluate(el =>
+      el.getBoundingClientRect().height
+    )).toBe(before.installHeight);
 
     await page.evaluate(() => {
       window.__scrollTopFadeStates = [];
@@ -102,6 +117,10 @@ for (const brand of BRANDS) {
       await expect(cartFab).toBeVisible();
     }
 
+    // The Chrome install guide is now in document flow. Let its delayed
+    // first-render geometry settle before measuring pixel-level gestures.
+    await expect(page.locator('#installBanner')).toBeVisible({ timeout: 5000 });
+
     // Repeated layout alignment must not register another scroll handler.
     await page.evaluate(() => {
       window.alignRailWithCard();
@@ -141,16 +160,27 @@ for (const brand of BRANDS) {
       contentType: 'image/png',
     });
 
+    // A delayed in-flow install hint can scroll-anchor the page after the
+    // first gesture. Measure the reversal from the actual viewport position.
+    const hiddenAt = await page.evaluate(() => window.scrollY);
+    expect(hiddenAt).toBeGreaterThan(8);
+    const catalogCard = page.locator(brand.brand === 'coffee'
+      ? '#grid .card:not(.skeleton-card)' : '#deliveryGrid .card:not(.skeleton-card)').first();
+    const cardTopWhileHidden = await catalogCard.evaluate(el => el.getBoundingClientRect().top);
     // Seven pixels upward is below threshold and must not flicker the rail.
-    await scrollTo(695);
+    await scrollTo(hiddenAt - 5);
     await expect(rail).toHaveClass(/is-scroll-fading/);
-    await scrollTo(693);
+    await scrollTo(hiddenAt - 7);
     await expect(rail).toHaveClass(/is-scroll-fading/);
     // The eighth pixel in the same direction reveals it.
-    await scrollTo(692);
+    await scrollTo(hiddenAt - 8);
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight))
       .toBe(documentHeightWhileHidden);
+    // Reversing the scroll by 8px moves the catalog by 8px, not by a layout jump.
+    await expect.poll(() => catalogCard.evaluate((el, expectedTop) =>
+      Math.abs(el.getBoundingClientRect().top - expectedTop), cardTopWhileHidden + 8
+    )).toBeLessThanOrEqual(1);
     await expect.poll(() => rail.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity)))
       .toBeGreaterThan(0.9);
     if (brand.brand === 'delivery') await expect(cartFab).not.toHaveClass(/is-scroll-fading/);
@@ -163,13 +193,13 @@ for (const brand of BRANDS) {
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
 
     // Fast reversal is handled once each direction crosses the same threshold.
-    await scrollTo(696);
+    await scrollTo(hiddenAt - 4);
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
-    await scrollTo(700);
+    await scrollTo(hiddenAt);
     await expect(rail).toHaveClass(/is-scroll-fading/);
-    await scrollTo(696);
+    await scrollTo(hiddenAt - 4);
     await expect(rail).toHaveClass(/is-scroll-fading/);
-    await scrollTo(692);
+    await scrollTo(hiddenAt - 8);
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
 
     // Returning to the page top overrides the previous direction/state.
@@ -494,4 +524,69 @@ test('delivery category rail remains operable by touch', async ({ page }, testIn
   await target.tap();
   await expect(rail.locator('button[aria-pressed="true"]')).toHaveAttribute('data-dcat', targetId);
   await expect(rail.locator('button[aria-current="location"]')).toHaveAttribute('data-dcat', targetId);
+});
+
+test('delivery: a newly visible cart follows further scroll while the rail is already faded', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+  await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
+  const rail = page.locator('#deliveryRail');
+  const cartFab = page.locator('#cartFab');
+  const card = page.locator('#deliveryGrid .card:not(.skeleton-card)').first();
+  const add = card.locator('[data-add]');
+  await expect(card).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#installBanner')).toBeVisible({ timeout: 5000 });
+  await expect(cartFab).toBeHidden();
+  const option = card.locator('.opts label.opt-btn, .opts button').first();
+  if (await option.count()) await option.click();
+  // Bring the actual add control fully into view before the click; otherwise
+  // Playwright's own auto-scroll could reverse the rail's direction.
+  const hiddenAt = await add.evaluate(el => Math.max(100, Math.round(
+    scrollY + el.getBoundingClientRect().top + el.offsetHeight / 2 - innerHeight / 2
+  )));
+  await scrollPageAsUser(page, hiddenAt);
+  await expect(rail).toHaveClass(/is-scroll-fading/);
+  await expect(add).toBeInViewport({ ratio: 1 });
+  const point = await add.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    return { x, y, hit: el.contains(document.elementFromPoint(x, y)) };
+  });
+  expect(point.hit).toBe(true);
+  if (testInfo.project.use.hasTouch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+  await expect(cartFab).toBeVisible();
+  await expect(rail).toHaveClass(/is-scroll-fading/);
+  await expect(cartFab).not.toHaveClass(/is-scroll-fading/);
+  await expect.poll(() => cartFab.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity))).toBeGreaterThan(0.9);
+  const witness = await card.evaluate(el => ({
+    top: el.getBoundingClientRect().top,
+    y: scrollY,
+    height: document.documentElement.scrollHeight,
+    cart: localStorage.getItem('zt_cart')
+  }));
+  expect(JSON.parse(witness.cart)).toHaveLength(1);
+  // Continued downward travel, not the add itself, must fade the newly visible cart.
+  await scrollPageAsUser(page, witness.y + 24);
+  await expect(rail).toHaveClass(/is-scroll-fading/);
+  await expect(cartFab).toHaveClass(/is-scroll-fading/);
+  await expect.poll(() => cartFab.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity))).toBeLessThan(0.1);
+  await expect.poll(() => card.evaluate((el, expectedTop) =>
+    Math.abs(el.getBoundingClientRect().top - expectedTop), witness.top - 24
+  )).toBeLessThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBe(witness.height);
+  // The same 8px threshold reveals both floating controls.
+  await scrollPageAsUser(page, witness.y + 17);
+  await expect(rail).toHaveClass(/is-scroll-fading/);
+  await expect(cartFab).toHaveClass(/is-scroll-fading/);
+  await scrollPageAsUser(page, witness.y + 16);
+  await expect(rail).not.toHaveClass(/is-scroll-fading/);
+  await expect(cartFab).not.toHaveClass(/is-scroll-fading/);
+  await expect.poll(() => cartFab.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity))).toBeGreaterThan(0.9);
+  await scrollPageAsUser(page, 0);
+  await expect(rail).not.toHaveClass(/is-scroll-fading/);
+  await expect(cartFab).not.toHaveClass(/is-scroll-fading/);
+  expect(await page.evaluate(() => localStorage.getItem('zt_cart'))).toBe(witness.cart);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBe(witness.height);
 });

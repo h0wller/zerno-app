@@ -386,8 +386,9 @@ function markRailScrolling() {
   }
 
   if (nextDirection > 0 &&
-      railScrollDirectionDistance >= RAIL_SCROLL_DIRECTION_THRESHOLD &&
-      !railScrollHidden) {
+      railScrollDirectionDistance >= RAIL_SCROLL_DIRECTION_THRESHOLD) {
+    // A cart may become visible after the rail faded. Reconcile current targets
+    // on continued downward movement, without changing visibility on add itself.
     setRailScrollHidden(true);
   } else if (nextDirection < 0 &&
       railScrollDirectionDistance <= -RAIL_SCROLL_DIRECTION_THRESHOLD &&

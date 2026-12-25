@@ -400,14 +400,31 @@ test.describe('Карточки меню: высота, выравнивание
         const items = (await response.json()).items;
         expect(items).toHaveLength(6);
         expect(items[0].id).toBe('pz-marg');
-        await page.waitForSelector('#deliveryGrid .card:not(.skeleton-card)', { timeout: 5000 });
-        await page.waitForTimeout(500);
+        const cards = page.locator('#deliveryGrid .card:not(.skeleton-card)');
+        await expect(cards).toHaveCount(items.length, { timeout: 5000 });
+        const firstCard = cards.first();
+        await expect(firstCard).toHaveAttribute('data-product-id', items[0].id);
 
-        // Кладём одну позицию в корзину, чтобы степпер «−/+» перестал быть hidden и тоже попал в замер.
-        const firstOpt = page.locator('#deliveryGrid .opts label.opt-btn').first();
-        if (await firstOpt.isVisible().catch(() => false)) await firstOpt.click({ force: true }).catch(() => {});
-        await page.locator('#deliveryGrid [data-add]').first().click({ force: true }).catch(() => {});
-        await page.waitForTimeout(400);
+        // Center the real controls before a normal click: on a short screen
+        // the sticky category rail can cover an element scrolled to its edge.
+        // A forced click there may instead switch categories and hide the cart targets.
+        const firstOpt = firstCard.locator('.opts label.opt-btn').first();
+        await firstOpt.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+        await firstOpt.click({ timeout: 5000 });
+        await expect(firstOpt.locator('input[type="radio"]')).toBeChecked();
+        await expect(cards).toHaveCount(items.length);
+        await expect(firstCard).toHaveAttribute('data-product-id', items[0].id);
+
+        // Require a real add and both visible steppers before measuring.
+        const add = firstCard.locator('[data-add]');
+        await add.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+        await add.click({ timeout: 5000 });
+        await expect(add).toHaveAttribute('aria-label', /В корзине · 1/);
+        await expect(firstCard.locator('[data-step="-1"]')).toBeVisible();
+        await expect(firstCard.locator('[data-step="1"]')).toBeVisible();
+        await expect(cards).toHaveCount(items.length);
+        // Layout is measured after the confirmed cart state is painted.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
         const targets = await page.evaluate((selectors) => {
           const out = [];
@@ -426,8 +443,11 @@ test.describe('Карточки меню: высота, выравнивание
           return out;
         }, TAP_SELECTORS);
 
-        // Защита от «тихого» прохождения: сетка обязана быть живой.
+        // Защита от «тихого» прохождения: должны измеряться все видимые цели фикстуры.
         expect(targets.length, 'тап-таргеты не найдены — сетка не отрендерилась').toBeGreaterThanOrEqual(6);
+        expect(targets.filter(t => t.sel === TAP_SELECTORS[0])).toHaveLength(items.reduce((n, item) => n + item.opts.length, 0));
+        expect(targets.filter(t => t.sel === TAP_SELECTORS[1])).toHaveLength(items.length);
+        expect(targets.filter(t => t.sel === TAP_SELECTORS[2])).toHaveLength(2);
 
         const small = targets.filter((t) => t.w < TAP_MIN || t.h < TAP_MIN);
         expect(

@@ -102,10 +102,15 @@ var rules = [
  '#supportChooseOverlay .scSub{color:var(--soft);font-size:13px}',
  '#supportChooseOverlay .scBtns{width:100%;max-width:340px}',
  '.card .tag{position:absolute;top:8px;left:8px;z-index:2;pointer-events:none;max-width:calc(100% - 16px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
- '#iosHint { position:static; display:flex; align-items:flex-start; gap:8px; box-sizing:border-box; width:auto; margin:10px 12px 0; padding:10px 12px; border-radius:14px; background:#12303e; color:#fff; box-shadow:0 6px 20px rgba(0,0,0,.3); font-size:13px; line-height:1.4; }',
- '#iosHint[hidden] { display:none !important; }',
- '#iosHintText { flex:1; min-width:0; }',
- '#iosHintClose { appearance:none; flex:0 0 44px; display:grid; place-items:center; width:44px; height:44px; margin:-7px -7px 0 0; padding:0; border:0; border-radius:8px; background:none; color:#9fb2c6; font-size:16px; line-height:1; cursor:pointer; }',
+ '#iosHint,#installBanner { position:static; display:flex; flex-wrap:wrap; align-items:center; gap:8px; box-sizing:border-box; width:auto; margin:10px 12px 0; padding:10px 12px; border-radius:14px; background:#12303e; color:#fff; font-size:13px; line-height:1.4; }',
+ '#iosHint[hidden],#installBanner[hidden] { display:none !important; }',
+ '#iosHintText,#installBannerText { flex:1 1 125px; min-width:0; }',
+ '#iosHintAction,#installBtn { appearance:none; display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 12px; border:0; border-radius:10px; background:#fff; color:#12303e; font:inherit; font-weight:700; text-decoration:none; cursor:pointer; }',
+ '#installBtn { box-sizing:border-box; width:124px; min-width:0; max-width:124px; flex:0 0 124px; white-space:nowrap; }',
+ '#installCompact { display:none; }',
+ '@media (min-width:480px) and (orientation:landscape) and (max-height:480px) { #iosHint,#installBanner { display:none; } html body header.topbar .venueWrap:has(#installCompact:not([hidden])) { width:auto; min-width:0; max-width:100%; flex:0 0 auto; align-items:center; gap:6px; } html body header.topbar .venueWrap > #installCompact:not([hidden]) { box-sizing:border-box; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:6px; min-width:44px; height:44px; min-height:44px; max-height:44px; padding:0 10px; border:1px solid var(--line,#ddd); border-radius:12px; color:var(--ink,#12303e); background:var(--panel,#fff); font:700 12px "Golos Text",sans-serif; white-space:nowrap; cursor:pointer; } #installCompact span { display:none; } }',
+ '@media (min-width:740px) and (orientation:landscape) and (max-height:480px) { #installCompact span { display:inline; } }',
+ '#iosHintClose,#installClose { appearance:none; flex:0 0 44px; display:grid; place-items:center; width:44px; height:44px; margin:0; padding:0; border:0; border-radius:8px; background:none; color:#fff; font-size:16px; line-height:1; cursor:pointer; }',
  '#deliveryRail button{transition:transform .15s,box-shadow .15s,background .15s}',
  '#deliveryRail button:hover{transform:translateY(-1px)}',
  '#deliveryRail button.on:hover{transform:none}',
@@ -139,11 +144,13 @@ var rules = [
 css.textContent = rules.join('\n');
 document.head.appendChild(css);
 
-/* The iOS install hint is content, not a floating overlay: place it after the ticker. */
+/* Installation hints are in document flow, not overlays. */
 (function () {
-  var hint = document.getElementById('iosHint');
   var ticker = document.querySelector('body > .ticker');
-  if (hint && ticker) ticker.insertAdjacentElement('afterend', hint);
+  if (ticker) for (const id of ['iosHint', 'installBanner']) {
+    const hint = document.getElementById(id);
+    if (hint) ticker.insertAdjacentElement('afterend', hint);
+  }
 })();
 
 /* ========== 2. DOM-инъекции стафф-панелей ========== */
@@ -641,6 +648,9 @@ sv();
     } else if (venue.parentElement !== wrap) {
       wrap.insertBefore(venue, seg);
     }
+
+    var installAction = document.getElementById('installCompact');
+    if (installAction && installAction.parentElement !== wrap) wrap.insertBefore(installAction, seg);
 
     var headerControls = document.getElementById('topbar-actions');
     if (!headerControls) {
