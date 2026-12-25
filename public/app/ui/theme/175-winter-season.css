@@ -113,7 +113,12 @@ html.winter-2026:not([data-staff-role]) :is(#cartScrollBody, #chatPanel .chat-m)
 }
 /* The white scan region remains untouched, including the surrounding space
    addressed by the cashier. Garlands stay at the top/bottom screen edges. */
-html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard {
+.qr-winter-decoration { display: none; }
+html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard > .qr-winter-decoration {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   background-image: var(--winter-garland, none), var(--winter-garland, none);
   background-position: center top, center bottom;
   background-size: min(390px, 100%) 9px, min(390px, 100%) 9px;
@@ -155,7 +160,7 @@ html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard {
   html.winter-2026:not([data-staff-role]) #panel #profileBox > .profile-identity,
   html.winter-2026:not([data-staff-role]) #panel #profileBox #profileOrdersSection,
   html.winter-2026:not([data-staff-role]) #panel #profileBox #bonusBox { background-image: none; }
-  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard { background-image: var(--modal-bg-image, none); background-size: var(--modal-bg-size, auto); }
+  html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard > .qr-winter-decoration { display: none; }
   html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::before,
   html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard::after { content: none; }
 }

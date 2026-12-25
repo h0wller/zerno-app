@@ -10,10 +10,10 @@ const user={id:'winter-qa-guest',name:'Тестовый гость',phone:'+7900
 
 test.use({serviceWorkers:'block',reducedMotion:'reduce'});
 
-async function verifyPaintOnly(page,selector,pattern=/winter-2026/){
+async function verifyPaintOnly(page,selector,pattern=/winter-2026/,paintSelector=selector){
   if(!after)return;
   const root=page.locator(selector).first();
-  await expect(root).toHaveCSS('background-image',pattern);
+  await expect(page.locator(paintSelector).first()).toHaveCSS('background-image',pattern);
   const {before,without}=await root.evaluate(el=>{
     const geometry=()=>[el,...el.querySelectorAll('button,input,canvas,summary')].filter(n=>n.getClientRects().length).map(n=>({id:n.id,box:JSON.stringify(n.getBoundingClientRect()),scroll:n.scrollWidth}));
     const before=geometry();
@@ -65,8 +65,12 @@ for (const brand of ['coffee','delivery']) for (const viewport of views) {
       const qr=()=>canvas.evaluate(c=>({pixels:c.toDataURL(),rect:JSON.stringify(c.getBoundingClientRect())}));
       await expect.poll(()=>canvas.evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4!==3&&v<80))).toBe(true);
       const withDecor=await qr();
-      await verifyPaintOnly(page,'#qrCard');
+      await verifyPaintOnly(page,'#qrCard',/winter-2026/,'#qrCard > .qr-winter-decoration');
       if(after) {
+        await expect(page.locator('#qrCard')).toHaveCSS('background-image','none');
+        const ornament=page.locator('#qrCard > .qr-winter-decoration');
+        await expect(ornament).toHaveCSS('pointer-events','none');
+        await expect(ornament).toHaveAttribute('aria-hidden','true');
         const clear=await page.locator('#qrCard').evaluate(card=>{
           const rect=card.getBoundingClientRect(),title=card.querySelector('.qrttl').getBoundingClientRect(),hint=card.querySelector('.qrhint').getBoundingClientRect(),close=card.querySelector('#qrClose').getBoundingClientRect();
           const top=getComputedStyle(card,'::before'),bottom=getComputedStyle(card,'::after');
@@ -80,6 +84,7 @@ for (const brand of ['coffee','delivery']) for (const viewport of views) {
       await page.screenshot({path:info.outputPath('qr.png')});
       await page.evaluate(()=>document.documentElement.classList.remove('winter-2026'));
       expect(await qr()).toEqual(withDecor);
+      if(after) await expect(page.locator('#qrCard > .qr-winter-decoration')).not.toBeVisible();
       await page.evaluate(()=>document.documentElement.classList.add('winter-2026'));
       await page.locator('#qrClose').click();await expect(page.locator('#qrModal')).not.toHaveClass(/show/);
     }else{
