@@ -424,3 +424,105 @@ test.describe('PWA Responsive Layout Audit', () => {
   }
 
 });
+test.describe('PWA installation entry', () => {
+  async function fakePrompt(page, outcome = 'accepted') {
+    await page.evaluate((choice) => {
+      window.__installCalls = 0;
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      Object.defineProperties(event, {
+        prompt: { value: () => { window.__installCalls++; return Promise.resolve(); } },
+        userChoice: { value: Promise.resolve({ outcome: choice }) }
+      });
+      window.dispatchEvent(event);
+    }, outcome);
+  }
+
+  test('desktop guide offers one direct native click and no manual steps when available', async ({ page }) => {
+    await page.goto('/install.html?from=app&brand=delivery');
+    await expect(page.locator('link[rel=manifest]')).toHaveAttribute('href', './manifest.webmanifest');
+    await expect(page.locator('#openApp')).toHaveAttribute('href', './?brand=delivery');
+    await expect(page.locator('#stepsList li').first()).toBeVisible();
+    await fakePrompt(page);
+    const install = page.locator('#nativeInstall');
+    await expect(install).toBeVisible();
+    await expect(page.locator('#stepsList li')).toHaveCount(0);
+    await install.click();
+    await expect.poll(() => page.evaluate(() => window.__installCalls)).toBe(1);
+    await expect(page.locator('#installTitle')).toHaveText('Установка запущена');
+    await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+    await expect(page.locator('#installTitle')).toHaveText('Приложение уже установлено');
+    await expect(install).toBeHidden();
+  });
+
+  test('dismissed system prompt offers manual instructions, without reusing the token', async ({ page }) => {
+    await page.goto('/install.html?from=app&brand=coffee');
+    await fakePrompt(page, 'dismissed');
+    await page.locator('#nativeInstall').click();
+    await expect.poll(() => page.evaluate(() => window.__installCalls)).toBe(1);
+    await expect(page.locator('#nativeInstall')).toBeHidden();
+    await expect(page.locator('#stepsList li').first()).toBeVisible();
+    await expect(page.locator('#installStatus')).toContainText('позже');
+  });
+
+  test('main native button stays on app and invokes the prompt once', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.goto('/?brand=coffee', { waitUntil: 'domcontentloaded' });
+    await fakePrompt(page);
+    await expect(page.locator('#installBtn')).toHaveText('Добавить');
+    await page.locator('#installBtn').click();
+    await expect.poll(() => page.evaluate(() => window.__installCalls)).toBe(1);
+    await expect(page.locator('#installBanner')).toBeHidden();
+    await expect(page).toHaveURL(/\?brand=coffee/);
+  });
+
+  test('iOS guide is brief, preserves brand and does not promise a native prompt', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone'
+    });
+    await page.goto('/install.html?from=app&brand=delivery');
+    await expect(page.locator('#nativeInstall')).toBeHidden();
+    await expect(page.locator('#stepsList li')).toHaveCount(2);
+    await expect(page.locator('#stepsList')).toContainText('На экран «Домой»');
+    await expect(page.locator('#openApp')).toHaveAttribute('href', './?brand=delivery');
+    await expect(page.locator('.benefits')).toBeHidden();
+  });
+  test('iOS main entry opens the compact manual guide, not a QR registration link', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone'
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#iosHintAction')).toHaveText('Как добавить');
+    await page.locator('#iosHintAction').click();
+    await expect(page).toHaveURL(/install\.html\?from=app&brand=delivery/);
+    await expect(page.locator('#openApp')).toHaveAttribute('href', './?brand=delivery');
+    await expect(page.locator('#stepsList li')).toHaveCount(2);
+  });
+
+  test('already installed mode shows no installation banner or repeated guide', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+      localStorage.setItem('zt_onb', '1');
+      sessionStorage.setItem('splashDone', '1');
+    });
+    await page.goto('/?brand=coffee', { waitUntil: 'domcontentloaded' });
+    await fakePrompt(page);
+    await expect(page.locator('#installBanner')).toBeHidden();
+    await expect(page.locator('#iosHint')).toBeHidden();
+    await page.goto('/install.html?from=app&brand=coffee');
+    await expect(page.locator('#installTitle')).toHaveText('Приложение уже установлено');
+    await expect(page.locator('#nativeInstall')).toBeHidden();
+  });
+
+});

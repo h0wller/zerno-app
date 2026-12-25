@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#F5F2EC">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon-v2.png">
 <title>Пятница «…и кофе» — установить приложение</title>
 <link href="https://fonts.googleapis.com/css2?family=Prata&family=Golos+Text:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -31,6 +33,13 @@
   background:var(--blue-l);color:var(--flame-d);font-weight:800;font-size:12.5px;display:grid;place-items:center;margin-top:1px}
  b.hl{background:var(--blue-l);border-radius:6px;padding:1px 6px;color:var(--flame-d)}
  .hidden{display:none}
+ .from-app .logos,.from-app h1,.from-app .badge,.from-app .sub,.from-app .benefits,.from-app .foot{display:none}
+ .from-app .wrap{padding-top:16px}
+ .from-app #installCard{margin-top:0}
+ .from-app #openApp{background:#fff;color:var(--flame-d);border:1px solid var(--blue-b);box-shadow:none}
+ #nativeInstall{margin-bottom:0}
+ #installStatus{color:var(--soft);font-size:14px;margin:10px 0 0}
+ #installStatus:empty{display:none}
  .foot{margin-top:20px;color:var(--soft);font-size:13px;line-height:1.7}
  .foot a{color:var(--flame);font-weight:700;text-decoration:none}
 </style>
@@ -45,15 +54,16 @@
  <span class="badge">кофейня на берегу моря · п. Янтарный, Советская 70Г</span>
  <div class="sub">Каждый 10-й кофе — бесплатно. Доставка «Пятница» — тоже в приложении.<br>Меню, штампы и бонусы в один тап.</div>
 
- <a class="btn" href="./?ref=qr">☕ Открыть приложение и зарегистрироваться</a>
+ <a class="btn" id="openApp" href="./?ref=qr">☕ Открыть приложение и зарегистрироваться</a>
 
  <div class="card" id="installCard">
-  <h2 id="installTitle">📲 Установка за 10 секунд</h2>
-  <button class="btn ghost hidden" id="nativeInstall">📲 Установить в один тап</button>
+  <h2 id="installTitle">Добавить на главный экран</h2>
+  <button class="btn ghost hidden" id="nativeInstall">Установить приложение</button>
   <ol id="stepsList"></ol>
+  <p id="installStatus" role="status"></p>
  </div>
 
- <div class="card">
+ <div class="card benefits">
   <h2>🎁 Зачем устанавливать</h2>
   <ol>
    <li>Каждый 10-й кофе — бесплатно</li>
@@ -75,63 +85,105 @@
   var inApp = /(Telegram|Instagram|FBAN|FBAV|VK|WhatsApp|Twitter)/.test(ua);
   var standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   var deferred = null;
+  var installAccepted = false;
 
   var stepsEl = document.getElementById('stepsList');
   var nativeBtn = document.getElementById('nativeInstall');
   var titleEl = document.getElementById('installTitle');
+  var statusEl = document.getElementById('installStatus');
+  var query = new URLSearchParams(location.search);
+  if (query.get('from') === 'app') {
+    document.body.classList.add('from-app');
+    var openApp = document.getElementById('openApp');
+    var brand = query.get('brand') === 'delivery' ? 'delivery' : 'coffee';
+    openApp.href = './?brand=' + brand;
+    openApp.textContent = 'Вернуться в приложение';
+    document.getElementById('installCard').after(openApp);
+  }
 
   function steps() {
     var s = [];
     if (inApp) {
       s.push(isIOS
-        ? 'Нажмите <b class="hl">⋯</b> сверху и выберите <b class="hl">Открыть в Safari</b>.'
-        : 'Нажмите <b class="hl">⋮</b> сверху и выберите <b class="hl">Открыть в браузере</b> (Chrome).');
+        ? 'Нажмите <b class="hl">⋯</b> → <b class="hl">Открыть в Safari</b>.'
+        : 'Нажмите <b class="hl">⋮</b> → <b class="hl">Открыть в браузере</b>.');
     }
     if (isIOS) {
-      // Установка на iPhone/iPad возможна только через Safari.
-      s.push('Нажмите кнопку <b class="hl">Поделиться</b> (квадрат со стрелкой вверх) внизу экрана.');
-      s.push('Выберите <b class="hl">На экран «Домой»</b> → <b class="hl">Добавить</b>.');
+      s.push('Откройте меню браузера <b class="hl">Поделиться</b> (квадрат со стрелкой).');
+      s.push('Выберите <b class="hl">На экран «Домой»</b> → <b class="hl">Добавить</b>. Если есть переключатель «Открывать как веб-приложение», включите его.');
     } else if (isAndroid) {
-      s.push('Нажмите меню <b class="hl">⋮</b> в Chrome → <b class="hl">Установить приложение</b> или <b class="hl">Добавить на главный экран</b>.');
+      s.push('Откройте меню браузера <b class="hl">⋮</b> → <b class="hl">Установить приложение</b> или <b class="hl">Добавить на главный экран</b>.');
+    } else if (/Safari/.test(ua) && !/Chrome|Chromium|Edg/.test(ua)) {
+      s.push('В Safari откройте меню <b class="hl">Файл</b> → <b class="hl">Добавить в Dock</b>, если доступно.');
     } else {
-      // Компьютер
-      s.push('В адресной строке нажмите значок установки <b class="hl">⊕</b> (Chrome, Edge) и подтвердите.');
-      s.push('Или меню <b class="hl">⋮</b> → <b class="hl">Установить «Пятница «…и кофе»»</b>.');
+      s.push('В Chrome или Edge выберите значок установки в адресной строке либо команду <b class="hl">Установить приложение</b> в меню.');
     }
-    s.push('Готово! Иконка «Пятница «…и кофе»» появится на экране 🎉');
     return s;
   }
 
   function render() {
     if (standalone) {
-      titleEl.textContent = '✅ Приложение уже установлено';
+      titleEl.textContent = 'Приложение уже установлено';
       stepsEl.innerHTML = '';
       nativeBtn.classList.add('hidden');
       return;
     }
-    nativeBtn.classList.toggle('hidden', !(deferred && isAndroid && !inApp));
-    stepsEl.innerHTML = steps().map(function (t) { return '<li><span>' + t + '</span></li>'; }).join('');
+    if (installAccepted) {
+      titleEl.textContent = 'Установка запущена';
+      stepsEl.innerHTML = '';
+      nativeBtn.classList.add('hidden');
+      return;
+    }
+    titleEl.textContent = 'Добавить на главный экран';
+    var hasPrompt = Boolean(deferred) && !inApp && !isIOS;
+    nativeBtn.classList.toggle('hidden', !hasPrompt);
+    // Only show manual steps when the browser hasn't provided a system prompt.
+    stepsEl.innerHTML = hasPrompt ? '' : steps().map(function (t) { return '<li><span>' + t + '</span></li>'; }).join('');
   }
 
-  // Android/Chrome и десктоп: браузер сам предлагает установку. Кнопку показываем только когда это возможно.
   window.addEventListener('beforeinstallprompt', function (e) {
+    if (standalone || inApp || isIOS) return;
     e.preventDefault();
     deferred = e;
+    installAccepted = false;
+    statusEl.textContent = '';
     render();
   });
 
   nativeBtn.addEventListener('click', async function () {
     if (!deferred) return;
-    deferred.prompt();
-    try { await deferred.userChoice; } catch (_) {}
+    var activePrompt = deferred;
     deferred = null;
-    render();
+    nativeBtn.disabled = true;
+    try {
+      await activePrompt.prompt();
+      var choice = await activePrompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        installAccepted = true;
+      } else {
+        statusEl.textContent = 'Можно добавить приложение позже через меню браузера.';
+      }
+    } catch (_) {
+      statusEl.textContent = 'Системное окно недоступно. Используйте шаги ниже.';
+    } finally {
+      nativeBtn.disabled = false;
+      render();
+    }
   });
 
   window.addEventListener('appinstalled', function () {
     standalone = true;
+    deferred = null;
+    statusEl.textContent = '';
     render();
   });
+
+  // This is the same app manifest and root-scoped worker as the menu.
+  if ('serviceWorker' in navigator && !inApp && !isIOS) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }, { once: true });
+  }
 
   render();
  })();

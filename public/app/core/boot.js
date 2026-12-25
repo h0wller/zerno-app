@@ -530,90 +530,88 @@ function registerSW() {
 }
 
 /* ── 4. Install-баннер PWA ── */
-let _defPrompt = null;
+function installGuideUrl() {
+  const brand = window.brand === 'delivery' ? 'delivery' : 'coffee';
+  return '/install.html?from=app&brand=' + brand;
+}
+
 function initInstallBanner() {
   const b = document.getElementById('installBanner');
-  // В режиме аудита жестко скрываем баннер, чтобы он не перехватывал LCP
-  if (isAudit) {
-    if (b) b.hidden = true;
-    return;
-  }
-
-  // Платформа определяет, какой баннер можно показать.
-  // iPhone/iPad: установка только через Safari (Поделиться → На экран «Домой»), её показывает initIosHint.
-  // Встроенные браузеры (Telegram, Instagram и т.п.) не умеют устанавливать PWA.
-  // Уже установленное приложение: баннер не нужен.
+  const btn = document.getElementById('installBtn');
+  const label = document.getElementById('installBannerText');
   const ua = navigator.userAgent;
   const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const isAndroid = /Android/.test(ua);
   const inApp = /(Telegram|Instagram|FBAN|FBAV|VK|WhatsApp|Twitter)/.test(ua);
-  const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  if (!b || isIOS || inApp || standalone) {
-    if (b) b.hidden = true;
-    return;
-  }
+  const installed = () => isStandalonePWA() || window.__ztInstalled === true;
+  if (!b || !btn || isAudit || isIOS || inApp || window.__isTgMiniApp || installed()) return;
 
-  // Текст под платформу: на телефоне — про установку на главный экран, на компьютере — про установку программы.
-  const sp = b.querySelector('span');
-  if (sp) {
-    sp.textContent = isAndroid
-      ? '📲 Установите приложение — карта всегда под рукой'
-      : '💻 Установите приложение на компьютер — меню откроется в отдельном окне';
+  let busy = false;
+  function show() {
+    if (installed() || localStorage.getItem('zt_inst_hide') || busy) return;
+    if (label) label.textContent = /Android/.test(ua)
+      ? 'Добавьте приложение на главный экран'
+      : 'Установите приложение — меню и карта под рукой';
+    btn.textContent = window.__ztInstallPrompt ? 'Добавить' : 'Как добавить';
+    btn.disabled = false;
+    b.hidden = false;
   }
-
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    _defPrompt = e;
-    if (!localStorage.getItem('zt_inst_hide')) b.hidden = false;
+  window.addEventListener('beforeinstallprompt', () => show());
+  window.addEventListener('appinstalled', () => {
+    window.__ztInstalled = true;
+    window.__ztInstallPrompt = null;
+    b.hidden = true;
   });
+  // Browsers without a native prompt get a manual fallback, not an automatic redirect.
+  if (window.__ztInstallPrompt) show();
+  else if (/Android|Chrome|Chromium|Edg|Safari/.test(ua)) setTimeout(show, 1500);
 
-  const btn = document.getElementById('installBtn');
-  if (btn) btn.onclick = async () => {
-    if (_defPrompt) {
-      _defPrompt.prompt();
-      await _defPrompt.userChoice;
-      _defPrompt = null;
+  btn.onclick = async () => {
+    if (busy || installed()) return;
+    const prompt = window.__ztInstallPrompt;
+    if (!prompt) {
+      location.assign(installGuideUrl());
+      return;
     }
-    if (b) b.hidden = true;
+    window.__ztInstallPrompt = null;
+    busy = true;
+    btn.disabled = true;
+    try {
+      await prompt.prompt();
+      await prompt.userChoice;
+      b.hidden = true;
+    } catch (_) {
+      // The token is one-shot. A failed system prompt leaves the manual option.
+      busy = false;
+      show();
+    } finally {
+      busy = false;
+      btn.disabled = false;
+    }
   };
-
   const cl = document.getElementById('installClose');
   if (cl) cl.onclick = () => {
-    if (b) b.hidden = true;
+    b.hidden = true;
     localStorage.setItem('zt_inst_hide', '1');
   };
-
 }
 
 /* ── 5. iOS-хинт установки ── */
 function initIosHint() {
-  if (isAudit) return;
-
   const ua = navigator.userAgent;
-  const isIOS =
-    /iPhone|iPad|iPod/.test(ua) ||
+  const isIOS = /iPhone|iPad|iPod/.test(ua) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const standalone =
-    window.navigator.standalone === true ||
-    matchMedia('(display-mode: standalone)').matches;
-  const inApp = /(Telegram|Instagram|FBAN|FBAV|VK|WhatsApp|Twitter)/.test(ua);
-  const isTelegramMiniApp = window.__isTgMiniApp === true;
-  if (!isIOS || standalone || isTelegramMiniApp || localStorage.getItem('zt_ios_hide')) return;
+  if (isAudit || !isIOS || isStandalonePWA() || window.__isTgMiniApp ||
+    localStorage.getItem('zt_ios_hide')) return;
 
-  setTimeout(function () {
-    const t = document.getElementById('iosHintText');
-    const h = document.getElementById('iosHint');
-    if (t) {
-      t.innerHTML = inApp
-        ? '🍏 Чтобы установить приложение: нажмите <b>⋯</b> → <b>Открыть в Safari</b>, затем в Safari — <b>Поделиться</b> → <b>На экран «Домой»</b>'
-        : '🍏 Установите приложение: нажмите <b>Поделиться</b> (квадрат со стрелкой) → <b>На экран «Домой»</b> → <b>Добавить</b> — карта гостя всегда под рукой!';
-    }
-    if (h) h.hidden = false;
+  const h = document.getElementById('iosHint');
+  const action = document.getElementById('iosHintAction');
+  setTimeout(() => {
+    if (h && !isStandalonePWA() && !window.__isTgMiniApp &&
+      !localStorage.getItem('zt_ios_hide')) h.hidden = false;
   }, 800);
-
+  if (action) action.onclick = () => { action.href = installGuideUrl(); };
   const cl = document.getElementById('iosHintClose');
-  if (cl) cl.onclick = function () {
-    const h = document.getElementById('iosHint');
+  if (cl) cl.onclick = () => {
     if (h) h.hidden = true;
     localStorage.setItem('zt_ios_hide', '1');
   };

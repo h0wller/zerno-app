@@ -1882,83 +1882,94 @@ html[data-brand="delivery"] {
   <link rel="icon" href="icons/icon-192-v2.png" type="image/png" sizes="192x192" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon-v2.png" />
   <link rel="manifest" href="manifest.webmanifest" />
+  <script>
+    // Capture installability as early as possible, before the app bundle is loaded.
+    window.addEventListener('beforeinstallprompt', function (event) {
+      event.preventDefault();
+      window.__ztInstallPrompt = event;
+    });
+    window.addEventListener('appinstalled', function () {
+      window.__ztInstallPrompt = null;
+      window.__ztInstalled = true;
+    });
+  </script>
   <!-- Неблокирующая загрузка слоёв CSS со 100% фолбэк-страховкой для iOS WebKit / Telegram WebView -->
-  <link rel="stylesheet" href="/app/ui/fonts.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/00-head.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/10-base.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/20-cards.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/30-utils.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/40-catalog.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/50-edit-mode.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/60-cart.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/70-ticker.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/80-splash.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/90-modals.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/100-chat.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/110-panel.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/120-cashier.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/130-service.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/140-topbar.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/150-rail.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-01-rail-fab-mobile.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-02-addr-panel-fix.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-03-topbar-search-panel.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-04-wrap-cls-sheets.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-05-base-components.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-06-delivery-header.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-07-orders-cards.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-08-cart-addons.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-09-preorder-subfilters.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-10-rail-mobile-opts.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-11-canonical-grid-menu.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-12-admin-bar-tail.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-13-dashboard-bento.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-14-auth-modal.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/160-15-mobile-support-toolbar.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/170-profile-button.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/theme/175-winter-season.css?v=687" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/app/ui/brand-tokens.css?v=687" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/fonts.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/00-head.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/10-base.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/20-cards.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/30-utils.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/40-catalog.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/50-edit-mode.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/60-cart.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/70-ticker.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/80-splash.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/90-modals.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/100-chat.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/110-panel.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/120-cashier.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/130-service.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/140-topbar.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/150-rail.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-01-rail-fab-mobile.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-02-addr-panel-fix.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-03-topbar-search-panel.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-04-wrap-cls-sheets.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-05-base-components.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-06-delivery-header.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-07-orders-cards.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-08-cart-addons.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-09-preorder-subfilters.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-10-rail-mobile-opts.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-11-canonical-grid-menu.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-12-admin-bar-tail.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-13-dashboard-bento.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-14-auth-modal.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/160-15-mobile-support-toolbar.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/170-profile-button.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/theme/175-winter-season.css?v=688" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/app/ui/brand-tokens.css?v=688" media="print" onload="this.media='all'" />
   <script>
     window.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('link[media="print"]').forEach(function (l) { l.media = 'all'; });
     });
   </script>
   <noscript>
-    <link rel="stylesheet" href="/app/ui/fonts.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/00-head.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/10-base.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/20-cards.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/30-utils.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/40-catalog.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/50-edit-mode.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/60-cart.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/70-ticker.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/80-splash.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/90-modals.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/100-chat.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/110-panel.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/120-cashier.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/130-service.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/140-topbar.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/150-rail.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-01-rail-fab-mobile.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-02-addr-panel-fix.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-03-topbar-search-panel.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-04-wrap-cls-sheets.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-05-base-components.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-06-delivery-header.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-07-orders-cards.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-08-cart-addons.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-09-preorder-subfilters.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-10-rail-mobile-opts.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-11-canonical-grid-menu.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-12-admin-bar-tail.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-13-dashboard-bento.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/160-14-auth-modal.css?v=687" />
-  <link rel="stylesheet" href="/app/ui/theme/160-15-mobile-support-toolbar.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/170-profile-button.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/theme/175-winter-season.css?v=687" />
-    <link rel="stylesheet" href="/app/ui/brand-tokens.css?v=687" />
+    <link rel="stylesheet" href="/app/ui/fonts.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/00-head.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/10-base.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/20-cards.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/30-utils.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/40-catalog.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/50-edit-mode.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/60-cart.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/70-ticker.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/80-splash.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/90-modals.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/100-chat.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/110-panel.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/120-cashier.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/130-service.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/140-topbar.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/150-rail.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-01-rail-fab-mobile.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-02-addr-panel-fix.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-03-topbar-search-panel.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-04-wrap-cls-sheets.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-05-base-components.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-06-delivery-header.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-07-orders-cards.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-08-cart-addons.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-09-preorder-subfilters.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-10-rail-mobile-opts.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-11-canonical-grid-menu.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-12-admin-bar-tail.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-13-dashboard-bento.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/160-14-auth-modal.css?v=688" />
+  <link rel="stylesheet" href="/app/ui/theme/160-15-mobile-support-toolbar.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/170-profile-button.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/theme/175-winter-season.css?v=688" />
+    <link rel="stylesheet" href="/app/ui/brand-tokens.css?v=688" />
   </noscript>
   <!-- [tg-splash-menu-fix-v3] решение о сплэше в <head> = ТО ЖЕ, что в core/splash.js (один в один).
      Расхождение даёт «мигание»: сплэш рисуется в первом кадре, а затем JS его снимает (или наоборот). -->
@@ -5519,39 +5530,15 @@ html body #tickerTrack .tickerGroup > span {
       <button class="cta" id="checkoutBtn">Оформить заказ</button>
     </div>
   </div>
-<script type="module" src="/dist/main.bundle.js?v=687"></script>
-  <div id="installBanner" hidden style="
-        position: fixed;
-        left: 12px;
-        right: 12px;
-        bottom: 86px;
-        z-index: 90;
-        background: #12303e;
-        color: #fff;
-        border-radius: 14px;
-        padding: 12px 14px;
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
-      ">
-    <span style="flex: 1; font-size: 14px">📲 Установите приложение — карта всегда под рукой</span>
-    <button id="installBtn" style="
-          background: #2e6f8e;
-          border: none;
-          color: #fff;
-          border-radius: 10px;
-          padding: 8px 12px;
-          font-weight: 700;
-        ">
-      OK
-    </button>
-    <button id="installClose" aria-label="Закрыть уведомление об установке" style="background: none; border: none; color: #9fb2c6; font-size: 16px">
-      ✕
-    </button>
+<script type="module" src="/dist/main.bundle.js?v=688"></script>
+  <div id="installBanner" class="ios-install-hint" hidden>
+    <div id="installBannerText">Добавьте приложение на главный экран</div>
+    <button id="installBtn" class="install-hint-action" type="button">Добавить</button>
+    <button id="installClose" aria-label="Закрыть уведомление об установке" type="button">✕</button>
   </div>
-  <div id="iosHint" class="ios-install-hint" role="status" hidden>
-    <span id="iosHintText"></span>
+  <div id="iosHint" class="ios-install-hint" hidden>
+    <div id="iosHintText">Добавьте приложение на главный экран</div>
+    <a id="iosHintAction" class="install-hint-action" href="/install.html?from=app">Как добавить</a>
     <button id="iosHintClose" type="button" aria-label="Закрыть подсказку установки">✕</button>
   </div>
   <style>
