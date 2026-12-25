@@ -82,9 +82,12 @@ html.winter-2026 header.topbar::before {
 
 /* Customer-only festive overlay surfaces. Paint underneath content; never
    change dimensions, scroll containers, hit targets, QR pixels, or backdrop. */
-html.winter-2026:not([data-staff-role]) #panel #pvProfile {
-  background-image: var(--winter-snow, none), var(--profile-canvas-image, none);
-  background-size: 132px 146px, auto;
+/* Keep the profile scroll canvas plain in both brands; the decoration lives
+   behind the profile content and does not alter scroll geometry or controls. */
+html.winter-2026:not([data-staff-role]) #panel #pvProfile > :is(#profileBox, #profileNoUser) {
+  background-image: var(--winter-snow, none);
+  background-size: 132px 146px;
+  background-repeat: repeat;
 }
 html.winter-2026:not([data-staff-role]) :is(
   #profileBox > .profile-identity, #profileCoffeeSection, #profileOrdersSection,
@@ -150,7 +153,7 @@ html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard > .qr-winter-decor
   }
 }
 @media (forced-colors: active) {
-  html.winter-2026:not([data-staff-role]) #panel #pvProfile { background-image: var(--profile-canvas-image, none); background-size: auto; }
+  html.winter-2026:not([data-staff-role]) #panel #pvProfile > :is(#profileBox, #profileNoUser) { background-image: none; }
   html.winter-2026:not([data-staff-role]) :is(
     #profileBox > .profile-identity, #profileCoffeeSection, #profileOrdersSection,
     #ordersModal .omCard, #orderTrackModal .ot-card,

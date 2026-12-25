@@ -57,7 +57,8 @@ for (const brand of ['coffee','delivery']) for (const viewport of views) {
     await page.screenshot({path:info.outputPath('profile.png')});
     await verifyPaintOnly(page,'#profileBox > .profile-identity');
     if(after){
-      await verifyPaintOnly(page,'#pvProfile');
+      await expect(profile).toHaveCSS('background-image','none');
+      await verifyPaintOnly(page,'#pvProfile',/winter-2026/,'#profileBox');
     }
     if(brand==='coffee'){
       await page.locator('#qrOpenProfile').click();await expect(page.locator('#qrModal')).toHaveClass(/show/);
