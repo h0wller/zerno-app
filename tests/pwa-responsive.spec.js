@@ -574,8 +574,12 @@ test.describe('In-flow installation hints keep the active viewport stable', () =
       }));
       await page.evaluate(() => window.scrollTo({ top: 500, behavior: 'instant' }));
       await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
+      // Exercise the observed late font-size rounding independently of the
+      // host's CSS/font loading speed. A fixed CTA width must survive it.
+      const fontSizeProbe = await page.addStyleTag({ content: '#installBtn { font-size:13.25px; }' });
       const before = await measure();
       await delayedNativePrompt(page);
+      await fontSizeProbe.evaluate(el => el.remove());
       await expect(page.locator('#installBtn')).toHaveText('Добавить');
       await expect.poll(measure).toEqual(before);
       const nextWidth = testInfo.project.use.hasTouch ? 390 : 1100;
@@ -705,5 +709,91 @@ test.describe('In-flow installation hints keep the active viewport stable', () =
     await expect(page.locator('#installBanner')).toBeHidden();
     await delayedNativePrompt(page);
     await expect(page.locator('#installBanner')).toBeHidden();
+  });
+
+  for (const brand of ['coffee', 'delivery']) {
+    test(`${brand}: compact landscape install action preserves header and catalog across rotation`, async ({ page }) => {
+      await page.addInitScript(() => {
+        sessionStorage.setItem('splashDone', '1');
+        localStorage.setItem('zt_onb', '1');
+      });
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goto('/?brand=' + brand, { waitUntil: 'domcontentloaded' });
+      const compact = page.getByRole('button', { name: 'Установить приложение', exact: true });
+      const banner = page.locator('#installBanner');
+      const grid = brand === 'coffee' ? '#grid' : '#deliveryGrid';
+      const rail = brand === 'coffee' ? '#rail' : '#deliveryRail';
+      await expect(page.locator(grid + ' .card:not(.skeleton-card)').first()).toBeVisible({ timeout: 10000 });
+      for (const viewport of [
+        { width: 568, height: 320 }, { width: 667, height: 375 },
+        { width: 844, height: 390 }, { width: 1024, height: 390 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await expect(compact).toBeVisible();
+        await expect(banner).toBeHidden();
+        const layout = await page.evaluate(({ grid, rail }) => {
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const install = rect('#installCompact');
+          const header = rect('header.topbar');
+          const overlaps = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          return {
+            width: install.width, height: install.height,
+            inHeader: install.left >= header.left && install.right <= header.right &&
+              install.top >= header.top && install.bottom <= header.bottom,
+            overlap: ['#venueToggle', '#headerBrand', '#profileTopBtn', '#supportLauncherHost'].some(selector => overlaps(install, rect(selector))),
+            overflow: document.documentElement.scrollWidth > innerWidth,
+            descriptionBottom: rect(grid + ' .card:not(.skeleton-card) .cbody > .desc').bottom,
+            railTop: rect(rail).top,
+          };
+        }, { grid, rail });
+        expect(layout.width).toBeGreaterThanOrEqual(44);
+        expect(layout.height).toBeGreaterThanOrEqual(44);
+        expect(layout.inHeader).toBe(true);
+        expect(layout.overlap).toBe(false);
+        expect(layout.overflow).toBe(false);
+        if (viewport.width >= 821) expect(layout.descriptionBottom).toBeLessThanOrEqual(layout.railTop - 4);
+      }
+      await page.evaluate(() => window.scrollTo({ top: 500, behavior: 'instant' }));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
+      const measure = () => page.locator(grid).evaluate(el => ({
+        y: scrollY, top: el.getBoundingClientRect().top,
+        header: document.querySelector('header.topbar').getBoundingClientRect().height,
+      }));
+      const before = await measure();
+      await delayedNativePrompt(page);
+      await expect.poll(measure).toEqual(before);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(compact).toBeHidden();
+      await expect(banner).toBeHidden();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(banner).toBeVisible();
+      await expect(page.locator('#installBtn')).toHaveText('Добавить');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect(compact).toBeVisible();
+      await compact.click();
+      await expect.poll(() => page.evaluate(() => window.__lateInstallCalls)).toBe(1);
+      await expect(compact).toBeHidden();
+      await expect(page).toHaveURL(new RegExp('brand=' + brand));
+    });
+  }
+
+  test('iOS compact landscape action opens the guide and installed mode has no header action', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+    });
+    await page.addInitScript(() => { sessionStorage.setItem('splashDone', '1'); localStorage.setItem('zt_onb', '1'); });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
+    const compact = page.getByRole('button', { name: 'Установить приложение', exact: true });
+    await expect(compact).toBeVisible();
+    await expect(page.locator('#iosHint')).toBeHidden();
+    await compact.click();
+    await expect(page).toHaveURL(/install\.html\?from=app&brand=delivery/);
+    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true, configurable: true }));
+    await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
+    await expect(compact).toBeHidden();
+    await expect(page.locator('#iosHint')).toBeHidden();
   });
 });

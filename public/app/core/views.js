@@ -106,7 +106,10 @@ var rules = [
  '#iosHint[hidden],#installBanner[hidden] { display:none !important; }',
  '#iosHintText,#installBannerText { flex:1 1 125px; min-width:0; }',
  '#iosHintAction,#installBtn { appearance:none; display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 12px; border:0; border-radius:10px; background:#fff; color:#12303e; font:inherit; font-weight:700; text-decoration:none; cursor:pointer; }',
- '#installBtn { box-sizing:border-box; flex:0 0 9.5em; white-space:nowrap; }',
+ '#installBtn { box-sizing:border-box; width:124px; min-width:0; max-width:124px; flex:0 0 124px; white-space:nowrap; }',
+ '#installCompact { display:none; }',
+ '@media (min-width:480px) and (orientation:landscape) and (max-height:480px) { #iosHint,#installBanner { display:none; } html body header.topbar .venueWrap:has(#installCompact:not([hidden])) { width:auto; min-width:0; max-width:100%; flex:0 0 auto; align-items:center; gap:6px; } html body header.topbar .venueWrap > #installCompact:not([hidden]) { box-sizing:border-box; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; gap:6px; min-width:44px; height:44px; min-height:44px; max-height:44px; padding:0 10px; border:1px solid var(--line,#ddd); border-radius:12px; color:var(--ink,#12303e); background:var(--panel,#fff); font:700 12px "Golos Text",sans-serif; white-space:nowrap; cursor:pointer; } #installCompact span { display:none; } }',
+ '@media (min-width:740px) and (orientation:landscape) and (max-height:480px) { #installCompact span { display:inline; } }',
  '#iosHintClose,#installClose { appearance:none; flex:0 0 44px; display:grid; place-items:center; width:44px; height:44px; margin:0; padding:0; border:0; border-radius:8px; background:none; color:#fff; font-size:16px; line-height:1; cursor:pointer; }',
  '#deliveryRail button{transition:transform .15s,box-shadow .15s,background .15s}',
  '#deliveryRail button:hover{transform:translateY(-1px)}',
@@ -645,6 +648,9 @@ sv();
     } else if (venue.parentElement !== wrap) {
       wrap.insertBefore(venue, seg);
     }
+
+    var installAction = document.getElementById('installCompact');
+    if (installAction && installAction.parentElement !== wrap) wrap.insertBefore(installAction, seg);
 
     var headerControls = document.getElementById('topbar-actions');
     if (!headerControls) {

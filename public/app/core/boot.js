@@ -552,26 +552,51 @@ function installHintDismissed(key) {
 }
 
 function installHintAtTop(hint, eligible, prepare) {
+  const compact = document.getElementById('installCompact');
+  const shortLandscape = window.matchMedia('(min-width:480px) and (orientation:landscape) and (max-height:480px)');
+  let active = false;
   function cancel() {
-    window.removeEventListener('scroll', show);
+    window.removeEventListener('scroll', render);
   }
-  function show() {
-    if (!eligible()) { cancel(); return; }
+  function hide() {
+    active = false;
+    cancel();
+    hint.hidden = true;
+    if (compact) compact.hidden = true;
+  }
+  function render() {
+    if (!active || !eligible()) { hide(); return; }
+    if (compact && shortLandscape.matches) {
+      cancel();
+      hint.hidden = true;
+      if (prepare) prepare();
+      compact.hidden = false;
+      return;
+    }
+    if (compact) compact.hidden = true;
     if (hint.hidden && window.scrollY > 0) {
-      window.addEventListener('scroll', show, { passive: true });
+      window.addEventListener('scroll', render, { passive: true });
       return;
     }
     cancel();
     if (prepare) prepare();
     hint.hidden = false;
   }
-  return { show, cancel };
+  function show() {
+    active = true;
+    render();
+  }
+  // Rotation changes the presentation, not eligibility. Returning to portrait
+  // while scrolled must not insert the full hint until the page is at the top.
+  shortLandscape.addEventListener('change', () => { if (active) render(); });
+  return { show, hide };
 }
 
 function initInstallBanner() {
   const b = document.getElementById('installBanner');
   const btn = document.getElementById('installBtn');
   const label = document.getElementById('installBannerText');
+  const compact = document.getElementById('installCompact');
   const ua = navigator.userAgent;
   const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const inApp = /(Telegram|Instagram|FBAN|FBAV|VK|WhatsApp|Twitter)/.test(ua);
@@ -579,26 +604,26 @@ function initInstallBanner() {
   if (!b || !btn || isAudit || isIOS || inApp || isInstallMiniApp() || installed()) return;
 
   let busy = false;
-  const { show, cancel } = installHintAtTop(b, () =>
+  const { show, hide } = installHintAtTop(b, () =>
     !installed() && !isInstallMiniApp() && !installHintDismissed('zt_inst_hide') && !busy, () => {
     if (label) label.textContent = /Android/.test(ua)
       ? 'Добавьте приложение на главный экран'
       : 'Установите приложение — меню и карта под рукой';
     btn.textContent = window.__ztInstallPrompt ? 'Добавить' : 'Как добавить';
     btn.disabled = false;
+    if (compact) compact.disabled = false;
   });
   window.addEventListener('beforeinstallprompt', show);
   window.addEventListener('appinstalled', () => {
-    cancel();
+    hide();
     window.__ztInstalled = true;
     window.__ztInstallPrompt = null;
-    b.hidden = true;
   });
   // Render the actual manual fallback before catalog hydration. Native
   // eligibility only upgrades the same CTA; no delayed insertion or redirect.
   if (window.__ztInstallPrompt || /Android|Chrome|Chromium|Edg|Safari/.test(ua)) show();
 
-  btn.onclick = async () => {
+  const activate = async () => {
     if (busy || installed()) return;
     const prompt = window.__ztInstallPrompt;
     if (!prompt) {
@@ -608,10 +633,11 @@ function initInstallBanner() {
     window.__ztInstallPrompt = null;
     busy = true;
     btn.disabled = true;
+    if (compact) compact.disabled = true;
     try {
       await prompt.prompt();
       await prompt.userChoice;
-      b.hidden = true;
+      hide();
     } catch (_) {
       // The token is one-shot. A failed system prompt leaves the manual option.
       busy = false;
@@ -619,12 +645,14 @@ function initInstallBanner() {
     } finally {
       busy = false;
       btn.disabled = false;
+      if (compact) compact.disabled = false;
     }
   };
+  btn.onclick = activate;
+  if (compact) compact.onclick = activate;
   const cl = document.getElementById('installClose');
   if (cl) cl.onclick = () => {
-    cancel();
-    b.hidden = true;
+    hide();
     localStorage.setItem('zt_inst_hide', '1');
   };
 }
@@ -640,15 +668,17 @@ function initIosHint() {
   const h = document.getElementById('iosHint');
   if (!h) return;
   const action = document.getElementById('iosHintAction');
-  const { show, cancel } = installHintAtTop(h, () =>
+  const compact = document.getElementById('installCompact');
+  const { show, hide } = installHintAtTop(h, () =>
     !isStandalonePWA() && !window.__ztInstalled && !isInstallMiniApp() &&
     !installHintDismissed('zt_ios_hide'));
   show();
   if (action) action.onclick = () => { action.href = installGuideUrl(); };
+  if (compact) compact.onclick = () => { location.assign(installGuideUrl()); };
+  window.addEventListener('appinstalled', hide);
   const cl = document.getElementById('iosHintClose');
   if (cl) cl.onclick = () => {
-    cancel();
-    h.hidden = true;
+    hide();
     localStorage.setItem('zt_ios_hide', '1');
   };
 }
