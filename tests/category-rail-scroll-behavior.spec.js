@@ -102,6 +102,10 @@ for (const brand of BRANDS) {
       await expect(cartFab).toBeVisible();
     }
 
+    // The Chrome install guide is now in document flow. Let its delayed
+    // first-render geometry settle before measuring pixel-level gestures.
+    await expect(page.locator('#installBanner')).toBeVisible({ timeout: 5000 });
+
     // Repeated layout alignment must not register another scroll handler.
     await page.evaluate(() => {
       window.alignRailWithCard();
@@ -141,16 +145,27 @@ for (const brand of BRANDS) {
       contentType: 'image/png',
     });
 
+    // A delayed in-flow install hint can scroll-anchor the page after the
+    // first gesture. Measure the reversal from the actual viewport position.
+    const hiddenAt = await page.evaluate(() => window.scrollY);
+    expect(hiddenAt).toBeGreaterThan(8);
+    const catalogCard = page.locator(brand.brand === 'coffee'
+      ? '#grid .card:not(.skeleton-card)' : '#deliveryGrid .card:not(.skeleton-card)').first();
+    const cardTopWhileHidden = await catalogCard.evaluate(el => el.getBoundingClientRect().top);
     // Seven pixels upward is below threshold and must not flicker the rail.
-    await scrollTo(695);
+    await scrollTo(hiddenAt - 5);
     await expect(rail).toHaveClass(/is-scroll-fading/);
-    await scrollTo(693);
+    await scrollTo(hiddenAt - 7);
     await expect(rail).toHaveClass(/is-scroll-fading/);
     // The eighth pixel in the same direction reveals it.
-    await scrollTo(692);
+    await scrollTo(hiddenAt - 8);
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight))
       .toBe(documentHeightWhileHidden);
+    // Reversing the scroll by 8px moves the catalog by 8px, not by a layout jump.
+    await expect.poll(() => catalogCard.evaluate((el, expectedTop) =>
+      Math.abs(el.getBoundingClientRect().top - expectedTop), cardTopWhileHidden + 8
+    )).toBeLessThanOrEqual(1);
     await expect.poll(() => rail.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity)))
       .toBeGreaterThan(0.9);
     if (brand.brand === 'delivery') await expect(cartFab).not.toHaveClass(/is-scroll-fading/);
@@ -163,13 +178,13 @@ for (const brand of BRANDS) {
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
 
     // Fast reversal is handled once each direction crosses the same threshold.
-    await scrollTo(696);
+    await scrollTo(hiddenAt - 4);
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
-    await scrollTo(700);
+    await scrollTo(hiddenAt);
     await expect(rail).toHaveClass(/is-scroll-fading/);
-    await scrollTo(696);
+    await scrollTo(hiddenAt - 4);
     await expect(rail).toHaveClass(/is-scroll-fading/);
-    await scrollTo(692);
+    await scrollTo(hiddenAt - 8);
     await expect(rail).not.toHaveClass(/is-scroll-fading/);
 
     // Returning to the page top overrides the previous direction/state.
