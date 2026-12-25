@@ -1,6 +1,4 @@
 /* public/app/cart.js — Корзина доставки, умные модификаторы блюд и чекаут */
-import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
-
 (function () {
   "use strict";
 
@@ -172,16 +170,11 @@ import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
     var method = methodEl ? methodEl.value : "delivery";
     var isStaffUser = !!(typeof window.me !== "undefined" && window.me &&
       ["admin", "cashier", "dispatch"].includes(window.me.role));
-    var lunchPromo = isLunchPromoActive();
-    var pickup = lunchPromo
-      ? Math.round(sum * (isStaffUser ? 0.3 : 0.2))
-      : ((method === "pickup" || isStaffUser) ? Math.round(sum * 0.1) : 0);
-    var discLabel = lunchPromo
-      ? (isStaffUser ? "20% обеденная акция + 10% для своих" : "20% обеденная акция")
-      : (method === "pickup" ? "−10% самовывоз" : (isStaffUser ? "−10% для своих" : ""));
+    var pickup = (method === "pickup" || isStaffUser) ? Math.round(sum * 0.1) : 0;
+    var discLabel = method === "pickup" ? "−10% самовывоз" : (isStaffUser ? "−10% для своих" : "");
     var placeVal = getDeliveryPlace();
     var deliveryPricing = getDeliveryPricing(list, method, placeVal);
-    var pd = !lunchPromo && promoInfo ? promoDisc(sum, promoInfo) : 0;
+    var pd = promoInfo ? promoDisc(sum, promoInfo) : 0;
     var personalFreeShip = !!(
       promoInfo && promoInfo.kind === "freeship" && freeAutoCode &&
       String(promoInfo.code || "").toUpperCase() === String(freeAutoCode).toUpperCase()
@@ -246,18 +239,10 @@ import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
     var discEl = document.getElementById("cartDiscount");
     if (discEl) {
       if (t.pickup > 0) {
-        var discountTitle = t.lunchPromo
-          ? (t.isStaffUser
-            ? "Обеденная акция · 20% + «Для своих» · 10%"
-            : "Обеденная акция · 20%")
-          : (t.method === "pickup" ? "Самовывоз · 10%" : "Для своих · 10%");
-        var discountReason = t.lunchPromo
-          ? (t.isStaffUser
-            ? "Скидки суммируются от суммы блюд · будни, 11:00–15:00"
-            : "Будни, 11:00–15:00 · по времени доставки или самовывоза")
-          : (t.method === "pickup"
-            ? "Скидка за получение заказа самовывозом."
-            : "Скидка для сотрудника.");
+        var discountTitle = t.method === "pickup" ? "Самовывоз · 10%" : "Для своих · 10%";
+        var discountReason = t.method === "pickup"
+          ? "Скидка за получение заказа самовывозом."
+          : "Скидка для сотрудника.";
         discEl.innerHTML =
           '<span class="csl-main"><span>' + discountTitle + '</span><strong>−' + fmt(t.pickup) + '</strong></span>' +
           '<small class="csl-explain">' + discountReason + '</small>';
