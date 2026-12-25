@@ -2,7 +2,7 @@
    Без IIFE: fix-views.js оборачивает window.renderMenu(499) и window.renderRail(502),
    читает CATS лексически (406). Все объявления — top-level var/function. */
 import { attachGridDnD, canDragMenu, dragAttr } from './core/dnd.js';
-import { getVisibleComposition } from './core/menu-content.js';
+import { getVisibleComposition, guestRailCategories } from './core/menu-content.js';
 import { getMenuBadgeClass, getMenuBadgeLabel } from './core/menu-badges.js';
 import { calculateDishKbju } from './core/nutrition.js';
 window.cat = 'coffee'; /* Ф5.6-финал шаг 4-fix: menu-editor читает cat голым */
@@ -36,7 +36,9 @@ function ensureRailButtons() {
   const current = new Map(
     Array.from(rail.querySelectorAll('button[data-cat]')).map(button => [button.dataset.cat, button])
   );
-  CATS.forEach(c => {
+  const categories = guestRailCategories(CATS, coffeePool(), editMode || ['admin', 'cashier', 'dispatch'].includes(me?.role));
+  if (!categories.some(c => c.id === cat)) cat = categories[0]?.id || 'coffee';
+  categories.forEach((c, index) => {
     if (current.has(c.id)) return;
     const button = document.createElement('button');
     button.type = 'button';
@@ -44,10 +46,11 @@ function ensureRailButtons() {
     button.setAttribute('aria-label', c.l);
     button.title = c.l;
     button.innerHTML = '<span class="re">' + c.e + '</span><span class="category-label">' + c.l + '</span>';
-    rail.appendChild(button);
+    const next = categories.slice(index + 1).map(item => current.get(item.id)).find(Boolean);
+    rail.insertBefore(button, next || null);
   });
   rail.querySelectorAll('button[data-cat]').forEach(button => {
-    if (!CATS.some(c => c.id === button.dataset.cat)) button.remove();
+    if (!categories.some(c => c.id === button.dataset.cat)) button.remove();
   });
 }
 ensureRailButtons();
@@ -56,6 +59,7 @@ $('#rail').setAttribute('role', 'group');
 $('#rail').setAttribute('aria-label', 'Категории меню');
 
 function renderRail() {
+  ensureRailButtons();
   document.querySelectorAll('#rail button').forEach(b => {
     const selected = b.dataset.cat === cat;
     b.classList.toggle('on', selected);
@@ -127,6 +131,7 @@ function findDishForZoom(src, name, explicitItem) {
 }
 
 function renderMenu() {
+  renderRail();
   const list = visibleCoffeeItems();
 
   const getFallbackPrice = item => {

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { useActiveDeliveryDrinks } from './fixtures/active-delivery-drinks.js';
 
 const BRANDS = [
   { brand: 'coffee', rail: '#rail', active: '#rail button.on' },
@@ -420,6 +421,7 @@ for (const width of [390, 820, 1024]) {
   test(`delivery scroll spy exposes the visible category without changing filter selection at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+    await useActiveDeliveryDrinks(page);
     await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
     const rail = page.locator('#deliveryRail');
     await expect(rail.locator('button[data-dcat]')).toHaveCount(5, { timeout: 15000 });

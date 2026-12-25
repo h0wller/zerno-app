@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { useActiveDeliveryDrinks } from './fixtures/active-delivery-drinks.js';
 
 const CASES = [
   { brand: 'coffee', head: '#menuView .menu-head', rail: '#rail', tickerBg: 'rgb(18, 58, 107)' },
@@ -889,6 +890,7 @@ test('category tabs expose their selected state and remain keyboard reachable', 
 test('switching delivery categories scrolls content below the sticky topbar without moving the floating rail', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+  await useActiveDeliveryDrinks(page);
   await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
 
   const rail = page.locator('#deliveryRail');
@@ -960,6 +962,7 @@ test('switching delivery categories scrolls content below the sticky topbar with
 test('delivery desktop rail keeps its initial catalog-row anchor across category changes', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+  await useActiveDeliveryDrinks(page);
   await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
 
   const rail = page.locator('#deliveryRail');
@@ -999,6 +1002,7 @@ test('delivery desktop rail keeps its initial catalog-row anchor across category
 test('category navigation keeps secondary delivery filters separate from primary tabs', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+  await useActiveDeliveryDrinks(page);
   await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
 
   const rail = page.locator('#deliveryRail');
@@ -1026,6 +1030,7 @@ test('category navigation keeps secondary delivery filters separate from primary
 test('delivery: optional filters expand below a stable desktop rail anchor', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+  await useActiveDeliveryDrinks(page);
   await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
 
   const rail = page.locator('#deliveryRail');
@@ -1103,7 +1108,7 @@ test('delivery desktop single-meta cards keep equal description and composition 
     })),
   ];
 
-  await page.evaluate((items) => { window.DMENU = items; }, fixtures);
+  await page.evaluate((items) => { window.DMENU = items; window.renderDeliveryRail(); }, fixtures);
 
   const measure = async (category) => {
     await page.locator('#deliveryRail [data-dcat="' + category + '"]').click();
@@ -1223,6 +1228,7 @@ test('delivery desktop rail keeps its captured anchor when filters disappear dur
 test('delivery wrapper keeps full horizontal width when switching categories at 1000px', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1000, height: 834 });
   await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+  await useActiveDeliveryDrinks(page);
   await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
 
   const rail = page.locator('#deliveryRail');
@@ -1963,24 +1969,31 @@ test('switching brands exposes only the active floating rail in both directions'
   }
 });
 
-test('category rails retain the original emoji icons for both brands', async ({ page }) => {
-  for (const brand of ['coffee', 'delivery']) {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
-    await page.goto('/?brand=' + brand, { waitUntil: 'domcontentloaded' });
-    const railSelector = brand === 'coffee' ? '#rail' : '#deliveryRail';
-    const rail = page.locator(railSelector);
-    await expect(rail).toBeVisible({ timeout: 10000 });
-    const icons = rail.locator('button .re');
-    await expect(icons).not.toHaveCount(0);
-    await expect.poll(() => icons.evaluateAll(nodes => nodes.every(node => {
-      const svg = node.querySelector('svg');
-      return !svg && node.textContent.trim().length > 0;
+test.describe('category rail icon catalogue fixture', () => {
+  // This test navigates between brands; the installed service worker can serve
+  // cached /api/dmenu data on the second navigation before page.route sees it.
+  // The icon/layout contract is independent of service-worker caching.
+  test.use({ serviceWorkers: 'block' });
+  test('category rails retain the original emoji icons for both brands', async ({ page }) => {
+    await useActiveDeliveryDrinks(page);
+    for (const brand of ['coffee', 'delivery']) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.addInitScript(() => sessionStorage.setItem('splashDone', '1'));
+      await page.goto('/?brand=' + brand, { waitUntil: 'domcontentloaded' });
+      const railSelector = brand === 'coffee' ? '#rail' : '#deliveryRail';
+      const rail = page.locator(railSelector);
+      await expect(rail).toBeVisible({ timeout: 10000 });
+      const icons = rail.locator('button .re');
+      await expect(icons).not.toHaveCount(0);
+      await expect.poll(() => icons.evaluateAll(nodes => nodes.every(node => {
+        const svg = node.querySelector('svg');
+        return !svg && node.textContent.trim().length > 0;
 
-    }))).toBe(true);
-    await expect(rail.locator('button')).toHaveCount(brand === 'coffee' ? 6 : 5);
-    await expect(rail.locator('button').first()).toHaveAttribute('aria-pressed', 'true');
-  }
+      }))).toBe(true);
+      await expect(rail.locator('button')).toHaveCount(brand === 'coffee' ? 6 : 5);
+      await expect(rail.locator('button').first()).toHaveAttribute('aria-pressed', 'true');
+    }
+  });
 });
 
 test('coffee rail labels use the refined coffee typography without changing Friday', async ({ page }) => {

@@ -18,3 +18,11 @@ export function getVisibleComposition(item) {
 
   return hasTextComposition ? [] : composition;
 }
+
+/** Temporarily omit a guest-facing drinks destination with no available items.
+ * The catalogue, staff/editor categories and other guest destinations stay intact.
+ */
+export function guestRailCategories(categories, items, staffOrEditor = false) {
+  if (staffOrEditor || items.some(item => item.cat === 'drinks' && Boolean(item.on))) return categories;
+  return categories.filter(category => category.id !== 'drinks');
+}

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { useActiveDeliveryDrinks } from './fixtures/active-delivery-drinks.js';
 
 const CASES = [
   { brand: 'coffee', rail: '#rail' },
@@ -24,6 +25,7 @@ for (const brand of CASES) {
         localStorage.setItem('zt_inst_hide', '1');
         localStorage.setItem('zt_ios_hide', '1');
       });
+      if (brand.brand === 'delivery') await useActiveDeliveryDrinks(page);
       await page.goto(`/?brand=${brand.brand}`, { waitUntil: 'domcontentloaded' });
 
       const rail = page.locator(brand.rail);
