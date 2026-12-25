@@ -1,6 +1,4 @@
 /* public/app/cart.js — Корзина доставки, умные модификаторы блюд и чекаут */
-import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
-
 (function () {
   "use strict";
 
@@ -91,58 +89,6 @@ import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
     return { baseZoneFee: zone ? (Number(zone.fee) || 0) : 0 };
   }
 
-  function getLunchPromoTimeParts() {
-    var slotEl = document.getElementById("checkoutSlot");
-    var slotVal = slotEl ? slotEl.value : "asap";
-    if (!slotVal) return null;
-
-    if (slotVal !== "asap") {
-      var match = slotVal.match(/^(\d{2})\.(\d{2})\s*\|\s*(\d{2}):(\d{2})/);
-      if (!match) return null;
-      var day = match[1], month = match[2];
-      var now = new Date(Date.now() + 2 * 60 * 60 * 1000);
-      var year = now.getUTCFullYear();
-      var targetDate = Date.UTC(year, Number(month) - 1, Number(day));
-      var todayDate = Date.UTC(year, now.getUTCMonth(), now.getUTCDate());
-      if (targetDate < todayDate) targetDate = Date.UTC(year + 1, Number(month) - 1, Number(day));
-      var selectedWeekday = new Date(targetDate).getUTCDay();
-      return {
-        dayOfWeek: selectedWeekday,
-        hour: Number(match[3]),
-        minute: Number(match[4]),
-      };
-    }
-
-    var kaliningradNow = new Date(Date.now() + 2 * 60 * 60 * 1000);
-    var clock = typeof window.getKaliningradTime === "function"
-      ? window.getKaliningradTime()
-      : { hour: kaliningradNow.getUTCHours(), minute: kaliningradNow.getUTCMinutes() };
-    return {
-      dayOfWeek: kaliningradNow.getUTCDay(),
-      hour: Number(clock.hour),
-      minute: Number(clock.minute),
-    };
-  }
-
-  function isLunchPromoActive() {
-    var time = getLunchPromoTimeParts();
-    if (!time || time.dayOfWeek < 1 || time.dayOfWeek > 5) return false;
-    var minuteOfDay = time.hour * 60 + time.minute;
-    return minuteOfDay >= 11 * 60 && minuteOfDay < 15 * 60;
-  }
-
-  function scheduleLunchPromoRefresh() {
-    var delay = getNextLunchPromoBoundaryDelay(new Date());
-    window.setTimeout(function () {
-      var slotEl = document.getElementById("checkoutSlot");
-      if (!slotEl || slotEl.value === "asap") {
-        paintTotals();
-        refreshPromoLine(totalsNow().sum);
-      }
-      scheduleLunchPromoRefresh();
-    }, delay + 100);
-  }
-
   function getDeliveryPricing(list, method, placeVal) {
     if (method !== "delivery") {
       return { fee: 0, baseZoneFee: 0, awaitingPlace: false };
@@ -172,16 +118,11 @@ import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
     var method = methodEl ? methodEl.value : "delivery";
     var isStaffUser = !!(typeof window.me !== "undefined" && window.me &&
       ["admin", "cashier", "dispatch"].includes(window.me.role));
-    var lunchPromo = isLunchPromoActive();
-    var pickup = lunchPromo
-      ? Math.round(sum * (isStaffUser ? 0.3 : 0.2))
-      : ((method === "pickup" || isStaffUser) ? Math.round(sum * 0.1) : 0);
-    var discLabel = lunchPromo
-      ? (isStaffUser ? "20% обеденная акция + 10% для своих" : "20% обеденная акция")
-      : (method === "pickup" ? "−10% самовывоз" : (isStaffUser ? "−10% для своих" : ""));
+    var pickup = (method === "pickup" || isStaffUser) ? Math.round(sum * 0.1) : 0;
+    var discLabel = method === "pickup" ? "−10% самовывоз" : (isStaffUser ? "−10% для своих" : "");
     var placeVal = getDeliveryPlace();
     var deliveryPricing = getDeliveryPricing(list, method, placeVal);
-    var pd = !lunchPromo && promoInfo ? promoDisc(sum, promoInfo) : 0;
+    var pd = promoInfo ? promoDisc(sum, promoInfo) : 0;
     var personalFreeShip = !!(
       promoInfo && promoInfo.kind === "freeship" && freeAutoCode &&
       String(promoInfo.code || "").toUpperCase() === String(freeAutoCode).toUpperCase()
@@ -197,7 +138,6 @@ import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
       baseZoneFee: deliveryPricing.baseZoneFee,
       freeShip: !!(promoInfo && promoInfo.kind === "freeship" && method === "delivery"),
       personalFreeShip: personalFreeShip,
-      lunchPromo: lunchPromo,
       placeVal: placeVal,
       pd: pd,
       awaitingPlace: !!deliveryPricing.awaitingPlace,
@@ -246,18 +186,10 @@ import { getNextLunchPromoBoundaryDelay } from "./core/lunch-promo-time.js";
     var discEl = document.getElementById("cartDiscount");
     if (discEl) {
       if (t.pickup > 0) {
-        var discountTitle = t.lunchPromo
-          ? (t.isStaffUser
-            ? "Обеденная акция · 20% + «Для своих» · 10%"
-            : "Обеденная акция · 20%")
-          : (t.method === "pickup" ? "Самовывоз · 10%" : "Для своих · 10%");
-        var discountReason = t.lunchPromo
-          ? (t.isStaffUser
-            ? "Скидки суммируются от суммы блюд · будни, 11:00–15:00"
-            : "Будни, 11:00–15:00 · по времени доставки или самовывоза")
-          : (t.method === "pickup"
-            ? "Скидка за получение заказа самовывозом."
-            : "Скидка для сотрудника.");
+        var discountTitle = t.method === "pickup" ? "Самовывоз · 10%" : "Для своих · 10%";
+        var discountReason = t.method === "pickup"
+          ? "Скидка за получение заказа самовывозом."
+          : "Скидка для сотрудника.";
         discEl.innerHTML =
           '<span class="csl-main"><span>' + discountTitle + '</span><strong>−' + fmt(t.pickup) + '</strong></span>' +
           '<small class="csl-explain">' + discountReason + '</small>';
@@ -391,31 +323,9 @@ async function refreshPromoLine(sum) {
   var line = document.getElementById('cartPromoLine');
   if (!line) return;
 
-  var lunchPromo = isLunchPromoActive();
   var user = typeof window.me !== "undefined" ? window.me : null;
   var personalCode = "";
-  if (lunchPromo) {
-    personalCode = await getPersonalFreeCode();
-    var canUsePersonalCode = !!(personalCode && user && freeAutoSuppressedFor !== user.id);
-    if (canUsePersonalCode) {
-      if (cartPromoCode !== personalCode) promoInfo = null;
-      cartPromoCode = personalCode;
-      var promoInputDuringLunch = document.getElementById('cartPromo');
-      if (promoInputDuringLunch) promoInputDuringLunch.value = personalCode;
-    } else {
-      promoInfo = null;
-      if (cartPromoCode) {
-        cartPromoCode = '';
-        localStorage.removeItem('zt_cartpromo');
-        var blockedPromoInput = document.getElementById('cartPromo');
-        if (blockedPromoInput) blockedPromoInput.value = '';
-        line.innerHTML = '<span>Обеденная акция: обычные промокоды отключены. Бонус бесплатной доставки за регистрацию остаётся доступен.</span>';
-        line.style.color = '#B3372B';
-        paintTotals();
-        return;
-      }
-    }
-  } else if (!cartPromoCode) {
+  if (!cartPromoCode) {
     var autoCode = await tryAutoFreeCode();
     if (autoCode) {
       cartPromoCode = autoCode;
@@ -434,7 +344,7 @@ async function refreshPromoLine(sum) {
 
   try {
     var r = await fetch(API_BASE + '/api/promo/info?code=' + encodeURIComponent(cartPromoCode)).then(function (x) { return x.json(); });
-    if (r.ok && (!lunchPromo || (r.kind === 'freeship' && r.code === personalCode))) {
+    if (r.ok) {
       promoInfo = r;
       localStorage.setItem('zt_cartpromo', cartPromoCode);
       var isPersonalRegistrationCode = r.kind === 'freeship' && personalCode &&
@@ -1451,7 +1361,7 @@ function renderCartBase() {
         };
       }),
     };
-    if (cartPromoCode && (!isLunchPromoActive() || (promoInfo && promoInfo.kind === 'freeship'))) body.promo = cartPromoCode;
+    if (cartPromoCode) body.promo = cartPromoCode;
 
     // Reuse the same key across retries and reloads until the server confirms the order.
     body.client_order_id = getPendingClientOrderId();
@@ -1602,7 +1512,6 @@ function renderCartBase() {
 
   window.restoreCheckoutDraft = restoreDraft;
   restoreDraft();
-  scheduleLunchPromoRefresh();
 
   /* Кнопка «Перейти в меню» */
   document.addEventListener("click", function (e) {
