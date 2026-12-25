@@ -167,6 +167,29 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+@media (min-width: 760px) and (min-height: 600px) {
+  #brandSplashStatic .spInner,
+  #brandSplash .spInner { max-width: 820px; }
+  #brandSplashStatic .spSub,
+  #brandSplash .spSub {
+    font-size: clamp(2rem, 0.6rem + 2.1vw, 2.5rem);
+    margin-bottom: 32px;
+  }
+  #brandSplashStatic .spBtns,
+  #brandSplash .spBtns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  #brandSplashStatic .spBtn,
+  #brandSplash .spBtn { padding: 28px 24px; }
+  #brandSplashStatic .spBtn .em,
+  #brandSplash .spBtn .em { height: 122px; margin-bottom: 14px; }
+  #brandSplashStatic .spPizza .em img,
+  #brandSplash .spPizza .em img { width: min(100%, 270px); height: auto; max-height: 68px; }
+  #brandSplashStatic .spCoffee .em img,
+  #brandSplash .spCoffee .em img { width: min(100%, 124px); height: auto; max-height: 120px; }
+  #brandSplashStatic .spBtn .bt,
+  #brandSplash .spBtn .bt { font-size: 19px; }
+  #brandSplashStatic .spBtn small,
+  #brandSplash .spBtn small { font-size: 14px; }
+}
 @keyframes spRise {
   from { opacity: 1; transform: translateY(16px); }
   to { opacity: 1; transform: none; }

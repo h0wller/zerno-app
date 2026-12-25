@@ -230,3 +230,35 @@ for(const brand of ['coffee','delivery'])for(const platform of ['standalone','tg
     expect(forced.snow).toBe('none');
   });
 }
+
+test('desktop chooser has a balanced two-card layout and season remains paint-only', async ({page}, testInfo) => {
+  await page.setViewportSize({width:1440,height:900});
+  await page.clock.setFixedTime(inSeason);
+  await page.goto('/');
+  const splash=page.locator('#brandSplashStatic, #brandSplash').first();
+  await expect(splash).toBeVisible();
+  await expect(page.locator('html')).toHaveClass(/winter-2026/);
+  const geometry=()=>splash.evaluate(el=>{
+    const inner=el.querySelector('.spInner');
+    const pizza=el.querySelector('.spPizza');
+    const coffee=el.querySelector('.spCoffee');
+    return [inner.offsetWidth, pizza.offsetWidth, pizza.offsetHeight, coffee.offsetWidth, coffee.offsetHeight,
+      pizza.offsetTop, coffee.offsetTop];
+  });
+  const first=await geometry();
+  expect(first[0]).toBeGreaterThanOrEqual(760);
+  expect(first[1]).toBe(first[3]);
+  expect(first[2]).toBe(first[4]);
+  expect(first[5]).toBe(first[6]);
+  await expect.poll(()=>splash.locator('.spPizza').evaluate(el=>getComputedStyle(el).backgroundImage)).toContain('delivery-garland.svg');
+  await expect.poll(()=>splash.locator('.spCoffee').evaluate(el=>getComputedStyle(el).backgroundImage)).toContain('coffee-garland.svg');
+  await page.screenshot({path:testInfo.outputPath('desktop-winter.png'),animations:'disabled'});
+  await page.evaluate(()=>document.documentElement.classList.remove('winter-2026'));
+  expect(await geometry()).toEqual(first);
+  await expect.poll(()=>splash.locator('.spPizza').evaluate(el=>getComputedStyle(el).backgroundImage)).not.toContain('winter-2026');
+  await page.evaluate(()=>document.documentElement.classList.add('winter-2026'));
+  await splash.locator('.spPizza').click({trial:true});
+  await splash.locator('.spCoffee').click({trial:true});
+  await page.emulateMedia({forcedColors:'active'});
+  expect(await splash.evaluate(el=>getComputedStyle(el,'::before').content)).toBe('none');
+});

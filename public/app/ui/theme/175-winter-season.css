@@ -57,6 +57,28 @@ html.winter-2026 header.topbar::before {
     background: var(--winter-menu, none) center / contain no-repeat;
   }
 }
+/* Both brand options share one festive scene, with their own artwork.
+   Paint only the card surfaces; no overlays or moving decoration. */
+html.winter-2026 :is(#brandSplashStatic, #brandSplash) {
+  background-image:
+    url("/images/winter-2026/coffee-snow.svg"),
+    radial-gradient(circle at 12% 8%, rgba(18, 58, 107, .11), transparent 46%),
+    radial-gradient(circle at 92% 96%, rgba(179, 55, 43, .10), transparent 45%);
+  background-size: 176px 194px, auto, auto;
+  background-repeat: repeat, no-repeat, no-repeat;
+}
+html.winter-2026 :is(#brandSplashStatic, #brandSplash) .spPizza {
+  background-image: url("/images/winter-2026/delivery-garland.svg");
+  background-position: center top;
+  background-size: min(100%,390px) 13px;
+  background-repeat: repeat-x;
+}
+html.winter-2026 :is(#brandSplashStatic, #brandSplash) .spCoffee {
+  background-image: url("/images/winter-2026/coffee-garland.svg");
+  background-position: center top;
+  background-size: min(100%,390px) 13px;
+  background-repeat: repeat-x;
+}
 /* The chooser has room above its title only on taller screens. */
 @media (min-height: 760px) {
   html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before {
@@ -66,9 +88,28 @@ html.winter-2026 header.topbar::before {
     left: 50%;
     transform: translateX(-50%);
     width: min(100%, 520px);
-    height: min(143px, 17vh);
+    height: min(148px, 17dvh);
     pointer-events: none;
-    background: url("/images/winter-2026/splash.svg") center top / 100% 100% no-repeat;
+    background: url("/images/winter-2026/splash.svg") center top / contain no-repeat;
+  }
+}
+@media (min-width: 760px) and (min-height: 760px) {
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before {
+    top: max(0px, calc(50% - 342px));
+    width: min(100%, 720px);
+    height: min(178px, 19dvh);
+  }
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::after {
+    content: "";
+    position: absolute;
+    inset-inline: clamp(20px, 5vw, 80px);
+    bottom: max(28px, env(safe-area-inset-bottom, 0px));
+    height: 60px;
+    pointer-events: none;
+    background-image: url("/images/winter-2026/delivery-menu.svg"), url("/images/winter-2026/coffee-menu.svg");
+    background-position: left bottom, right bottom;
+    background-size: 154px 54px, 154px 54px;
+    background-repeat: no-repeat;
   }
 }
 @media (forced-colors: active) {
@@ -77,7 +118,10 @@ html.winter-2026 header.topbar::before {
   html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::before,
   html.winter-2026:not([data-staff-role]) header.topbar:not(:has(#mbonusBtn:not([hidden]), #venueToggle[aria-expanded="true"])) #headerBrand::after,
   html.winter-2026:not([data-staff-role]) body :is(#menuView, #deliveryView) .menu-head::after,
-  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before { content: none; }
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::before,
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash)::after { content: none; }
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash),
+  html.winter-2026 :is(#brandSplashStatic, #brandSplash) :is(.spPizza,.spCoffee) { background-image: none; }
 }
 
 /* Customer-only festive overlay surfaces. Paint underneath content; never
@@ -96,7 +140,7 @@ html.winter-2026:not([data-staff-role]) :is(
 ) {
   background-image: var(--winter-garland, none);
   background-position: center top;
-  background-size: min(390px, 100%) 9px;
+  background-size: min(390px, 100%) 12px;
   background-repeat: repeat-x;
 }
 /* Delivery's dynamically injected brand surface uses background shorthand
@@ -106,7 +150,7 @@ html.winter-2026:not([data-staff-role]) #panel #profileBox #profileOrdersSection
 html.winter-2026:not([data-staff-role]) #panel #profileBox #bonusBox {
   background-image: var(--winter-garland, none);
   background-position: center top;
-  background-size: min(390px, 100%) 9px;
+  background-size: min(390px, 100%) 12px;
   background-repeat: repeat-x;
 }
 html.winter-2026:not([data-staff-role]) :is(#cartScrollBody, #chatPanel .chat-m) {
@@ -124,7 +168,7 @@ html.winter-2026:not([data-staff-role]) #qrModal.show #qrCard > .qr-winter-decor
   pointer-events: none;
   background-image: var(--winter-garland, none), var(--winter-garland, none);
   background-position: center top, center bottom;
-  background-size: min(390px, 100%) 9px, min(390px, 100%) 9px;
+  background-size: min(390px, 100%) 12px, min(390px, 100%) 12px;
   background-repeat: repeat-x, repeat-x;
 }
 @media (orientation: portrait) and (min-height: 640px) {
