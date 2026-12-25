@@ -535,6 +535,39 @@ function installGuideUrl() {
   return '/install.html?from=app&brand=' + brand;
 }
 
+// A real in-flow hint belongs to the initial layout. If startup restores a
+// scrolled viewport, wait for the user to return to the top instead of shifting
+// the catalog below them. Refreshing an already visible CTA does not insert it.
+function isInstallMiniApp() {
+  // The host bridge can be present before the asynchronous Telegram script has
+  // populated __isTgMiniApp. Do not insert a hint during that initial window.
+  return Boolean(window.__isTgMiniApp || window.TelegramWebviewProxy ||
+    window.TelegramGameProxy || window.webkit?.messageHandlers?.webApp);
+}
+
+function installHintDismissed(key) {
+  // Optional installation UI must never prevent startup when storage is denied.
+  try { return Boolean(localStorage.getItem(key)); }
+  catch (_) { return true; }
+}
+
+function installHintAtTop(hint, eligible, prepare) {
+  function cancel() {
+    window.removeEventListener('scroll', show);
+  }
+  function show() {
+    if (!eligible()) { cancel(); return; }
+    if (hint.hidden && window.scrollY > 0) {
+      window.addEventListener('scroll', show, { passive: true });
+      return;
+    }
+    cancel();
+    if (prepare) prepare();
+    hint.hidden = false;
+  }
+  return { show, cancel };
+}
+
 function initInstallBanner() {
   const b = document.getElementById('installBanner');
   const btn = document.getElementById('installBtn');
@@ -543,27 +576,27 @@ function initInstallBanner() {
   const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const inApp = /(Telegram|Instagram|FBAN|FBAV|VK|WhatsApp|Twitter)/.test(ua);
   const installed = () => isStandalonePWA() || window.__ztInstalled === true;
-  if (!b || !btn || isAudit || isIOS || inApp || window.__isTgMiniApp || installed()) return;
+  if (!b || !btn || isAudit || isIOS || inApp || isInstallMiniApp() || installed()) return;
 
   let busy = false;
-  function show() {
-    if (installed() || localStorage.getItem('zt_inst_hide') || busy) return;
+  const { show, cancel } = installHintAtTop(b, () =>
+    !installed() && !isInstallMiniApp() && !installHintDismissed('zt_inst_hide') && !busy, () => {
     if (label) label.textContent = /Android/.test(ua)
       ? 'Добавьте приложение на главный экран'
       : 'Установите приложение — меню и карта под рукой';
     btn.textContent = window.__ztInstallPrompt ? 'Добавить' : 'Как добавить';
     btn.disabled = false;
-    b.hidden = false;
-  }
-  window.addEventListener('beforeinstallprompt', () => show());
+  });
+  window.addEventListener('beforeinstallprompt', show);
   window.addEventListener('appinstalled', () => {
+    cancel();
     window.__ztInstalled = true;
     window.__ztInstallPrompt = null;
     b.hidden = true;
   });
-  // Browsers without a native prompt get a manual fallback, not an automatic redirect.
-  if (window.__ztInstallPrompt) show();
-  else if (/Android|Chrome|Chromium|Edg|Safari/.test(ua)) setTimeout(show, 1500);
+  // Render the actual manual fallback before catalog hydration. Native
+  // eligibility only upgrades the same CTA; no delayed insertion or redirect.
+  if (window.__ztInstallPrompt || /Android|Chrome|Chromium|Edg|Safari/.test(ua)) show();
 
   btn.onclick = async () => {
     if (busy || installed()) return;
@@ -590,6 +623,7 @@ function initInstallBanner() {
   };
   const cl = document.getElementById('installClose');
   if (cl) cl.onclick = () => {
+    cancel();
     b.hidden = true;
     localStorage.setItem('zt_inst_hide', '1');
   };
@@ -600,19 +634,21 @@ function initIosHint() {
   const ua = navigator.userAgent;
   const isIOS = /iPhone|iPad|iPod/.test(ua) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (isAudit || !isIOS || isStandalonePWA() || window.__isTgMiniApp ||
-    localStorage.getItem('zt_ios_hide')) return;
+  if (isAudit || !isIOS || isStandalonePWA() || isInstallMiniApp() ||
+    installHintDismissed('zt_ios_hide')) return;
 
   const h = document.getElementById('iosHint');
+  if (!h) return;
   const action = document.getElementById('iosHintAction');
-  setTimeout(() => {
-    if (h && !isStandalonePWA() && !window.__isTgMiniApp &&
-      !localStorage.getItem('zt_ios_hide')) h.hidden = false;
-  }, 800);
+  const { show, cancel } = installHintAtTop(h, () =>
+    !isStandalonePWA() && !window.__ztInstalled && !isInstallMiniApp() &&
+    !installHintDismissed('zt_ios_hide'));
+  show();
   if (action) action.onclick = () => { action.href = installGuideUrl(); };
   const cl = document.getElementById('iosHintClose');
   if (cl) cl.onclick = () => {
-    if (h) h.hidden = true;
+    cancel();
+    h.hidden = true;
     localStorage.setItem('zt_ios_hide', '1');
   };
 }

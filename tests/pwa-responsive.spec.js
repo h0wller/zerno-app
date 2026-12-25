@@ -526,3 +526,184 @@ test.describe('PWA installation entry', () => {
   });
 
 });
+
+test.describe('In-flow installation hints keep the active viewport stable', () => {
+  // Native eligibility is deliberately supplied as a delayed event below.
+  test.use({ serviceWorkers: 'block' });
+
+  async function delayedNativePrompt(page) {
+    await page.evaluate(() => {
+      window.__lateInstallCalls = 0;
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      Object.defineProperties(event, {
+        prompt: { value: () => { window.__lateInstallCalls++; return Promise.resolve(); } },
+        userChoice: { value: Promise.resolve({ outcome: 'accepted' }) },
+      });
+      window.dispatchEvent(event);
+    });
+  }
+
+  for (const brand of ['coffee', 'delivery']) {
+    test(`${brand}: early manual hint and late native eligibility preserve scroll and resize geometry`, async ({ page }, testInfo) => {
+      const width = testInfo.project.use.hasTouch ? 320 : 1024;
+      await page.setViewportSize({ width, height: 768 });
+      await page.addInitScript(() => {
+        localStorage.setItem('zt_onb', '1');
+        sessionStorage.setItem('splashDone', '1');
+        // Observe the actual first frame after boot, rather than sleeping until
+        // the previous delayed fallback has already changed the layout.
+        document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
+          const banner = document.getElementById('installBanner');
+          window.__firstInstallLayout = {
+            visible: !banner.hidden && banner.getBoundingClientRect().height > 0,
+            label: document.getElementById('installBtn').textContent,
+          };
+        }));
+      });
+      await page.goto('/?brand=' + brand, { waitUntil: 'domcontentloaded' });
+      await expect.poll(() => page.evaluate(() => window.__firstInstallLayout)).toEqual({
+        visible: true, label: 'Как добавить',
+      });
+      const banner = page.locator('#installBanner');
+      const grid = page.locator(brand === 'coffee' ? '#grid' : '#deliveryGrid');
+      await expect(grid.locator('.card:not(.skeleton-card)').first()).toBeVisible({ timeout: 10000 });
+      const measure = () => grid.evaluate(el => ({
+        y: scrollY, top: el.getBoundingClientRect().top,
+        banner: document.getElementById('installBanner').getBoundingClientRect().height,
+        actionWidth: document.getElementById('installBtn').getBoundingClientRect().width,
+      }));
+      await page.evaluate(() => window.scrollTo({ top: 500, behavior: 'instant' }));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
+      const before = await measure();
+      await delayedNativePrompt(page);
+      await expect(page.locator('#installBtn')).toHaveText('Добавить');
+      await expect.poll(measure).toEqual(before);
+      const nextWidth = testInfo.project.use.hasTouch ? 390 : 1100;
+      await page.setViewportSize({ width: nextWidth, height: 768 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const afterResize = await measure();
+      await page.waitForTimeout(1700);
+      // The former 1.5s fallback may not insert new content during this scroll.
+      await expect.poll(measure).toEqual(afterResize);
+      await expect(banner).toHaveCSS('position', 'static');
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+      await expect(page.locator('#installBtn')).toBeVisible();
+      await testInfo.attach(`install-ready-${brand}-${nextWidth}`, {
+        body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png',
+      });
+      await page.locator('#installBtn').click();
+      await expect.poll(() => page.evaluate(() => window.__lateInstallCalls)).toBe(1);
+      await expect(banner).toBeHidden();
+      await expect(page).toHaveURL(new RegExp('brand=' + brand));
+    });
+  }
+
+  test('restored scroll before client boot defers first hint until returning to top', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 380 });
+    await page.addInitScript(() => {
+      sessionStorage.setItem('splashDone', '1');
+      localStorage.setItem('zt_onb', '1');
+    });
+    let release;
+    const bundleGate = new Promise(resolve => { release = resolve; });
+    await page.route('**/dist/main.bundle.js*', async route => {
+      await bundleGate;
+      await route.continue();
+    });
+    await page.goto('/?brand=coffee', { waitUntil: 'commit' });
+    await expect(page.locator('#grid')).toBeVisible();
+    await page.evaluate(() => window.scrollTo({ top: 150, behavior: 'instant' }));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(150);
+    release();
+    await expect(page.locator('#grid .card:not(.skeleton-card)').first()).toBeVisible();
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    const banner = page.locator('#installBanner');
+    await expect(banner).toBeHidden();
+    const before = await page.locator('#grid').evaluate(el => ({
+      y: scrollY, top: el.getBoundingClientRect().top,
+    }));
+    await delayedNativePrompt(page);
+    await page.waitForTimeout(1700);
+    await expect(banner).toBeHidden();
+    await expect.poll(() => page.locator('#grid').evaluate(el => ({
+      y: scrollY, top: el.getBoundingClientRect().top,
+    }))).toEqual(before);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await expect(banner).toBeVisible();
+    await expect(page.locator('#installBtn')).toHaveText('Добавить');
+    await page.locator('#installBtn').click();
+    await expect.poll(() => page.evaluate(() => window.__lateInstallCalls)).toBe(1);
+  });
+
+  test('iOS manual hint is present when boot completes, with no delayed scroll insertion', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+    });
+    await page.setViewportSize({ width: 390, height: 740 });
+    await page.addInitScript(() => {
+      localStorage.setItem('zt_onb', '1');
+      sessionStorage.setItem('splashDone', '1');
+      document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => {
+        const hint = document.getElementById('iosHint');
+        window.__firstIosLayout = !hint.hidden && hint.getBoundingClientRect().height > 0;
+      }));
+    });
+    await page.goto('/?brand=delivery', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => page.evaluate(() => window.__firstIosLayout)).toBe(true);
+    await expect(page.locator('#installBanner')).toBeHidden();
+    await expect(page.locator('#deliveryGrid .card:not(.skeleton-card)').first()).toBeVisible();
+    await page.evaluate(() => window.scrollTo({ top: 500, behavior: 'instant' }));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
+    const measure = () => page.evaluate(() => ({
+      y: scrollY, top: document.getElementById('deliveryGrid').getBoundingClientRect().top,
+      hint: document.getElementById('iosHint').getBoundingClientRect().height,
+    }));
+    const before = await measure();
+    await page.waitForTimeout(1000);
+    await expect.poll(measure).toEqual(before);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await page.locator('#iosHintAction').click();
+    await expect(page).toHaveURL(/install\.html\?from=app&brand=delivery/);
+  });
+
+  test('installation hints remain hidden while Telegram host bridge is initializing', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.setUserAgentOverride', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+    });
+    await page.route('https://telegram.org/js/telegram-web-app.js', route => route.abort());
+    await page.addInitScript(() => {
+      sessionStorage.setItem('splashDone', '1');
+      window.TelegramWebviewProxy = {};
+    });
+    await page.goto('/?brand=coffee', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#installBanner')).toBeHidden();
+    await expect(page.locator('#iosHint')).toBeHidden();
+    await page.waitForTimeout(1000);
+    await expect(page.locator('#iosHint')).toBeHidden();
+  });
+
+  test('denied install preference storage suppresses optional hints without blocking app boot', async ({ page }) => {
+    await page.addInitScript(() => {
+      sessionStorage.setItem('splashDone', '1');
+      localStorage.setItem('zt_onb', '1');
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (key === 'zt_inst_hide' || key === 'zt_ios_hide') {
+          throw new DOMException('Preference storage unavailable', 'SecurityError');
+        }
+        return read.call(this, key);
+      };
+    });
+    await page.goto('/?brand=coffee', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#grid .card:not(.skeleton-card)').first()).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('#rail button').first()).toBeVisible();
+    await expect(page.locator('#installBanner')).toBeHidden();
+    await delayedNativePrompt(page);
+    await expect(page.locator('#installBanner')).toBeHidden();
+  });
+});

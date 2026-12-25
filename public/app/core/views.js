@@ -106,6 +106,7 @@ var rules = [
  '#iosHint[hidden],#installBanner[hidden] { display:none !important; }',
  '#iosHintText,#installBannerText { flex:1 1 125px; min-width:0; }',
  '#iosHintAction,#installBtn { appearance:none; display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 12px; border:0; border-radius:10px; background:#fff; color:#12303e; font:inherit; font-weight:700; text-decoration:none; cursor:pointer; }',
+ '#installBtn { box-sizing:border-box; flex:0 0 9.5em; white-space:nowrap; }',
  '#iosHintClose,#installClose { appearance:none; flex:0 0 44px; display:grid; place-items:center; width:44px; height:44px; margin:0; padding:0; border:0; border-radius:8px; background:none; color:#fff; font-size:16px; line-height:1; cursor:pointer; }',
  '#deliveryRail button{transition:transform .15s,box-shadow .15s,background .15s}',
  '#deliveryRail button:hover{transform:translateY(-1px)}',
