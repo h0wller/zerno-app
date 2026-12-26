@@ -79,22 +79,80 @@ export function classifyVerifiedTelegramClaims(claims, expectedIssuer, diagnosti
   return { status: 'ownership-review-required' };
 }
 
+// Closed mapping of exact library-owned messages from oauth4webapi 3.8.9.
+// Only the mapped constant may be emitted. Never emit error messages, raw
+// provider fields, URI parameters, JWT headers, claims, or complete causes.
+const INVALID_RESPONSE_LABELS = new Map([
+  ['response parameter "state" missing', 'callback-state-absent'],
+  ['unexpected "state" response parameter value', 'callback-state-rejected'],
+  ['unexpected "state" response parameter encountered', 'callback-state-rejected'],
+  ['no authorization code in "callbackParameters"', 'callback-code-absent'],
+  ['response parameter "iss" (issuer) missing', 'callback-issuer-rejected'],
+  ['unexpected "iss" (issuer) response parameter value', 'callback-issuer-rejected'],
+  ['"parameters" contains a JARM response, use validateJwtAuthResponse() instead of validateAuthResponse()', 'callback-format-unsupported'],
+  ['"response" body must be a top level object', 'protocol-body-shape-rejected'],
+  ['"response" body "expires_in" property must be a number', 'token-optional-shape-rejected'],
+  ['"response" body "expires_in" property must be a non-negative number', 'token-optional-shape-rejected'],
+  ['"response" body "scope" property must be a string', 'token-optional-shape-rejected'],
+  ['Invalid JWT', 'id-token-format-rejected'],
+  ['JWT Header must be a top level object', 'id-token-format-rejected'],
+  ['JWT Payload must be a top level object', 'id-token-format-rejected'],
+  ['unexpected JWT "alg" header parameter', 'id-token-algorithm-rejected'],
+  ['JWT signature verification failed', 'signature-rejected'],
+  ['"response" body "keys" property must be an array', 'jwks-shape-rejected'],
+  ['"response" body "keys" property members must be JWK formatted objects', 'jwks-shape-rejected'],
+  ['ID Token "auth_time" (authentication time) must be a number', 'id-token-claim-type-rejected'],
+  ['ID Token "auth_time" (authentication time) must be a non-negative number', 'id-token-claim-type-rejected'],
+]);
+for (const name of ['code','state','iss','error','response','id_token','token']) {
+  INVALID_RESPONSE_LABELS.set(`"${name}" parameter must be provided only once`, 'callback-parameter-duplicate');
+}
+for (const [field, label] of [['access_token','token-access-token-shape-rejected'],['token_type','token-type-shape-rejected'],['refresh_token','token-optional-shape-rejected'],['id_token','id-token-absent-or-invalid-type']]) {
+  for (const suffix of ['must be a string','must not be empty']) {
+    INVALID_RESPONSE_LABELS.set(`"response" body "${field}" property ${suffix}`, label);
+  }
+}
+for (const [claim, description] of [['aud','audience'],['exp','expiration time'],['iat','issued at'],['iss','issuer'],['sub','subject'],['nonce','nonce'],['auth_time','authentication time'],['nbf','not before']]) {
+  INVALID_RESPONSE_LABELS.set(`JWT "${claim}" (${description}) claim missing`, claim === 'nonce' ? 'id-token-nonce-absent' : 'id-token-required-claim-absent');
+  INVALID_RESPONSE_LABELS.set(`unexpected JWT "${claim}" (${description}) claim type`, 'id-token-claim-type-rejected');
+}
+function tokenErrorDiagnostic(value) {
+  if (value === 'invalid_client') return 'token-client-rejected';
+  if (value === 'invalid_grant') return 'token-grant-rejected';
+  if (value === 'invalid_request') return 'token-request-rejected';
+  return undefined;
+}
+function invalidResponseDiagnostic(error) {
+  const cause = error.cause;
+  if (cause?.name !== 'OperationProcessingError' || cause.code !== 'OAUTH_INVALID_RESPONSE') return 'protocol-invalid-response';
+  const label = INVALID_RESPONSE_LABELS.get(cause.message);
+  if (label === 'token-access-token-shape-rejected') {
+    // Some providers return a standard OAuth error in a successful HTTP response.
+    // Classify only the exact standardized code, never the body or description.
+    const providerLabel = tokenErrorDiagnostic(cause.cause?.body?.error);
+    if (providerLabel) return providerLabel;
+  }
+  return label || 'protocol-invalid-response';
+}
+
 // openid-client 6.9.1 forwards oauth4webapi 3.8.9 error codes. Use only a
 // closed set of documented codes; read only the fixed claim selector for
-// the nonce case. Never read or log error text, response parameters, claim
+// the nonce case. Never emit raw error text, response parameters, claim
 // values, expected values, tokens, signatures, or complete cause objects.
+// The invalid-response helper compares a closed set of library-owned messages
+// to constants; it never includes message text in the emitted event.
 export function oidcProtocolDiagnostic(error) {
   try {
     switch (error?.code) {
       case 'OAUTH_AUTHORIZATION_RESPONSE_ERROR': return 'provider-authorization-error';
-      case 'OAUTH_RESPONSE_BODY_ERROR': return 'token-response-error';
+      case 'OAUTH_RESPONSE_BODY_ERROR': return tokenErrorDiagnostic(error.error) || 'token-response-error';
       case 'OAUTH_JWT_CLAIM_COMPARISON_FAILED':
         return error.cause?.cause?.claim === 'nonce' ? 'nonce-check-failed' : 'jwt-claim-check-failed';
       case 'OAUTH_JWT_TIMESTAMP_CHECK_FAILED': return 'jwt-time-check-failed';
       case 'OAUTH_KEY_SELECTION_FAILED': return 'signature-key-selection-failed';
       // State and signature verification failures may share this stable code.
       // Do not guess which one from potentially sensitive exception messages.
-      case 'OAUTH_INVALID_RESPONSE': return 'protocol-invalid-response';
+      case 'OAUTH_INVALID_RESPONSE': return invalidResponseDiagnostic(error);
       case 'OAUTH_RESPONSE_IS_NOT_CONFORM':
       case 'OAUTH_RESPONSE_IS_NOT_JSON':
       case 'OAUTH_PARSE_ERROR':
@@ -147,9 +205,12 @@ export async function beginTelegramOidc({ configuration, redirectUri }, { brand,
             callback.username || callback.password || callback.hash) { reportDiagnostic(diagnostic, failure); return { status: 'fallback' }; }
         // The standard client still validates every protocol assertion.
         verifyingProtocol = true;
+        // Telegram's documented token form includes the same public client ID
+        // alongside HTTP Basic. The generic Basic client omits the form field.
+        const tokenParams = metadata.issuer === TELEGRAM_OIDC_ISSUER ? { client_id: configuration.clientMetadata().client_id } : undefined;
         const tokens = await client.authorizationCodeGrant(configuration, callback, {
           pkceCodeVerifier: verifier, expectedState, expectedNonce, idTokenExpected: true,
-        });
+        }, tokenParams);
         verifyingProtocol = false;
         failure = 'verified-proof-continuation-failed';
         const claims = tokens.claims();

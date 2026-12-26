@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import * as client from 'openid-client';
-import { beginTelegramOidc, TELEGRAM_OIDC_ISSUER } from '../../server/domain/telegram-oidc.js';
+import { beginTelegramOidc, oidcProtocolDiagnostic, TELEGRAM_OIDC_ISSUER } from '../../server/domain/telegram-oidc.js';
 const issuer = TELEGRAM_OIDC_ISSUER;
 const redirect = 'https://zerno.invalid/api/auth/telegram-oidc/callback';
 const clientId = '123456789';
@@ -12,7 +12,7 @@ const signer = generateKeyPairSync('rsa',{modulusLength:2048});
 const unrelatedSigner = generateKeyPairSync('rsa',{modulusLength:2048});
 const json = (v,status=200) => new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
 const hash = v => createHash('sha256').update(v).digest('base64url');
-async function fixture({badState=false,missingState=false,badSignature=false,badPKCE=false,phoneVerified=true,badAudience=false,badIssuer=false,expired=false,unexpectedNonce=false}={}) {
+async function fixture({badState=false,missingState=false,badSignature=false,badPKCE=false,phoneVerified=true,badAudience=false,badIssuer=false,expired=false,unexpectedNonce=false,providerError,missingIdToken=false,missingAccessToken=false,badTokenType=false}={}) {
   let auth, exchangeCount=0, jwksCount=0; const events=[];
   const config = new client.Configuration({issuer,authorization_endpoint:issuer+'/auth',token_endpoint:issuer+'/token',jwks_uri:issuer+'/.well-known/jwks.json',response_types_supported:['code'],code_challenge_methods_supported:['S256'],id_token_signing_alg_values_supported:['RS256'],token_endpoint_auth_methods_supported:['client_secret_basic']},clientId,secret,client.ClientSecretBasic(secret));
   config[client.customFetch]=async (input, options) => {
@@ -21,14 +21,21 @@ async function fixture({badState=false,missingState=false,badSignature=false,bad
     if(url.href!==issuer+'/token') throw new Error('Any unexpected network request is forbidden in fixture');
     exchangeCount++;
     const params=new URLSearchParams(options.body);
+    // The documented Telegram token request carries both Basic authentication
+    // and the same public client identifier in its form. This fixture intentionally
+    // rejects omission with a synthetic HTTP 200 OAuth error, never a real call.
+    const headerAuth = new Headers(options.headers).get('authorization') || '';
+    const basicPair = headerAuth.startsWith('Basic ') ? Buffer.from(headerAuth.slice(6),'base64').toString().split(':').map(decodeURIComponent) : [];
+    if (params.get('client_id') !== clientId || basicPair[0] !== clientId || basicPair[1] !== secret || params.has('client_secret')) return json({error:'invalid_client'});
     if(params.get('grant_type')!=='authorization_code'||params.get('code')!=='fixture-code'||params.get('redirect_uri')!==redirect||hash(params.get('code_verifier')||'')!==auth.searchParams.get('code_challenge')||badPKCE) return json({error:'invalid_grant'},400);
+    if (providerError) return json({error:providerError,error_description:'fictional-secret-not-for-logs'});
     const now=Math.floor(Date.now()/1000);
     const encode = v => Buffer.from(JSON.stringify(v)).toString('base64url');
     const header=encode({alg:'RS256',kid:'fixture-key'});
     const body=encode({iss:badIssuer?'https://other.invalid':issuer,aud:badAudience?'other-fixture-client':clientId,sub:'fixture-subject',iat:now,exp:expired?now-600:now+300,phone_number:'+70000000000',phone_number_verified:phoneVerified,...(unexpectedNonce?{nonce:'unexpected-fixture-nonce'}:{})});
     const signed=header+'.'+body;
     const idToken=signed+'.'+sign('RSA-SHA256',Buffer.from(signed),badSignature?unrelatedSigner.privateKey:signer.privateKey).toString('base64url');
-    return json({access_token:'fixture-access-token',token_type:'Bearer',expires_in:3600,id_token:idToken});
+    return json({...(missingAccessToken?{}:{access_token:'fixture-access-token'}),token_type:badTokenType?42:'Bearer',expires_in:3600,...(missingIdToken?{}:{id_token:idToken})});
   };
   client.enableNonRepudiationChecks(config);
   const attempt=await beginTelegramOidc({configuration:config,redirectUri:redirect},{brand:'coffee',privacyConsent:true,sharePhoneConsent:true,diagnostic:reason=>events.push(reason)});
@@ -46,3 +53,6 @@ test('explicit unverified phone remains rejected',async()=>{const r=await fixtur
 
 test('missing state is refused before exchange',async()=>{const r=await fixture({missingState:true}); assert.deepEqual(r.result,{status:'fallback'}); assert.equal(r.exchangeCount,0);});
 for(const option of ['badAudience','badIssuer','expired','unexpectedNonce']) test('invalid signed token '+option+' remains rejected',async()=>{const r=await fixture({[option]:true}); assert.deepEqual(r.result,{status:'fallback'});});
+
+for(const [option,label] of [[{badState:true},'callback-state-rejected'],[{missingState:true},'callback-state-absent'],[{badSignature:true},'signature-rejected'],[{providerError:'invalid_client'},'token-client-rejected'],[{providerError:'invalid_grant'},'token-grant-rejected'],[{providerError:'invalid_request'},'token-request-rejected'],[{providerError:'fictional-unknown-value'},'token-access-token-shape-rejected'],[{missingIdToken:true},'id-token-absent-or-invalid-type'],[{missingAccessToken:true},'token-access-token-shape-rejected'],[{badTokenType:true},'token-type-shape-rejected']]) test('coarse diagnostic '+label,async()=>{const r=await fixture(option); assert.deepEqual(r.result,{status:'fallback'}); assert.equal(r.events[0],label); assert.ok(!JSON.stringify(r.events).includes('fictional-secret-not-for-logs'));});
+test('unknown exception message is never emitted',()=>{assert.equal(oidcProtocolDiagnostic({code:'OAUTH_INVALID_RESPONSE',cause:{name:'OperationProcessingError',code:'OAUTH_INVALID_RESPONSE',message:'fictional-secret-not-for-logs'}}),'protocol-invalid-response');});
