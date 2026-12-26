@@ -461,6 +461,7 @@ paths:
                 properties:
                   available: { type: boolean }
                   fallback: { type: string, enum: [telegram-contact-or-otp] }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/telegram-oidc/start:
     post:
       tags: [Auth]
@@ -497,11 +498,25 @@ paths:
                 required: [authorizationUrl]
                 properties:
                   authorizationUrl: { type: string, format: uri }
-        '400': { description: Consent, brand or registration name missing or invalid }
+        '400':
+          description: Invalid JSON, consent, brand or registration name missing or invalid
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    required: [status, fallback]
+                    properties:
+                      status: { type: string, enum: [fallback] }
+                      fallback: { type: string, enum: [telegram-contact-or-otp] }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '403': { description: Wrong origin or active authorization }
         '404': { description: Disabled }
         '429': { description: Attempt limit }
         '503': { description: Unavailable; existing flow remains }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/telegram-oidc/callback:
     get:
       tags: [Auth]
@@ -510,6 +525,7 @@ paths:
       responses:
         '303': { description: Fixed same-origin brand page, no credentials or claims in URL }
         '404': { description: Disabled }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/telegram-oidc/complete:
     post:
       tags: [Auth]
@@ -528,10 +544,14 @@ paths:
                   token: { type: string }
                   customer: { type: object }
                   needPin: { type: boolean }
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '403': { description: Wrong origin or active authorization }
         '404': { description: Disabled }
         '409': { description: Continuation missing, expired or already consumed }
         '503': { description: Unavailable }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/auth/register:
     post:
