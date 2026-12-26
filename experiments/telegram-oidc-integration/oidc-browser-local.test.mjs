@@ -266,8 +266,8 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
         assert.match(await page.locator('#regOidcStatus').textContent(),/создайте профиль/);
       } else {
         await page.locator('#logPhone').waitFor({state:'visible'});
-        assert.equal(await page.locator('#logPin').isVisible(),false);
-        assert.equal(await page.locator('#logBtn').textContent(),'Получить код из Telegram');
+        assert.equal(await page.locator('#logPin').isVisible(),true);
+        assert.equal(await page.locator('#otpBtn').isVisible(),true);
         assert.equal(await page.locator('#loginOidcBtn').isVisible(),false);
       }
       assert.equal(await page.evaluate(()=>!!window.USER_TOKEN),false);

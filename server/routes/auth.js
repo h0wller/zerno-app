@@ -501,7 +501,7 @@ authRouter.post('/api/auth/request-otp', async (req, res) => {
   if (!delivery?.ok) {
     const error = SMS_AUTH_ENABLED
       ? 'Не удалось отправить код. Проверьте Telegram или попробуйте позже.'
-      : 'Вход по коду сейчас доступен через Telegram. Привяжите Telegram к профилю или войдите по PIN.';
+      : 'Не удалось отправить код в Telegram. Войдите по PIN, если он задан. Если PIN не задан, обратитесь к сотруднику.';
     return res.status(503).json({ error });
   }
 

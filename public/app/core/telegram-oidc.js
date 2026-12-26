@@ -18,7 +18,8 @@
     catch (_) { return true; } // no new auth if client session storage unavailable
   }
   function canOffer() {
-    return !hasSession() && !window.__tgInitData;
+    return !hasSession() && !window.__isTgMiniApp && !window.__tgInitData &&
+      !window.Telegram?.WebApp?.initData;
   }
   function showControls(value) {
     available = value === true && canOffer();
@@ -156,17 +157,14 @@
       if (result.status === 'existing-ownership-flow') {
         otherMethods = true;
         var phone = typeof result.loginPhone === 'string' && /^\+7\d{10}$/.test(result.loginPhone) ? result.loginPhone : undefined;
-        window.openTelegramCodeLogin?.(phone);
+        window.openTelegramCodeLogin?.(phone, false);
         showControls(available);
-        window.toast?.('Войдите в существующий профиль по коду из Telegram.', '🔑');
+        window.toast?.('Автоматический вход недоступен. Используйте PIN или код из Telegram.', '🔑');
         return false;
       }
       if (!['registered','signed-in'].includes(result.status) || typeof result.token !== 'string' ||
           !result.token || !result.customer?.id || result.customer.role !== 'guest' || Number(result.customer.verified) !== 1) {
-        window.toast?.('Нужна обычная проверка владения профилем. Войдите по PIN или через текущий способ.', '🔑');
-        otherMethods = true;
-        window.openAuth?.(true);
-        return false;
+        throw new Error('OIDC completion unavailable');
       }
       window.markAuthResetOnIdle?.();
       window.setUser(result.token, result.customer);
@@ -183,6 +181,7 @@
     }
   }
 
+  window.selectTelegramLegacyLogin = function () { otherMethods = true; showControls(available); };
   window.resetTelegramOidcControls = function () { otherMethods = false; showControls(available); };
   window.resetTelegramOidcChoiceForTab = function () { if (available) otherMethods = false; };
   window.syncTelegramOidcControls = function () { showControls(available); };

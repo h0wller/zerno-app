@@ -118,8 +118,8 @@ test('feature-off internal guest lifecycle: exact verified OIDC proof, new QR ac
   const snapshot = () => ['customers','telegram_oidc_identities','tokens','bonus_grants','promos','history','events'].map(table =>
     db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
   const empty = snapshot();
-  assert.deepEqual(lifecycle(true)({}),{status:'existing-ownership-flow'});
-  assert.deepEqual(await fixture.runAttempt(lifecycle(false)),{status:'existing-ownership-flow'});
+  assert.deepEqual(lifecycle(true)({}),{status:'unavailable'});
+  assert.deepEqual(await fixture.runAttempt(lifecycle(false)),{status:'unavailable'});
   assert.deepEqual(snapshot(),empty);
   const first = await fixture.runAttempt(lifecycle(true));
   assert.equal(first.status,'registered');
@@ -166,7 +166,7 @@ test('feature-off internal guest lifecycle: exact verified OIDC proof, new QR ac
   // identity, benefit or session remains when required welcome grant fails.
   db.exec("CREATE TRIGGER fixture_fail_bonus BEFORE INSERT ON bonus_grants BEGIN SELECT RAISE(ABORT,'fixture failure'); END");
   const beforeFailure = snapshot();
-  assert.deepEqual(await fixture.runAttempt(lifecycle(true),'fixture-failure'),{status:'existing-ownership-flow'});
+  assert.deepEqual(await fixture.runAttempt(lifecycle(true),'fixture-failure'),{status:'unavailable'});
   assert.deepEqual(snapshot(),beforeFailure);
   assert.ok(fixture.hasFetchedJwks());
   db.exec('DROP TRIGGER fixture_fail_bonus');

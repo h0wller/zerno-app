@@ -540,7 +540,7 @@ paths:
                 type: object
                 required: [status]
                 properties:
-                  status: { type: string, enum: [registered, signed-in, registration-required, existing-ownership-flow] }
+                  status: { type: string, enum: [registered, signed-in, registration-required, existing-ownership-flow, unavailable] }
                   loginPhone: { type: string, description: "Optional consented verified provider phone for pre-filling the existing code-login form; never an authentication proof" }
                   token: { type: string }
                   customer: { type: object }
