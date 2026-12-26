@@ -523,7 +523,7 @@ paths:
       summary: Validate official OIDC response for originating browser
       description: Server verifies code and signed token; only an opaque pending proof is retained. No session or account write in callback.
       responses:
-        '303': { description: Fixed same-origin brand page, no credentials or claims in URL }
+        '303': { description: 'Fixed same-origin brand page, no credentials or claims in URL' }
         '404': { description: Disabled }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/auth/telegram-oidc/complete:
@@ -549,7 +549,7 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '403': { description: Wrong origin or active authorization }
         '404': { description: Disabled }
-        '409': { description: Continuation missing, expired or already consumed }
+        '409': { description: 'Continuation missing, expired or already consumed' }
         '503': { description: Unavailable }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
