@@ -1892,3 +1892,114 @@ for (const [brand, width] of [['coffee', 320], ['delivery', 390]]) {
     await page.screenshot({path:testInfo.outputPath('qr-waiting.png')});
   });
 }
+
+
+// The provider continuation has authenticated Telegram but has not authenticated
+// a pre-existing Zerno account. Reuse the bot's existing code login UI.
+for (const [brand, viewport] of [['coffee',{width:320,height:568}],['delivery',{width:390,height:844}]]) {
+  test('OIDC existing profile retains PIN and Telegram code login '+brand, async ({page},testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(()=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');});
+    const phone = '+70000000005';
+    let codeRequests=0;
+    await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+    await page.route('**/api/auth/telegram-oidc/complete',route=>route.fulfill({json:{status:'existing-ownership-flow',loginPhone:phone}}));
+    await page.route('**/api/auth/request-otp',route=>{codeRequests++;return route.fulfill({json:{ok:true,via:'telegram'}});});
+    await page.goto('/?brand='+brand+'&oidc=ready');
+    await expect(page.locator('#loginForm')).toBeVisible();
+    await expect(page.locator('#logPhone')).toBeVisible();
+    await expect(page.locator('#logPhone')).toHaveValue('+7 000 000-00-05');
+    await expect(page.locator('#logPinRow')).toBeVisible();
+    await expect(page.locator('#otpBtn')).toBeVisible();
+    await expect(page.locator('#loginOidcBtn')).toBeHidden();
+    expect(codeRequests).toBe(0);
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+    await page.screenshot({path:testInfo.outputPath('return-code.png')});
+    await page.locator('#otpBtn').click();
+    await expect(page.locator('#logOtpWrap')).toBeVisible();
+    await expect(page.locator('#logOtpHint')).toContainText('Telegram');
+    expect(codeRequests).toBe(1);
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+    await page.screenshot({path:testInfo.outputPath('return-otp.png')});
+  });
+}
+
+for (const intent of ['login','register']) {
+  test('OIDC cancellation preserves original '+intent+' tab', async ({page})=>{
+    await page.addInitScript(intent=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');sessionStorage.setItem('zt_oidc_return_intent',intent);},intent);
+    await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+    await page.goto('/?brand=coffee&oidc=fallback');
+    await expect(page.locator(intent==='login'?'#loginForm':'#regForm')).toBeVisible();
+    await expect(page.locator(intent==='login'?'#loginOidcBtn':'#regOidcBtn')).toBeVisible();
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+    expect(await page.evaluate(()=>sessionStorage.getItem('zt_oidc_return_intent'))).toBeNull();
+  });
+}
+
+// Independent review: existing bot/Mini App code-entry remains visible even with OAuth available.
+for (const mode of ['bot-return','mini-app']) {
+  test('OIDC available never covers Telegram code entry '+mode, async ({page})=>{
+    await page.addInitScript(()=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');});
+    await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+    let sent=0;
+    await page.route('**/api/auth/request-otp',route=>{sent++;return route.fulfill({json:{ok:true,via:'telegram'}});});
+    if(mode==='mini-app'){
+      await page.route('https://telegram.org/**',r=>r.abort());await page.addInitScript(TG_STUB);
+      await page.route('**/api/auth/tg-link',route=>route.fulfill({json:{needLogin:true}}));
+    }
+    await page.goto('/?src=tg&brand=coffee'+(mode==='bot-return'?'&tab=profile&login=telegram':''));
+    await expect(page.locator('#loginForm')).toBeVisible();
+    await expect(page.locator('#logPhone')).toBeVisible();
+    await expect(page.locator('#logBtn')).toHaveText('Получить код из Telegram');
+    await expect(page.locator('#loginOidcBtn')).toBeHidden();
+    expect(sent).toBe(0);
+    await page.locator('#logPhone').fill('+7 000 000-00-05');
+    await page.locator('#logBtn').click();
+    await expect(page.locator('#logOtpWrap')).toBeVisible();
+    expect(sent).toBe(1);
+    await page.locator('#otpBack').click();
+    await expect(page.locator('#logPinRow')).toBeVisible();
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+  });
+}
+
+test('OIDC existing account without bot can still use PIN after code delivery fails',async({page})=>{
+  await page.addInitScript(()=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');});
+  await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+  await page.route('**/api/auth/telegram-oidc/complete',route=>route.fulfill({json:{status:'existing-ownership-flow',loginPhone:'+70000000005'}}));
+  await page.route('**/api/auth/request-otp',route=>route.fulfill({status:503,json:{error:'Не удалось отправить код в Telegram. Войдите по PIN, если он задан.'}}));
+  await page.goto('/?brand=coffee&oidc=ready');
+  await expect(page.locator('#logPinRow')).toBeVisible();
+  await expect(page.locator('#logPhone')).toHaveValue('+7 000 000-00-05');
+  await page.locator('#otpBtn').click();
+  await expect(page.locator('#toasts')).toContainText('Не удалось отправить код');
+  await expect(page.locator('#logPinRow')).toBeVisible();
+  await expect(page.locator('#logOtpWrap')).toBeHidden();
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+});
+
+for(const intent of ['login','register']) {
+  test('OIDC technical completion failure preserves original '+intent+' without existing-profile claim',async({page})=>{
+    await page.addInitScript(intent=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');sessionStorage.setItem('zt_oidc_return_intent',intent);},intent);
+    await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+    await page.route('**/api/auth/telegram-oidc/complete',route=>route.fulfill({json:{status:'unavailable'}}));
+    await page.goto('/?brand=coffee&oidc=ready');
+    await expect(page.locator(intent==='login'?'#loginForm':'#regForm')).toBeVisible();
+    await expect(page.locator('#toasts')).toContainText('Не удалось завершить');
+    await expect(page.locator('#toasts')).not.toContainText('существующий профиль');
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+  });
+}
+
+test('OIDC ownership fallback without verified phone remains neutral and keeps PIN visible', async ({page})=>{
+  await page.addInitScript(()=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');});
+  await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+  await page.route('**/api/auth/telegram-oidc/complete',route=>route.fulfill({json:{status:'existing-ownership-flow'}}));
+  await page.goto('/?brand=coffee&oidc=ready');
+  await expect(page.locator('#logPinRow')).toBeVisible();
+  await expect(page.locator('#logPhone')).toHaveValue('');
+  await expect(page.locator('#otpBtn')).toBeVisible();
+  await expect(page.locator('#toasts')).toContainText('Автоматический вход недоступен');
+  await expect(page.locator('#toasts')).not.toContainText('существующий профиль');
+  expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+});

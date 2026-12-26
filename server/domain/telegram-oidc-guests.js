@@ -11,6 +11,7 @@ import { nowISO } from '../utils/id-time.js';
 import { consumeVerifiedTelegramOidcIdentity } from './telegram-oidc.js';
 
 const fallback = () => ({ status: 'existing-ownership-flow' });
+const unavailable = () => ({ status: 'unavailable' });
 export function readOidcGuestName(value) {
   if (typeof value !== 'string') return undefined;
   const name = value.trim();
@@ -35,7 +36,7 @@ export function createOidcGuestLifecycle({ enabled = false, configuration, sourc
   return capability => {
     const identity = consumeVerifiedTelegramOidcIdentity(configuration, capability);
     const registrationName = readOidcGuestName(name);
-    if (!identity || enabled !== true) return fallback();
+    if (!identity || enabled !== true) return unavailable();
     try {
       return db.transaction(() => {
         const { issuer, clientId, subject, phone } = identity;
@@ -53,11 +54,13 @@ export function createOidcGuestLifecycle({ enabled = false, configuration, sourc
         }
 
         // Phone matches are never an account-linking or recovery proof.
-        if (phoneIds.length) return fallback();
+        if (phoneIds.length) return phoneIds.length === 1
+          ? { ...fallback(), loginPhone: phone } // only the user's consented, verified provider number; no session or link
+          : fallback();
         if (intent === 'login') return { status: 'registration-required' };
-        if (intent !== 'register' || !registrationName) return fallback();
+        if (intent !== 'register' || !registrationName) return unavailable();
         const result = createCustomer(registrationName, phone, '');
-        if (result.err || !result.customer) return fallback();
+        if (result.err || !result.customer) return unavailable();
         const id = result.customer.id;
         db.prepare('UPDATE customers SET consent=?,src=?,notify_tg=0 WHERE id=?')
           .run(nowISO() + ' v1', kind === QR_SOURCE ? QR_SOURCE : '', id);
@@ -78,7 +81,7 @@ export function createOidcGuestLifecycle({ enabled = false, configuration, sourc
     } catch {
       // Transaction rolls back all account, mapping, history, bonus and token
       // changes on failure. No provider data or exception details are returned.
-      return fallback();
+      return unavailable();
     }
   };
 }

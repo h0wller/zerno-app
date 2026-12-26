@@ -56,15 +56,18 @@
 
   // Confirmation is not a session. Offer OTP as the primary next action,
   // but do not send a code until the guest explicitly requests it.
-  function openTelegramCodeLogin(phone) {
+  function openTelegramCodeLogin(phone, codeFirst = true) {
+    window.selectTelegramLegacyLogin?.();
     var modal = document.getElementById('authModal');
     var form = document.getElementById('loginForm');
     if (loginMode === 'otp' && modal?.classList.contains('show') && form?.style.display !== 'none') return;
     openAuth(true);
     resetLoginPinState();
-    loginMode = 'telegram-ready';
     var input = document.getElementById('logPhone');
     if (input && phone) input.value = fmtPhone(phone);
+    window.syncTelegramOidcControls?.();
+    if (!codeFirst) return;
+    loginMode = 'telegram-ready';
     var pin = document.getElementById('logPinRow'); if (pin) pin.style.display = 'none';
     var back = document.getElementById('otpBackRow'); if (back) back.style.display = '';
     var btn = document.getElementById('logBtn'); if (btn) btn.textContent = 'Получить код из Telegram';

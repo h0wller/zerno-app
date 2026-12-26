@@ -7,6 +7,7 @@
   var pendingRefresh = false;
   var busy = false;
   var otherMethods = false;
+  var intentKey = 'zt_oidc_return_intent';
   var get = id => document.getElementById(id);
   var revision = () => Number(window.__authSessionRevision) || 0;
   var currentBrand = () => window.brand === 'delivery' ? 'delivery' : 'coffee';
@@ -17,7 +18,8 @@
     catch (_) { return true; } // no new auth if client session storage unavailable
   }
   function canOffer() {
-    return !hasSession() && !window.__tgInitData;
+    return !hasSession() && !window.__isTgMiniApp && !window.__tgInitData &&
+      !window.Telegram?.WebApp?.initData;
   }
   function showControls(value) {
     available = value === true && canOffer();
@@ -41,7 +43,7 @@
       alternate.hidden = !available;
       alternate.setAttribute('aria-expanded', String(otherMethods));
       alternate.textContent = isLogin()
-        ? (otherMethods ? 'К способам входа' : 'Войти по номеру или PIN')
+        ? (otherMethods ? 'К способам входа' : 'Код из Telegram или PIN')
         : (otherMethods ? 'Выбрать способ регистрации' : 'Нет Telegram');
     }
   }
@@ -105,6 +107,7 @@
       var modal = get('authModal');
       if (!canOffer() || otherMethods || revision() !== startedRevision || currentBrand() !== brand ||
           !modal?.classList.contains('show')) return;
+      try { sessionStorage.setItem(intentKey, login ? 'login' : 'register'); } catch (_) {}
       window.location.assign(target.href);
     } catch (_) {
       message(login, 'Telegram Login недоступен. Используйте подтверждение контакта, код или PIN.');
@@ -126,11 +129,16 @@
     window.__initialSearch = initial.size ? '?' + initial.toString() : '';
     url.searchParams.delete('oidc');
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    var returnLogin = false;
+    try {
+      returnLogin = sessionStorage.getItem(intentKey) === 'login';
+      sessionStorage.removeItem(intentKey);
+    } catch (_) {}
     if (hasSession()) return false;
     if (outcome === 'fallback') {
       window.toast?.('Вход через Telegram не завершён. Используйте обычную регистрацию или вход.', '🔑');
       otherMethods = false;
-      window.openAuth?.(false);
+      window.openAuth?.(returnLogin);
       return false;
     }
     var startedRevision = revision();
@@ -146,12 +154,17 @@
         message(false, 'Для первого входа создайте профиль.');
         return false;
       }
+      if (result.status === 'existing-ownership-flow') {
+        otherMethods = true;
+        var phone = typeof result.loginPhone === 'string' && /^\+7\d{10}$/.test(result.loginPhone) ? result.loginPhone : undefined;
+        window.openTelegramCodeLogin?.(phone, false);
+        showControls(available);
+        window.toast?.('Автоматический вход недоступен. Используйте PIN или код из Telegram.', '🔑');
+        return false;
+      }
       if (!['registered','signed-in'].includes(result.status) || typeof result.token !== 'string' ||
           !result.token || !result.customer?.id || result.customer.role !== 'guest' || Number(result.customer.verified) !== 1) {
-        window.toast?.('Нужна обычная проверка владения профилем. Войдите по PIN или через текущий способ.', '🔑');
-        otherMethods = true;
-        window.openAuth?.(true);
-        return false;
+        throw new Error('OIDC completion unavailable');
       }
       window.markAuthResetOnIdle?.();
       window.setUser(result.token, result.customer);
@@ -162,12 +175,13 @@
       if (!hasSession()) {
         window.toast?.('Не удалось завершить вход. Начните заново или используйте обычный способ.', '🔑');
         otherMethods = false;
-      window.openAuth?.(false);
+        window.openAuth?.(returnLogin);
       }
       return false;
     }
   }
 
+  window.selectTelegramLegacyLogin = function () { otherMethods = true; showControls(available); };
   window.resetTelegramOidcControls = function () { otherMethods = false; showControls(available); };
   window.resetTelegramOidcChoiceForTab = function () { if (available) otherMethods = false; };
   window.syncTelegramOidcControls = function () { showControls(available); };

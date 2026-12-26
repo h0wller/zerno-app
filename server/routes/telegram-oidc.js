@@ -144,7 +144,7 @@ export function createTelegramOidcRouter({
     res.clearCookie(COOKIE, cookieOptions);
     try {
       const result = row.finish();
-      const outcomes = ['registered','signed-in','registration-required','existing-ownership-flow'];
+      const outcomes = ['registered','signed-in','registration-required','existing-ownership-flow','unavailable'];
       record(outcomes.includes(result?.status) ? 'complete-' + result.status : 'complete-unavailable');
       noStore(res);
       return res.json(result);

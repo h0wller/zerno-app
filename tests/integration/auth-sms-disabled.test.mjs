@@ -116,5 +116,6 @@ test('SMS auth stays off by default, reports its state, and never becomes an imp
     phone: '+7 900 000-02-03'
   });
   assert.equal(loginOtp.status, 503);
-  assert.match(loginOtp.json.error || '', /Telegram/i);
+  assert.match(loginOtp.json.error || '', /Telegram.*PIN/i);
+  assert.doesNotMatch(loginOtp.json.error || '', /привяжите/i);
 });

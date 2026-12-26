@@ -212,7 +212,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     }
     assert.equal(await page.locator(consent).isChecked(),false);
     assert.equal(await page.evaluate(()=>!!window.__tgInitData),false);
-    assert.equal(await page.locator('#oidcOtherMethods').textContent(),intent==='login'?'Войти по номеру или PIN':'Нет Telegram');
+    assert.equal(await page.locator('#oidcOtherMethods').textContent(),intent==='login'?'Код из Telegram или PIN':'Нет Telegram');
     if(intent==='register') assert.match(await page.locator(cta).textContent(),/Зарегистрироваться через Telegram/);
     if(output) await page.screenshot({path:path.join(output,tag+'-01-entry.png')});
     assert.equal(await page.locator(phone).isVisible(),false);
@@ -267,6 +267,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       } else {
         await page.locator('#logPhone').waitFor({state:'visible'});
         assert.equal(await page.locator('#logPin').isVisible(),true);
+        assert.equal(await page.locator('#otpBtn').isVisible(),true);
         assert.equal(await page.locator('#loginOidcBtn').isVisible(),false);
       }
       assert.equal(await page.evaluate(()=>!!window.USER_TOKEN),false);
