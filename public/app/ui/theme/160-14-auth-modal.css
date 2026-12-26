@@ -555,7 +555,7 @@
 
 /* Poster QR: Telegram needs only phone and consent. The manual path stays available. */
 #authModal #regManualChoice[hidden],
-#authModal.qr-registration #regNameRow,
+#authModal.qr-registration:not(.oidc-first) #regNameRow,
 #authModal.qr-registration #regPinRow,
 #authModal.qr-registration #regBtn,
 #authModal.qr-registration #regForm > .auth-help {
@@ -567,7 +567,7 @@
 /* OIDC first-choice is opt-in readiness only; existing forms return unchanged on alternate. */
 #authModal.oidc-first #regForm > :not(#regNameRow, #regOidcConsentRow, #regOidcBtn, #regOidcStatus),
 #authModal.oidc-first #loginForm > :not(#loginOidcConsentRow, #loginOidcBtn, #loginOidcStatus),
-#authModal.oidc-first .auth-head .msub { display: none !important; }
+#authModal.oidc-first .auth-head .msub { display: none; }
 #authModal.oidc-first #regOidcConsentRow,
 #authModal.oidc-first #loginOidcConsentRow {
   display:flex; align-items:center; box-sizing:border-box; width:100%; min-height:44px;
@@ -582,7 +582,7 @@
 #authModal.oidc-first #loginOidcConsentRow:focus-within { outline:2px solid var(--flame); outline-offset:2px; }
 #authModal #oidcOtherMethods { width: 100%; }
 
-#authModal.oidc-first #regNameRow { display: flex !important; }
+#authModal.oidc-first #regNameRow { display: flex; }
 
 #authModal #regOidcBtn, #authModal #loginOidcBtn {
   display:flex; align-items:center; justify-content:center; gap:8px; min-height:44px;
@@ -591,4 +591,4 @@
 
 /* Explicit no-Telegram registration: reuse the existing manual form only. */
 #authModal.oidc-manual #regTgBtn, #authModal.oidc-manual #regTgStatus,
-#authModal.oidc-manual #regManualChoice, #authModal.oidc-manual #regTelegramPinHint { display:none !important; }
+#authModal.oidc-manual #regManualChoice, #authModal.oidc-manual #regTelegramPinHint { display:none; }
