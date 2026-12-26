@@ -53,7 +53,9 @@ export function createOidcGuestLifecycle({ enabled = false, configuration, sourc
         }
 
         // Phone matches are never an account-linking or recovery proof.
-        if (phoneIds.length) return fallback();
+        if (phoneIds.length) return phoneIds.length === 1
+          ? { ...fallback(), loginPhone: phone } // only the user's consented, verified provider number; no session or link
+          : fallback();
         if (intent === 'login') return { status: 'registration-required' };
         if (intent !== 'register' || !registrationName) return fallback();
         const result = createCustomer(registrationName, phone, '');

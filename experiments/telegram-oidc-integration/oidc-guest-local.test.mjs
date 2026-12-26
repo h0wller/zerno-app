@@ -144,12 +144,12 @@ test('feature-off internal guest lifecycle: exact verified OIDC proof, new QR ac
   assert.deepEqual(db.prepare('SELECT * FROM bonus_grants WHERE cid=?').all(id),bonusRows);
   assert.deepEqual(db.prepare('SELECT stamps,free,cups FROM customers WHERE id=?').get(id),benefits);
   const beforeConflict = snapshot();
-  assert.deepEqual(await fixture.runAttempt(lifecycle(true),'fixture-other'),{status:'existing-ownership-flow'});
+  assert.deepEqual(await fixture.runAttempt(lifecycle(true),'fixture-other'),{status:'existing-ownership-flow',loginPhone:FICTIONAL_PHONE});
   assert.deepEqual(snapshot(),beforeConflict);
   const legacy = createCustomer('Legacy fixture','+70000000001','');
   assert.ok(legacy.customer);
   const beforeLegacy = snapshot();
-  assert.deepEqual(await fixture.runAttempt(lifecycle(true),'fixture-legacy'),{status:'existing-ownership-flow'});
+  assert.deepEqual(await fixture.runAttempt(lifecycle(true),'fixture-legacy'),{status:'existing-ownership-flow',loginPhone:'+70000000001'});
   assert.deepEqual(snapshot(),beforeLegacy);
   fixture.accounts.set(SUBJECT,'+70000000003');
   assert.deepEqual(await fixture.runAttempt(lifecycle(true)),{status:'existing-ownership-flow'});

@@ -1892,3 +1892,46 @@ for (const [brand, width] of [['coffee', 320], ['delivery', 390]]) {
     await page.screenshot({path:testInfo.outputPath('qr-waiting.png')});
   });
 }
+
+
+// The provider continuation has authenticated Telegram but has not authenticated
+// a pre-existing Zerno account. Reuse the bot's existing code login UI.
+for (const [brand, viewport] of [['coffee',{width:320,height:568}],['delivery',{width:390,height:844}]]) {
+  test('OIDC existing profile returns directly to Telegram code login '+brand, async ({page},testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(()=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');});
+    const phone = '+70000000005';
+    let codeRequests=0;
+    await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+    await page.route('**/api/auth/telegram-oidc/complete',route=>route.fulfill({json:{status:'existing-ownership-flow',loginPhone:phone}}));
+    await page.route('**/api/auth/request-otp',route=>{codeRequests++;return route.fulfill({json:{ok:true,via:'telegram'}});});
+    await page.goto('/?brand='+brand+'&oidc=ready');
+    await expect(page.locator('#loginForm')).toBeVisible();
+    await expect(page.locator('#logPhone')).toBeVisible();
+    await expect(page.locator('#logPhone')).toHaveValue('+7 000 000-00-05');
+    await expect(page.locator('#logPinRow')).toBeHidden();
+    await expect(page.locator('#logBtn')).toHaveText('Получить код из Telegram');
+    await expect(page.locator('#loginOidcBtn')).toBeHidden();
+    expect(codeRequests).toBe(0);
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+    await page.screenshot({path:testInfo.outputPath('return-code.png')});
+    await page.locator('#logBtn').click();
+    await expect(page.locator('#logOtpWrap')).toBeVisible();
+    await expect(page.locator('#logOtpHint')).toContainText('Telegram');
+    expect(codeRequests).toBe(1);
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+    await page.screenshot({path:testInfo.outputPath('return-otp.png')});
+  });
+}
+
+for (const intent of ['login','register']) {
+  test('OIDC cancellation preserves original '+intent+' tab', async ({page})=>{
+    await page.addInitScript(intent=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');sessionStorage.setItem('zt_oidc_return_intent',intent);},intent);
+    await page.route('**/api/auth/telegram-oidc/status',route=>route.fulfill({json:{available:true}}));
+    await page.goto('/?brand=coffee&oidc=fallback');
+    await expect(page.locator(intent==='login'?'#loginForm':'#regForm')).toBeVisible();
+    await expect(page.locator(intent==='login'?'#loginOidcBtn':'#regOidcBtn')).toBeVisible();
+    expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
+    expect(await page.evaluate(()=>sessionStorage.getItem('zt_oidc_return_intent'))).toBeNull();
+  });
+}
