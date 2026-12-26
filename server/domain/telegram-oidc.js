@@ -120,13 +120,18 @@ export async function beginTelegramOidc({ configuration, redirectUri }, { brand,
   const verifier = client.randomPKCECodeVerifier();
   const challenge = await client.calculatePKCECodeChallenge(verifier);
   const expectedState = client.randomState();
-  const expectedNonce = client.randomNonce();
+  // Telegram documents the confidential authorization-code flow with state
+  // and S256 PKCE, without a nonce parameter. A nonce sent in a request must
+  // be returned in its ID token; do not make that optional after the fact.
+  // For new Telegram requests, use the documented code-flow profile. Keep
+  // strict state, per-attempt PKCE, signed ID-token checks and browser binding.
+  const expectedNonce = metadata.issuer === TELEGRAM_OIDC_ISSUER ? undefined : client.randomNonce();
   const expiresAt = Date.now() + 5 * 60_000;
   const expected = new URL(redirectUri);
   const authorizationUrl = client.buildAuthorizationUrl(configuration, {
     redirect_uri: redirectUri, response_type: 'code', scope: 'openid phone',
     code_challenge: challenge, code_challenge_method: 'S256',
-    state: expectedState, nonce: expectedNonce,
+    state: expectedState, ...(expectedNonce === undefined ? {} : { nonce: expectedNonce }),
   }).href;
   let consumed = false;
   return Object.freeze({
