@@ -197,10 +197,13 @@ import { openTelegramLink } from './telegram-link.js';
   }
 
   function promptTelegramLogin(phone) {
-    if (typeof window.openAuth === 'function') window.openAuth(true);
-    else authSwap(true);
-    var input = document.getElementById('logPhone');
-    if (input && phone) input.value = fmtPhone(phone);
+    if (typeof window.openTelegramCodeLogin === 'function') window.openTelegramCodeLogin(phone);
+    else {
+      if (typeof window.openAuth === 'function') window.openAuth(true);
+      else authSwap(true);
+      var input = document.getElementById('logPhone');
+      if (input && phone) input.value = fmtPhone(phone);
+    }
     toast('Номер подтверждён. Получите код для входа в Telegram. PIN можно задать после входа.', '🔑');
   }
 
