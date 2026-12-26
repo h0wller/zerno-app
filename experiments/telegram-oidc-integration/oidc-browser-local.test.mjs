@@ -226,6 +226,16 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     const request = token => ({header:()=>`Bearer ${token}`});
     assert.equal(authUser(request(repeat.token)).role,role);
     const actionContext=await browser.newContext({ignoreHTTPSErrors:true});
+    const bearer={Authorization:'Bearer '+repeat.token};
+    const me=await actionContext.request.get(origin+'/api/me',{headers:bearer});
+    assert.equal(me.status(),200);
+    assert.equal((await me.json()).customer.role,role);
+    const staff=await actionContext.request.get(origin+'/api/staff/pending',{headers:bearer});
+    assert.equal(staff.status(),role==='guest'?403:200);
+    const admin=await actionContext.request.get(origin+'/api/admin/bonuses',{headers:bearer});
+    assert.equal(admin.status(),role==='admin'?200:403);
+    console.log('verified role guards',role,'profile',me.status(),'staff',staff.status(),'admin',admin.status());
+
     let replacement;
     try {
       const changed=await actionContext.request.post(origin+'/api/auth/set-pin',{headers:{Authorization:'Bearer '+repeat.token},data:{pin:'9753'}});
@@ -376,7 +386,10 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       await page.locator('#logBtn').click();
       await page.waitForFunction(role=>!!window.USER_TOKEN && window.me?.role===role,expectedRole);
       assert.equal(await page.locator('#authModal').evaluate(el=>el.classList.contains('show')),false);
-      if(output) await page.screenshot({path:path.join(output,tag+'-04-linked-profile.png')});
+      if(output) {
+        await page.locator('#toasts .toast').first().waitFor({state:'hidden',timeout:8000}).catch(()=>{});
+        await page.screenshot({path:path.join(output,tag+'-04-linked-profile.png')});
+      }
       return;
     }
     try {await page.locator('#profileBox').waitFor({state:'visible',timeout:8000});} catch(e) {console.log('fixture post-return state',await page.evaluate(()=>({path:location.pathname,queryKeys:[...new URL(location.href).searchParams.keys()],boot:document.documentElement.getAttribute('data-staff-boot-started'),signedIn:!!window.USER_TOKEN,profile:!!window.me,auth:document.getElementById('authModal')?.classList.contains('show')})));if(output)await page.screenshot({path:path.join(output,tag+'-debug.png')});throw e;}

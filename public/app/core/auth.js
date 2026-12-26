@@ -452,9 +452,9 @@
             closeAuth();
             if (typeof renderAll === 'function') renderAll();
             if (typeof window.openPanel === 'function') window.openPanel();
-            toast('С возвращением, ' + rOtp.customer.name + '! Ваш профиль открыт.', '🔗');
-            if (rOtp.telegramLinked === true) toast('В следующий раз можно войти через Telegram.', '✅');
+            if (rOtp.telegramLinked === true) toast('Профиль открыт. В следующий раз можно войти через Telegram.', '✅');
             else if (rOtp.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Попробуйте снова.', '🔑');
+            else toast('С возвращением, ' + rOtp.customer.name + '! Ваш профиль открыт.', '🔗');
             if (rOtp.needPin) toast('PIN не задан. Задайте PIN в профиле — кнопка 🔐', '🔐');
           } else {
             var pinVal = (document.getElementById('logPin') || {}).value.trim();
@@ -467,9 +467,9 @@
             closeAuth();
             if (typeof renderAll === 'function') renderAll();
             if (typeof window.openPanel === 'function') window.openPanel();
-            toast('С возвращением, ' + rPin.customer.name + '! Ваш профиль открыт.', '🔗');
-            if (rPin.telegramLinked === true) toast('В следующий раз можно войти через Telegram.', '✅');
+            if (rPin.telegramLinked === true) toast('Профиль открыт. В следующий раз можно войти через Telegram.', '✅');
             else if (rPin.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Попробуйте снова.', '🔑');
+            else toast('С возвращением, ' + rPin.customer.name + '! Ваш профиль открыт.', '🔗');
           }
         } catch (e) {
           if (e.code === 409) {
