@@ -48,7 +48,7 @@ export function createOidcGuestLifecycle({ enabled = false, configuration, sourc
         const customer = phoneIds.length === 1 ? db.prepare('SELECT * FROM customers WHERE id=?').get(phoneIds[0]) : undefined;
         const eligible = customer && ACCOUNT_ROLES.has(customer.role) && Number(customer.verified) === 1 && fmtPhone(phone) === customer.phone;
         if (linked && eligible && linked.customer_id === customer.id && linked.role_at_link === customer.role) {
-          addHist(customer.id, 'Вход через Telegram OIDC', 'Приложение');
+          addHist(customer.id, 'Вход через Telegram', 'Приложение');
           return { status: 'signed-in', token: issueToken(customer.id, customer.role), customer: cust(customer), needPin: !customer.pin };
         }
         if (linked && (!eligible || linked.customer_id !== customer.id)) return fallback();
@@ -102,7 +102,7 @@ export function createOidcGuestLifecycle({ enabled = false, configuration, sourc
         if (bonus.status !== 'granted' && bonus.status !== 'disabled') throw new Error('Initial benefit transition incomplete');
         db.prepare('INSERT INTO telegram_oidc_identities(issuer,client_id,subject,customer_id,created_at) VALUES(?,?,?,?,?)')
           .run(issuer, clientId, subject, id, nowISO());
-        addHist(id, 'Регистрация через Telegram OIDC', 'Приложение');
+        addHist(id, 'Регистрация через Telegram', 'Приложение');
         const created = db.prepare('SELECT * FROM customers WHERE id=?').get(id);
         if (!created || created.role !== 'guest' || Number(created.verified) !== 1 || created.tg) {
           throw new Error('New guest invariant violated');

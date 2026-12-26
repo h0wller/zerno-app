@@ -360,6 +360,8 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       const remember=page.locator('#loginRememberTelegram');
       await remember.waitFor({state:'visible'});
       assert.equal(await remember.isChecked(),false);
+      assert.equal(await page.locator('#loginRememberTelegramHint').isVisible(),true);
+      assert.equal(await page.locator('#toasts .toast').count(),0);
       const rememberRow=page.locator('#loginRememberTelegramRow');
       assert.ok((await rememberRow.boundingBox()).height>=44);
       await remember.focus();
@@ -380,6 +382,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     try {await page.locator('#profileBox').waitFor({state:'visible',timeout:8000});} catch(e) {console.log('fixture post-return state',await page.evaluate(()=>({path:location.pathname,queryKeys:[...new URL(location.href).searchParams.keys()],boot:document.documentElement.getAttribute('data-staff-boot-started'),signedIn:!!window.USER_TOKEN,profile:!!window.me,auth:document.getElementById('authModal')?.classList.contains('show')})));if(output)await page.screenshot({path:path.join(output,tag+'-debug.png')});throw e;}
     assert.equal(await page.locator('#nameInput').inputValue(),expectedName);
     assert.equal(await page.evaluate(()=>window.me?.role),expectedRole);
+    assert.doesNotMatch(await page.locator('#phoneLbl').textContent(),/вход по номеру/);
     assert.ok(await page.locator('#nameEditBtn').isVisible());
     assert.equal(await page.evaluate(()=>Number(window.me?.verified)),1);
     if(output) {

@@ -5136,8 +5136,9 @@ html body #tickerTrack .tickerGroup > span {
         </label>
         <button type="button" class="cta" id="loginOidcBtn" hidden><img class="oidc-provider-icon" src="/images/telegram-official-logo.svg" width="20" height="20" alt="" />Войти через Telegram</button>
         <p class="auth-telegram-status" id="loginOidcStatus" role="status" hidden></p>
+        <small class="auth-help" id="loginRememberTelegramHint" hidden>Подтвердите свой профиль один раз.</small>
         <label class="chk regConsent" id="loginRememberTelegramRow" for="loginRememberTelegram" hidden>
-          <input type="checkbox" id="loginRememberTelegram" name="loginRememberTelegram" />
+          <input type="checkbox" id="loginRememberTelegram" name="loginRememberTelegram" aria-describedby="loginRememberTelegramHint" />
           <span>Запомнить вход через Telegram, чтобы больше не вводить PIN или код</span>
         </label>
         <button type="button" class="cta" id="logBtn">Войти</button>

@@ -16,6 +16,7 @@
 
   function clearLinkOffer() {
     linkPhone = '';
+    if (get('loginRememberTelegramHint')) get('loginRememberTelegramHint').hidden = true;
     if (get('loginRememberTelegramRow')) get('loginRememberTelegramRow').hidden = true;
     if (get('loginRememberTelegram')) get('loginRememberTelegram').checked = false;
   }
@@ -23,6 +24,7 @@
     clearLinkOffer();
     if (!phone) return;
     linkPhone = phone;
+    if (get('loginRememberTelegramHint')) get('loginRememberTelegramHint').hidden = false;
     if (get('loginRememberTelegramRow')) get('loginRememberTelegramRow').hidden = false;
   }
   window.telegramLinkConsent = function () {
@@ -177,7 +179,7 @@
         window.openTelegramCodeLogin?.(phone, false);
         showControls(available);
         if (result.canLink === true && phone) offerLink(phone);
-        window.toast?.(result.canLink === true && phone ? 'Подтвердите свой профиль один раз. Вход через Telegram можно сохранить.' : 'Автоматический вход недоступен. Используйте PIN или код из Telegram.', '🔑');
+        else window.toast?.('Автоматический вход недоступен. Используйте PIN или код из Telegram.', '🔑');
         return false;
       }
       if (!['registered','signed-in'].includes(result.status) || typeof result.token !== 'string' ||
