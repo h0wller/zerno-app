@@ -43,8 +43,12 @@ export function readTelegramOidcSettings(env = process.env) {
 export async function discoverTelegramOidc(settings) {
   if (!settings) return undefined;
   const client = await import('openid-client');
+  // Telegram advertises client_secret_post in its official discovery metadata.
+  // Use the standard library's POST authentication rather than relying on
+  // provider-specific interpretation of form-encoded Basic credentials.
   const configuration = await client.discovery(new URL(TELEGRAM_OIDC_ISSUER), settings.clientId,
-    settings.clientSecret, client.ClientSecretBasic(settings.clientSecret), {
+    { client_secret: settings.clientSecret, token_endpoint_auth_method: 'client_secret_post' },
+    client.ClientSecretPost(settings.clientSecret), {
       execute: [client.enableNonRepudiationChecks],
     });
   const metadata = configuration.serverMetadata();
@@ -52,7 +56,9 @@ export async function discoverTelegramOidc(settings) {
       metadata.authorization_endpoint !== TELEGRAM_OIDC_ISSUER + '/auth' ||
       metadata.token_endpoint !== TELEGRAM_OIDC_ISSUER + '/token' ||
       metadata.jwks_uri !== TELEGRAM_OIDC_ISSUER + '/.well-known/jwks.json' ||
-      !metadata.supportsPKCE('S256')) throw new Error('Unsupported Telegram OIDC configuration');
+      !metadata.supportsPKCE('S256') ||
+      !Array.isArray(metadata.token_endpoint_auth_methods_supported) ||
+      !metadata.token_endpoint_auth_methods_supported.includes('client_secret_post')) throw new Error('Unsupported Telegram OIDC configuration');
   return { configuration, redirectUri: settings.redirectUri };
 }
 
@@ -205,8 +211,8 @@ export async function beginTelegramOidc({ configuration, redirectUri }, { brand,
             callback.username || callback.password || callback.hash) { reportDiagnostic(diagnostic, failure); return { status: 'fallback' }; }
         // The standard client still validates every protocol assertion.
         verifyingProtocol = true;
-        // Telegram's documented token form includes the same public client ID
-        // alongside HTTP Basic. The generic Basic client omits the form field.
+        // Keep the public client ID in the documented token form. The POST
+        // authenticator sets this same field and the secret exactly once.
         const tokenParams = metadata.issuer === TELEGRAM_OIDC_ISSUER ? { client_id: configuration.clientMetadata().client_id } : undefined;
         const tokens = await client.authorizationCodeGrant(configuration, callback, {
           pkceCodeVerifier: verifier, expectedState, expectedNonce, idTokenExpected: true,

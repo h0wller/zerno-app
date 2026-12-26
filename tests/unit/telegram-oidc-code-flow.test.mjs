@@ -3,30 +3,46 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import * as client from 'openid-client';
-import { beginTelegramOidc, oidcProtocolDiagnostic, TELEGRAM_OIDC_ISSUER } from '../../server/domain/telegram-oidc.js';
+import { beginTelegramOidc, discoverTelegramOidc, oidcProtocolDiagnostic, TELEGRAM_OIDC_ISSUER } from '../../server/domain/telegram-oidc.js';
 const issuer = TELEGRAM_OIDC_ISSUER;
 const redirect = 'https://zerno.invalid/api/auth/telegram-oidc/callback';
 const clientId = '123456789';
-const secret = 'fixture-only-not-real-secret';
+const secret = 'fixture-only_not.real~secret';
 const signer = generateKeyPairSync('rsa',{modulusLength:2048});
 const unrelatedSigner = generateKeyPairSync('rsa',{modulusLength:2048});
 const json = (v,status=200) => new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
 const hash = v => createHash('sha256').update(v).digest('base64url');
+const discoveryMetadata = {issuer,authorization_endpoint:issuer+'/auth',token_endpoint:issuer+'/token',jwks_uri:issuer+'/.well-known/jwks.json',response_types_supported:['code'],code_challenge_methods_supported:['S256'],id_token_signing_alg_values_supported:['RS256'],token_endpoint_auth_methods_supported:['client_secret_basic','client_secret_post']};
+async function makeConfig(overrides={}) {
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async (input, options) => {
+    assert.equal(new URL(input).href, issuer+'/.well-known/openid-configuration');
+    assert.equal(options.method, 'GET');
+    assert.equal(new Headers(options.headers).has('authorization'), false);
+    assert.equal(options.body, undefined);
+    return json({...discoveryMetadata,...overrides});
+  };
+  try { return (await discoverTelegramOidc({clientId,clientSecret:secret,redirectUri:redirect})).configuration; }
+  finally { globalThis.fetch = savedFetch; }
+}
 async function fixture({badState=false,missingState=false,badSignature=false,badPKCE=false,phoneVerified=true,badAudience=false,badIssuer=false,expired=false,unexpectedNonce=false,providerError,missingIdToken=false,missingAccessToken=false,badTokenType=false}={}) {
   let auth, exchangeCount=0, jwksCount=0; const events=[];
-  const config = new client.Configuration({issuer,authorization_endpoint:issuer+'/auth',token_endpoint:issuer+'/token',jwks_uri:issuer+'/.well-known/jwks.json',response_types_supported:['code'],code_challenge_methods_supported:['S256'],id_token_signing_alg_values_supported:['RS256'],token_endpoint_auth_methods_supported:['client_secret_basic']},clientId,secret,client.ClientSecretBasic(secret));
+  const config = await makeConfig();
   config[client.customFetch]=async (input, options) => {
     const url=new URL(input);
     if(url.href===issuer+'/.well-known/jwks.json') { jwksCount++; return json({keys:[{...signer.publicKey.export({format:'jwk'}),kid:'fixture-key',alg:'RS256',use:'sig'}]}); }
     if(url.href!==issuer+'/token') throw new Error('Any unexpected network request is forbidden in fixture');
     exchangeCount++;
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'manual');
     const params=new URLSearchParams(options.body);
-    // The documented Telegram token request carries both Basic authentication
-    // and the same public client identifier in its form. This fixture intentionally
-    // rejects omission with a synthetic HTTP 200 OAuth error, never a real call.
-    const headerAuth = new Headers(options.headers).get('authorization') || '';
-    const basicPair = headerAuth.startsWith('Basic ') ? Buffer.from(headerAuth.slice(6),'base64').toString().split(':').map(decodeURIComponent) : [];
-    if (params.get('client_id') !== clientId || basicPair[0] !== clientId || basicPair[1] !== secret || params.has('client_secret')) return json({error:'invalid_client'});
+    // Telegram advertises client_secret_post in its discovery document.
+    // Test the production discovery path and exact synthetic credentials;
+    // no Authorization header, no duplicated form fields, no URL secrets.
+    if (new Headers(options.headers).has('authorization') ||
+        params.getAll('client_id').length !== 1 || params.getAll('client_secret').length !== 1 ||
+        params.get('client_id') !== clientId || params.get('client_secret') !== secret)
+      return json({error:'invalid_client'});
     if(params.get('grant_type')!=='authorization_code'||params.get('code')!=='fixture-code'||params.get('redirect_uri')!==redirect||hash(params.get('code_verifier')||'')!==auth.searchParams.get('code_challenge')||badPKCE) return json({error:'invalid_grant'},400);
     if (providerError) return json({error:providerError,error_description:'fictional-secret-not-for-logs'});
     const now=Math.floor(Date.now()/1000);
@@ -56,3 +72,10 @@ for(const option of ['badAudience','badIssuer','expired','unexpectedNonce']) tes
 
 for(const [option,label] of [[{badState:true},'callback-state-rejected'],[{missingState:true},'callback-state-absent'],[{badSignature:true},'signature-rejected'],[{providerError:'invalid_client'},'token-client-rejected'],[{providerError:'invalid_grant'},'token-grant-rejected'],[{providerError:'invalid_request'},'token-request-rejected'],[{providerError:'fictional-unknown-value'},'token-access-token-shape-rejected'],[{missingIdToken:true},'id-token-absent-or-invalid-type'],[{missingAccessToken:true},'token-access-token-shape-rejected'],[{badTokenType:true},'token-type-shape-rejected']]) test('coarse diagnostic '+label,async()=>{const r=await fixture(option); assert.deepEqual(r.result,{status:'fallback'}); assert.equal(r.events[0],label); assert.ok(!JSON.stringify(r.events).includes('fictional-secret-not-for-logs'));});
 test('unknown exception message is never emitted',()=>{assert.equal(oidcProtocolDiagnostic({code:'OAUTH_INVALID_RESPONSE',cause:{name:'OperationProcessingError',code:'OAUTH_INVALID_RESPONSE',message:'fictional-secret-not-for-logs'}}),'protocol-invalid-response');});
+
+test('discovery rejects provider that stops advertising POST authentication', async () => {
+  await assert.rejects(makeConfig({token_endpoint_auth_methods_supported:['client_secret_basic']}), /Unsupported Telegram OIDC configuration/);
+});
+test('discovery rejects unexpected token endpoint before any credentials can be exchanged', async () => {
+  await assert.rejects(makeConfig({token_endpoint:'https://other.invalid/token'}), /Unsupported Telegram OIDC configuration/);
+});
