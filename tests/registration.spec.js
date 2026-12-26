@@ -326,7 +326,9 @@ test.describe('Registration & Auth Suite (F3.61 - F3.63)', () => {
     await expect(page.locator('.toast', { hasText: 'Подтвердите номер в боте' })).toBeVisible();
     await page.click('#regBtn');
     await expect(page.locator('#loginForm')).toBeVisible();
-    await expect(page.locator('#otpBtn')).toBeVisible();
+    await expect(page.locator('#logPinRow')).toBeHidden();
+    await expect(page.locator('#logBtn')).toHaveText('Получить код из Telegram');
+    await expect(page.locator('#logOtpWrap')).toBeHidden();
     expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   });
 
@@ -1102,7 +1104,7 @@ test('pending profile opens Telegram and preserves the delivery profile return r
       })
     });
   });
-  await page.route('https://t.me/**', (route) => route.fulfill({
+  await page.context().route('https://t.me/**', (route) => route.fulfill({
     status: 200,
     contentType: 'text/html',
     body: '<title>Telegram test route</title>'
@@ -1211,6 +1213,8 @@ test('registration Telegram CTA reports completion but requires explicit login o
   await expect(popup).toHaveURL(/https:\/\/t\.me\/test_bot\?start=reg_[a-f0-9]{32}$/);
   await expect(page.locator('#loginForm')).toBeVisible({timeout:10000});
   await expect(page.locator('#logPhone')).toHaveValue('+7 900 000-00-03');
+  await expect(page.locator('#logPinRow')).toBeHidden();
+  await expect(page.locator('#logBtn')).toHaveText('Получить код из Telegram');
   expect(await page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
   await expect(page.locator('#panel')).not.toHaveClass(/open/);
 
@@ -1817,3 +1821,74 @@ test('untrusted Telegram launch payload cannot install a browser session', async
   await expect.poll(()=>launchRead).toBeGreaterThan(0);
   await expect.poll(()=>page.evaluate(()=>localStorage.getItem('zt_user'))).toBeNull();
 });
+
+for (const brand of ['coffee', 'delivery']) {
+  test(`Telegram return opens code-first login without automatic session or OTP: ${brand}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let requests = 0;
+    await page.route('**/api/auth/request-otp', async route => {
+      requests++;
+      await route.fulfill({ json: { ok: true, via: 'tg' } });
+    });
+    await page.goto('/?src=tg&brand=' + brand + '&tab=profile&login=telegram');
+    await expect(page.locator('#loginForm')).toBeVisible();
+    await expect(page.locator('#logPinRow')).toBeHidden();
+    await expect(page.locator('#logBtn')).toHaveText('Получить код из Telegram');
+    await page.screenshot({path:testInfo.outputPath('return-code-first.png')});
+    expect(requests).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem('zt_user'))).toBeNull();
+    await page.locator('#logPhone').fill('+7 900 000-00-31');
+    await page.locator('#logBtn').click();
+    await expect(page.locator('#logOtpWrap')).toBeVisible();
+    await expect(page.locator('#logBtn')).toHaveText('Войти по коду');
+    await page.screenshot({path:testInfo.outputPath('otp-entry.png')});
+    expect(requests).toBe(1);
+    expect(await page.evaluate(() => localStorage.getItem('zt_user'))).toBeNull();
+    await page.locator('#otpBack').click();
+    await expect(page.locator('#logPinRow')).toBeVisible();
+    await expect(page.locator('#logBtn')).toHaveText('Войти');
+  });
+}
+
+for (const [brand, width] of [['coffee', 320], ['delivery', 390]]) {
+  test(`poster QR starts concise Telegram registration and retains manual fallback: ${brand}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    let sent;
+    await page.route('**/api/auth/request-reg-otp', async route => {
+      sent = route.request().postDataJSON();
+      await route.fulfill({ json: {
+        ok: true, pollToken: 'a'.repeat(64), tgUrl: 'https://t.me/test_bot?start=reg_' + 'c'.repeat(32),
+        expiresAt: new Date(Date.now() + 600000).toISOString()
+      } });
+    });
+    await page.route('**/api/auth/check-reg', route => route.fulfill({ json: { confirmed: false } }));
+    // A real coffee poster link carries only ref=qr. Explicit delivery still wins.
+    await page.goto(brand === 'coffee' ? '/?ref=qr' : '/?ref=qr&brand=delivery');
+    await expect(page.locator('#authModal')).toHaveClass(/show/);
+    await expect(page.locator('#regPhone')).toBeVisible();
+    await expect(page.locator('#regName')).toBeHidden();
+    await expect(page.locator('#regPinRow')).toBeHidden();
+    await expect(page.locator('#regBtn')).toBeHidden();
+    await expect(page.locator('#regTgBtn')).toHaveClass(/cta/);
+    expect(await page.evaluate(() => window.brand)).toBe(brand);
+    await page.screenshot({path:testInfo.outputPath('qr-entry.png')});
+    await page.locator('#regManualChoice').click();
+    await expect(page.locator('#regName')).toBeVisible();
+    await expect(page.locator('#regPinRow')).toBeVisible();
+    await expect(page.locator('#regBtn')).toBeVisible();
+    await page.screenshot({path:testInfo.outputPath('qr-manual.png')});
+    await page.locator('#regManualChoice').click();
+    await expect(page.locator('#regPinRow')).toBeHidden();
+    await page.evaluate(() => { window.open = () => null; });
+    await page.locator('#regPhone').fill('+7 900 000-00-31');
+    await page.locator('#consentBox').check();
+    await page.locator('#regTgBtn').click();
+    await expect(page.locator('#regTgStatus')).toHaveAttribute('data-state', 'waiting');
+    expect(sent).toMatchObject({ phone: '+7 900 000-00-31', src: 'qr', via: 'tg', consent: 1 });
+    expect(sent).not.toHaveProperty('name');
+    expect(sent).not.toHaveProperty('pin');
+    expect(sent.returnTo).toContain('brand=' + brand);
+    expect(await page.evaluate(() => localStorage.getItem('zt_user'))).toBeNull();
+    await page.screenshot({path:testInfo.outputPath('qr-waiting.png')});
+  });
+}

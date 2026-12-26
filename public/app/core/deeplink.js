@@ -151,13 +151,14 @@ if (typeof window.__initialSearch === 'undefined') {
     } catch(e) {}
   }
 
-  function openReviewView(_forReview) {
+  function openReviewView(forReview) {
     try {
       openPanel('profile');
       setTab('profile');
       if (typeof renderProfile === 'function') renderProfile();
       setTimeout(function() {
         ensureProfileReady();
+        if (!forReview) return;
         var btn = document.getElementById('reviewBtn');
         if (btn) {
           btn.scrollIntoView({
@@ -189,7 +190,12 @@ if (typeof window.__initialSearch === 'undefined') {
       }
       if (tab === 'profile' || tab === 'review') {
         if (window.me) { openReviewView(tab === 'review'); }
-        else { window.__ztPendingDeep = tab; openAuth(); }
+        else {
+          window.__ztPendingDeep = tab;
+          if (tab === 'profile' && QS.get('login') === 'telegram' && typeof window.openTelegramCodeLogin === 'function') {
+            window.openTelegramCodeLogin();
+          } else openAuth();
+        }
       }
       if (tab === 'bonus') {
         if (window.me) {

@@ -8,6 +8,7 @@
   var authPendingOperations = 0;
   var authClosePendingReset = false;
   var authResetOnIdle = false;
+  var qrManualRegistration = false;
 
   function beginAuthOperation() {
     authPendingOperations += 1;
@@ -47,8 +48,26 @@
     var ow = document.getElementById('logOtpWrap'); if (ow) ow.style.display = 'none';
     var bk = document.getElementById('otpBackRow'); if (bk) bk.style.display = 'none';
     var lb = document.getElementById('logBtn'); if (lb) lb.textContent = 'Войти';
+    var getCode = document.getElementById('otpBtn'); if (getCode) getCode.style.display = '';
     var hint = document.getElementById('logOtpHint');
     if (hint) { hint.hidden = true; hint.textContent = ''; }
+  }
+
+  // Confirmation is not a session. Offer OTP as the primary next action,
+  // but do not send a code until the guest explicitly requests it.
+  function openTelegramCodeLogin(phone) {
+    var modal = document.getElementById('authModal');
+    var form = document.getElementById('loginForm');
+    if (loginMode === 'otp' && modal?.classList.contains('show') && form?.style.display !== 'none') return;
+    openAuth(true);
+    resetLoginPinState();
+    loginMode = 'telegram-ready';
+    var input = document.getElementById('logPhone');
+    if (input && phone) input.value = fmtPhone(phone);
+    var pin = document.getElementById('logPinRow'); if (pin) pin.style.display = 'none';
+    var back = document.getElementById('otpBackRow'); if (back) back.style.display = '';
+    var btn = document.getElementById('logBtn'); if (btn) btn.textContent = 'Получить код из Telegram';
+    var getCode = document.getElementById('otpBtn'); if (getCode) getCode.style.display = 'none';
   }
 
   function getValidatedLoginPhone() {
@@ -90,10 +109,30 @@
     }
   }
 
+  function applyQrRegistration(modal, login) {
+    var params = new URLSearchParams(window.__initialSearch || location.search);
+    var isQr = !login && !modal.classList.contains('tg-mode') && params.get('ref') === 'qr';
+    var compact = isQr && !qrManualRegistration;
+    modal.classList.toggle('qr-registration', compact);
+    var choice = document.getElementById('regManualChoice');
+    if (choice) {
+      choice.hidden = !isQr;
+      choice.setAttribute('aria-expanded', String(isQr && qrManualRegistration));
+      choice.textContent = qrManualRegistration ? 'Скрыть ручную регистрацию' : 'Без Telegram';
+    }
+    var telegram = document.getElementById('regTgBtn');
+    if (telegram) {
+      telegram.classList.toggle('cta', compact);
+      for (var cls of ['btn', 'ghost', 'auth-telegram-button']) telegram.classList.toggle(cls, !compact);
+    }
+    return compact;
+  }
+
   function applyAuthBrand(login) {
     var modal = document.getElementById('authModal');
     if (!modal) return;
     adaptAuthForTelegram(modal);
+    var compactQr = applyQrRegistration(modal, login);
 
     var title = document.getElementById('authTitle');
     var subtitle = modal.querySelector('.msub');
@@ -108,8 +147,8 @@
 
     if (title) title.textContent = 'Создание профиля';
     if (subtitle) {
-      subtitle.textContent = '';
-      subtitle.hidden = true;
+      subtitle.textContent = compactQr ? 'Номер телефона и подтверждение в Telegram.' : '';
+      subtitle.hidden = !compactQr;
     }
   }
 
@@ -137,7 +176,7 @@
       if (!am || !am.classList.contains('show')) return;
       // Do not steal focus after the user has started interacting with the dialog.
       if (am.contains(document.activeElement)) return;
-      var target = login ? document.getElementById('logPhone') : document.getElementById('regName');
+      var target = login ? document.getElementById('logPhone') : document.getElementById(am.classList.contains('qr-registration') ? 'regPhone' : 'regName');
       if (target) target.focus();
     }, 180);
   }
@@ -145,6 +184,7 @@
   function resetAuthTransientState() {
     // Временные состояния не должны переживать закрытие модалки.
     loginMode = 'pin';
+    qrManualRegistration = false;
 
     var consent = document.getElementById('consentBox');
     if (consent) consent.checked = false;
@@ -223,7 +263,7 @@
     applyAuthBrand(login);
     if (login) resetLoginPinState();
     var modal = document.getElementById('authModal');
-    var target = document.getElementById(login ? 'logPhone' : 'regName');
+    var target = document.getElementById(login ? 'logPhone' : modal?.classList.contains('qr-registration') ? 'regPhone' : 'regName');
     if (modal && modal.classList.contains('show') && target) target.focus();
   }
 
@@ -299,7 +339,7 @@
         });
         if ((Number(window.__authSessionRevision) || 0) !== revision || localStorage.getItem('zt_user')) return;
         if (r && r.needLogin) {
-          openAuth(true);
+          openTelegramCodeLogin();
           toast('Для входа подтвердите номер кодом из Telegram или используйте свой PIN.', '🔑');
         } else if (r && r.needPhone) {
           window.__tgInitData = initData;
@@ -313,6 +353,13 @@
 
     var toLogin = document.getElementById('toLogin');
     if (toLogin) toLogin.onclick = function () { authSwap(true); };
+
+    var manualChoice = document.getElementById('regManualChoice');
+    if (manualChoice) manualChoice.onclick = function () {
+      qrManualRegistration = !qrManualRegistration;
+      applyAuthBrand(false);
+      if (qrManualRegistration) document.getElementById('regName')?.focus();
+    };
 
     var toReg = document.getElementById('toReg');
     if (toReg) toReg.onclick = function () { authSwap(false); };
@@ -363,6 +410,10 @@
     if (logBtn) {
       logBtn.onclick = async function () {
         if (logBtn.disabled) return;
+        if (loginMode === 'telegram-ready') {
+          document.getElementById('otpBtn')?.click();
+          return;
+        }
         var phone = getValidatedLoginPhone();
         if (!phone) return;
         beginAuthOperation();
@@ -421,10 +472,16 @@
         otpBtn.disabled = true;
         otpBtn.setAttribute('aria-busy', 'true');
         otpBtn.textContent = 'Отправляем код…';
+        var primary = loginMode === 'telegram-ready' ? document.getElementById('logBtn') : null;
+        if (primary) {
+          primary.disabled = true;
+          primary.textContent = 'Отправляем код…';
+        }
         try {
           var otpResult = await api('/auth/request-otp', { method: 'POST', body: { phone: phone } });
           var otpChannel = otpResult.via === 'sms' ? 'SMS' : 'Telegram';
           loginMode = 'otp';
+          otpBtn.style.display = '';
           var pr = document.getElementById('logPinRow'); if (pr) pr.style.display = 'none';
           var ow = document.getElementById('logOtpWrap'); if (ow) ow.style.display = '';
           var bk = document.getElementById('otpBackRow'); if (bk) bk.style.display = '';
@@ -444,6 +501,10 @@
           otpBtn.disabled = false;
           otpBtn.removeAttribute('aria-busy');
           otpBtn.textContent = '🔑 Получить код для входа';
+          if (primary) {
+            primary.disabled = false;
+            if (loginMode === 'telegram-ready') primary.textContent = 'Получить код из Telegram';
+          }
           endAuthOperation();
         }
       };
@@ -500,6 +561,7 @@
   window.endAuthOperation = endAuthOperation;
   window.markAuthResetOnIdle = markAuthResetOnIdle;
   window.openAuth = openAuth;
+  window.openTelegramCodeLogin = openTelegramCodeLogin;
   window.closeAuth = closeAuth;
   window.authSwap = authSwap;
   window.applyAuthBrand = applyAuthBrand;

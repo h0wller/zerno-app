@@ -551,3 +551,15 @@
     padding: 6px 8px;
   }
 }
+
+
+/* Poster QR: Telegram needs only phone and consent. The manual path stays available. */
+#authModal #regManualChoice[hidden],
+#authModal.qr-registration #regNameRow,
+#authModal.qr-registration #regPinRow,
+#authModal.qr-registration #regBtn,
+#authModal.qr-registration #regForm > .auth-help {
+  display: none !important;
+}
+#authModal #regManualChoice { min-height: 44px; }
+#authModal.qr-registration #regTgBtn { min-height: 50px; width: 100%; }

@@ -466,12 +466,15 @@ test('pending guest activates through a one-time Telegram pairing link using the
     String(message.chat_id) === String(chatId) && /Вернитесь в приложение/.test(message.text || '')
   ));
   const returnButton = returnMessage.reply_markup?.inline_keyboard?.[0]?.[0];
-  assert.equal(returnButton?.text, 'Вернуться в приложение');
-  const returnedUrl = new URL(returnButton.url);
+  assert.equal(returnButton?.text, 'Открыть профиль в Telegram');
+  assert.equal(returnButton.url, undefined);
+  const returnedUrl = new URL(returnButton.web_app.url);
   assert.equal(returnedUrl.origin, 'https://friday.andcoffee.online');
   assert.equal(returnedUrl.searchParams.get('brand'), 'delivery');
   assert.equal(returnedUrl.searchParams.get('tab'), 'profile');
-  assert.equal(returnedUrl.hash, '#profile');
+  assert.equal(returnedUrl.searchParams.get('src'), 'tg');
+  assert.equal(returnedUrl.searchParams.get('login'), 'telegram');
+  assert.equal(returnedUrl.hash, '');
   const activationStateAfterContact = await api('/__test/otp/inspect', {
     key: 'tgactivate:' + activationToken
   });
@@ -661,11 +664,14 @@ test('Telegram registration polling is scoped to a random one-attempt secret, no
   assert.match(registrationMessage.text, /Персональная бесплатная первая доставка доступна/);
   assert.match(registrationMessage.text, /подставит его автоматически/);
   const registrationReturnButton = registrationMessage.reply_markup?.inline_keyboard?.[0]?.[0];
-  assert.equal(registrationReturnButton?.text, 'Вернуться в приложение');
-  const registrationReturnUrl = new URL(registrationReturnButton.url);
+  assert.equal(registrationReturnButton?.text, 'Открыть профиль в Telegram');
+  assert.equal(registrationReturnButton.url, undefined);
+  const registrationReturnUrl = new URL(registrationReturnButton.web_app.url);
   assert.equal(registrationReturnUrl.origin, 'https://friday.andcoffee.online');
   assert.equal(registrationReturnUrl.searchParams.get('brand'), 'coffee');
   assert.equal(registrationReturnUrl.searchParams.get('tab'), 'profile');
+  assert.equal(registrationReturnUrl.searchParams.get('src'), 'tg');
+  assert.equal(registrationReturnUrl.searchParams.get('login'), 'telegram');
 
   const returningStart = await webhook({
     message: { chat: { id: chatId, type: 'private' }, from: { id: chatId }, text: '/start' }
@@ -804,12 +810,15 @@ test('Telegram registration does not promise welcome benefits when the campaign 
     assert.doesNotMatch(registrationMessage.text, /Приветственный бонус начислен:/);
 
     const returnButton = registrationMessage.reply_markup?.inline_keyboard?.[0]?.[0];
-    assert.equal(returnButton?.text, 'Вернуться в приложение');
-    const returnedUrl = new URL(returnButton.url);
+    assert.equal(returnButton?.text, 'Открыть профиль в Telegram');
+    assert.equal(returnButton.url, undefined);
+    const returnedUrl = new URL(returnButton.web_app.url);
     assert.equal(returnedUrl.origin, 'https://friday.andcoffee.online');
     assert.equal(returnedUrl.searchParams.get('brand'), 'delivery');
     assert.equal(returnedUrl.searchParams.get('tab'), 'profile');
-    assert.equal(returnedUrl.hash, '#profile');
+    assert.equal(returnedUrl.searchParams.get('src'), 'tg');
+  assert.equal(returnedUrl.searchParams.get('login'), 'telegram');
+  assert.equal(returnedUrl.hash, '');
 
     const customer = inspectDb.prepare(
       'SELECT id, verified, stamps, free FROM customers WHERE phone=?'

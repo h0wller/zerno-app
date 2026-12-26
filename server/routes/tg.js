@@ -43,6 +43,18 @@ function telegramBenefitsMessage(customer) {
   return formatTelegramBenefitsMessage({ customer, freeDeliveryCode, deliveryStatus });
 }
 
+// A safe, credential-free continuation inside Telegram. The original browser
+// remains separate and can continue its own pending registration.
+function profileReturnButton(returnUrl) {
+  const brand = new URL(returnUrl).searchParams.get('brand') === 'delivery' ? 'delivery' : 'coffee';
+  const target = new URL('/', APP_URL);
+  target.searchParams.set('src', 'tg');
+  target.searchParams.set('brand', brand);
+  target.searchParams.set('tab', 'profile');
+  target.searchParams.set('login', 'telegram');
+  return { text: 'Открыть профиль в Telegram', web_app: { url: target.toString() } };
+}
+
 function welcomeKeyboard(c) {
   const rows = [
     [{ text: '☕ Кофейня — меню и штампы', web_app: { url: APP_URL + '/?src=tg&brand=coffee' } }],
@@ -524,9 +536,9 @@ export function createTgRouter({ appKb }) {
           activationSummary + '\n\n' + benefitDetails,
           { remove_keyboard: true }
         );
-        await tgSend(chatId, 'Вернитесь в приложение и войдите по коду из Telegram. Прежний PIN и сеансы ожидающего профиля сброшены для защиты вашего аккаунта.', {
+        await tgSend(chatId, 'Вернитесь в приложение, которое открывали ранее, или откройте профиль в Telegram кнопкой ниже. Войдите по коду из Telegram — прежний PIN сброшен.', {
           inline_keyboard: [[
-            { text: 'Вернуться в приложение', url: challenge.returnUrl }
+            profileReturnButton(challenge.returnUrl)
           ]]
         });
         return;
@@ -590,7 +602,7 @@ export function createTgRouter({ appKb }) {
           // Return links contain no credentials. Login requires a separate PIN or Telegram OTP.
           const authQuery = '?src=tg';
           const returnKeyboard = pend.returnUrl
-            ? [[{ text: 'Вернуться в приложение', url: pend.returnUrl }]]
+            ? [[profileReturnButton(pend.returnUrl)]]
             : [
                 [{ text: '☕ Открыть карту и QR', web_app: { url: APP_URL + authQuery + '&brand=coffee&tab=bonus' } }],
                 [{ text: '🍕 Открыть «Пятницу»', web_app: { url: APP_URL + authQuery + '&brand=delivery' } }],
@@ -603,7 +615,7 @@ export function createTgRouter({ appKb }) {
             '🎉 <b>Профиль готов, ' + escapeTelegramHtml(custObj ? custObj.name : '') + '!</b>\n\n' +
             formatWelcomeBonusMessage(bonusOutcome) + '\n\n' + benefitDetails +
             (pend.returnUrl
-              ? '\n\nРегистрация завершена. Вернитесь в приложение и войдите по коду из Telegram. После входа сможете задать свой PIN.'
+              ? '\n\nРегистрация завершена. Вернитесь в исходный браузер или откройте профиль в Telegram кнопкой ниже. Затем войдите по коду из Telegram.'
               : '\n\nОткройте нужный раздел и войдите по коду из Telegram 👇'),
             { inline_keyboard: returnKeyboard }
           );
