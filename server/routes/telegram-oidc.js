@@ -20,6 +20,25 @@ function readBinding(req) {
     .filter(part => part.startsWith(COOKIE + '=')).map(part => part.slice(COOKIE.length + 1));
   return values.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(values[0]) ? values[0] : undefined;
 }
+// Browser-bound, bounded, in-memory continuation. This does not confer any
+// access and is consumed only after a separately successful existing login.
+const linkContinuations = new Map();
+function pruneLinks() {
+  for (const [key, row] of linkContinuations) if (row.expiresAt <= Date.now()) linkContinuations.delete(key);
+}
+export function bindTelegramAfterExistingLogin(req, res, customerId) {
+  pruneLinks();
+  const binding = readBinding(req);
+  const row = linkContinuations.get(binding);
+  if (!row) return false;
+  linkContinuations.delete(binding);
+  res.clearCookie(COOKIE, cookieOptions);
+  try {
+    if (req.body?.rememberTelegram !== true || req.get('origin') !== row.origin || !row.stillEnabled()) return false;
+    return row.confirm(customerId) === true;
+  } catch { return false; }
+}
+
 // Provider trust and settings are internal composition only; production
 // uses fixed Telegram discovery. The separate local fixture supplies its own
 // trusted configuration, never request-selected endpoint or issuer.
@@ -75,7 +94,7 @@ export function createTelegramOidcRouter({
       if (!reserve(req)) return reject(res, 429);
     } catch { return reject(res, 503); }
     const previous = readBinding(req);
-    if (previous) pending.delete(previous);
+    if (previous) { pending.delete(previous); linkContinuations.delete(previous); }
     if (pending.size >= MAX_PENDING) return reject(res, 503);
     const binding = randomBytes(32).toString('base64url');
     const row = { brand, intent, name: registrationName, source: intent === 'register' && src === 'qr' ? 'qr' : '', expiresAt: Date.now() + TTL_MS, phase: 'starting' };
@@ -83,7 +102,7 @@ export function createTelegramOidcRouter({
     try {
       const connection = await discover(settings);
       if (!connection || pending.get(binding) !== row || Date.now() >= row.expiresAt) throw new Error('continuation unavailable');
-      const lifecycle = createOidcGuestLifecycle({ enabled: true, configuration: connection.configuration, source: row.source, intent: row.intent, name: row.name });
+      const lifecycle = createOidcGuestLifecycle({ enabled: true, configuration: connection.configuration, source: row.source, intent: row.intent, name: row.name, onExistingLink: confirm => { row.confirmLink = confirm; return true; } });
       row.attempt = await beginTelegramOidc(connection, { brand, privacyConsent: consent, sharePhoneConsent, diagnostic: reason => { row.proofDiagnostic = reason; } }, capability => {
         // Store only a one-use opaque proof closure. No account or session
         // is created by the cross-site callback itself.
@@ -141,14 +160,20 @@ export function createTelegramOidcRouter({
     const row = pending.get(binding);
     if (!row || row.phase !== 'ready') { record('complete-no-ready-continuation'); return reject(res, 409); }
     pending.delete(binding);
-    res.clearCookie(COOKIE, cookieOptions);
     try {
-      const result = row.finish();
+      let result = row.finish();
+      pruneLinks();
+      if (result?.canLink === true && row.confirmLink && linkContinuations.size < MAX_PENDING) {
+        linkContinuations.set(binding, { origin: new URL(settings.redirectUri).origin, expiresAt: row.expiresAt, confirm: row.confirmLink, stillEnabled: () => { const current = getSettings(); return !!current && current.redirectUri === settings.redirectUri && current.clientId === settings.clientId && current.clientSecret === settings.clientSecret; } });
+      } else {
+        if (result?.canLink === true) { result = { ...result }; delete result.canLink; }
+        res.clearCookie(COOKIE, cookieOptions);
+      }
       const outcomes = ['registered','signed-in','registration-required','existing-ownership-flow','unavailable'];
       record(outcomes.includes(result?.status) ? 'complete-' + result.status : 'complete-unavailable');
       noStore(res);
       return res.json(result);
-    } catch { record('complete-unavailable'); return reject(res, 503); }
+    } catch { linkContinuations.delete(binding); res.clearCookie(COOKIE, cookieOptions); record('complete-unavailable'); return reject(res, 503); }
   });
 
   return router;

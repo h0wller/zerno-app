@@ -20,7 +20,8 @@ function openPin() {
             method: "POST",
             body: { code: v },
           });
-          me = r.customer;
+          if (r.token) window.setUser(r.token,r.customer);
+          else me = r.customer;
           if (typeof window.applyStaffRoleState === 'function') {
             window.applyStaffRoleState(me);
           }

@@ -72,10 +72,10 @@ export const getMeta = () => db.prepare("SELECT value FROM meta WHERE key='updat
 
 export const touch = () => db.prepare("INSERT INTO meta(key,value) VALUES('updatedAt',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(nowISO());
 
-export const issueToken = ref => {
+export const issueToken = (ref, oidcRole = null, afterSecurityChange = false) => {
   const t = crypto.randomUUID();
   const issuedAt = Date.now();
-  db.prepare('INSERT INTO tokens(token,kind,ref,ts,expires_at) VALUES(?,?,?,?,?)')
-    .run(t, 'user', ref, new Date(issuedAt).toISOString(), issuedAt + USER_SESSION_TTL_MS);
+  db.prepare('INSERT INTO tokens(token,kind,ref,ts,expires_at,login_scope) VALUES(?,?,?,?,?,?)')
+    .run(t, 'user', ref, new Date(issuedAt).toISOString(), issuedAt + USER_SESSION_TTL_MS, oidcRole === null ? 'legacy' : 'oidc:' + (afterSecurityChange ? 'action:' : '') + oidcRole);
   return t;
 };

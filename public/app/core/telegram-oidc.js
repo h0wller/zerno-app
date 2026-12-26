@@ -7,11 +7,27 @@
   var pendingRefresh = false;
   var busy = false;
   var otherMethods = false;
+  var linkPhone = '';
   var intentKey = 'zt_oidc_return_intent';
   var get = id => document.getElementById(id);
   var revision = () => Number(window.__authSessionRevision) || 0;
   var currentBrand = () => window.brand === 'delivery' ? 'delivery' : 'coffee';
   var isLogin = () => get('toLogin')?.getAttribute('aria-pressed') === 'true';
+
+  function clearLinkOffer() {
+    linkPhone = '';
+    if (get('loginRememberTelegramRow')) get('loginRememberTelegramRow').hidden = true;
+    if (get('loginRememberTelegram')) get('loginRememberTelegram').checked = false;
+  }
+  function offerLink(phone) {
+    clearLinkOffer();
+    if (!phone) return;
+    linkPhone = phone;
+    if (get('loginRememberTelegramRow')) get('loginRememberTelegramRow').hidden = false;
+  }
+  window.telegramLinkConsent = function () {
+    return !!linkPhone && fmtPhone(get('logPhone')?.value || '') === fmtPhone(linkPhone) && !get('loginRememberTelegramRow')?.hidden && get('loginRememberTelegram')?.checked === true;
+  };
 
   function hasSession() {
     try { return !!window.USER_TOKEN || !!localStorage.getItem('zt_user'); }
@@ -75,6 +91,7 @@
 
   async function start(login) {
     if (!available || otherMethods || !canOffer() || busy) return;
+    clearLinkOffer();
     var nameInput = get('regName');
     var registrationName = login ? undefined : nameInput?.value.trim();
     if (!login && (!registrationName || registrationName.length < 2 || registrationName.length > 24)) {
@@ -159,11 +176,13 @@
         var phone = typeof result.loginPhone === 'string' && /^\+7\d{10}$/.test(result.loginPhone) ? result.loginPhone : undefined;
         window.openTelegramCodeLogin?.(phone, false);
         showControls(available);
-        window.toast?.('Автоматический вход недоступен. Используйте PIN или код из Telegram.', '🔑');
+        if (result.canLink === true && phone) offerLink(phone);
+        window.toast?.(result.canLink === true && phone ? 'Подтвердите свой профиль один раз. Вход через Telegram можно сохранить.' : 'Автоматический вход недоступен. Используйте PIN или код из Telegram.', '🔑');
         return false;
       }
       if (!['registered','signed-in'].includes(result.status) || typeof result.token !== 'string' ||
-          !result.token || !result.customer?.id || result.customer.role !== 'guest' || Number(result.customer.verified) !== 1) {
+          !result.token || !result.customer?.id || !['guest','cashier','dispatch','admin'].includes(result.customer.role) ||
+          (result.status === 'registered' && result.customer.role !== 'guest') || Number(result.customer.verified) !== 1) {
         throw new Error('OIDC completion unavailable');
       }
       window.markAuthResetOnIdle?.();
@@ -181,19 +200,20 @@
     }
   }
 
-  window.selectTelegramLegacyLogin = function () { otherMethods = true; showControls(available); };
-  window.resetTelegramOidcControls = function () { otherMethods = false; showControls(available); };
-  window.resetTelegramOidcChoiceForTab = function () { if (available) otherMethods = false; };
+  window.selectTelegramLegacyLogin = function () { clearLinkOffer(); otherMethods = true; showControls(available); };
+  window.resetTelegramOidcControls = function () { clearLinkOffer(); otherMethods = false; showControls(available); };
+  window.resetTelegramOidcChoiceForTab = function () { clearLinkOffer(); if (available) otherMethods = false; };
   window.syncTelegramOidcControls = function () { showControls(available); };
   window.refreshTelegramOidcControls = refreshTelegramOidcControls;
   window.resumeTelegramOidc = resumeTelegramOidc;
   document.addEventListener('DOMContentLoaded', function () {
     get('oidcOtherMethods')?.addEventListener('click', () => {
-      otherMethods = !otherMethods; showControls(available);
+      clearLinkOffer(); otherMethods = !otherMethods; showControls(available);
       ['regOidcConsent','loginOidcConsent'].forEach(id => { if (get(id)) get(id).checked=false; });
       message(false, ''); message(true, '');
       get(isLogin() ? (otherMethods ? 'logPhone' : 'loginOidcConsent') : 'regName')?.focus();
     });
+    get('logPhone')?.addEventListener('input', () => { if (linkPhone && fmtPhone(get('logPhone').value) !== fmtPhone(linkPhone)) clearLinkOffer(); });
     get('regOidcBtn')?.addEventListener('click', () => start(false));
     get('loginOidcBtn')?.addEventListener('click', () => start(true));
   });

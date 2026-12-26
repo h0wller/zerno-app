@@ -36,7 +36,8 @@ export const RegisterSchema = z.object({
 export const LoginSchema = z.object({
   phone: z.string().trim().min(10, 'Укажите номер телефона'),
   pin: z.string().regex(/^\d{4}$/, 'PIN-код должен состоять из 4 цифр').optional(),
-  otp: z.string().optional()
+  otp: z.string().optional(),
+  rememberTelegram: z.boolean().optional()
 }).passthrough();
 
 export const SetupPinSchema = z.object({

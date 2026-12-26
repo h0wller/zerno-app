@@ -28,6 +28,10 @@ test('migration adds expires_at and backfills legacy tokens from original ts', (
       stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
       qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest'
     );
+    CREATE TABLE telegram_oidc_identities(
+      issuer TEXT NOT NULL, client_id TEXT NOT NULL, subject TEXT NOT NULL,
+      customer_id TEXT NOT NULL UNIQUE REFERENCES customers(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL, PRIMARY KEY(issuer,client_id,subject));
     CREATE TABLE orders(
       id TEXT PRIMARY KEY, no INTEGER, cid TEXT, name TEXT, phone TEXT,
       method TEXT, place TEXT, addr TEXT, slot TEXT, pay TEXT, comment TEXT,
@@ -40,18 +44,27 @@ test('migration adds expires_at and backfills legacy tokens from original ts', (
       VALUES('legacy-order',1,'cook','2026-11-29T10:00:00.000Z','2026-11-29T11:55:00.000Z');
     INSERT INTO customers(id,name,phone) VALUES('legacy-customer','Legacy','+79990000001');
     INSERT INTO customers(id,name,phone) VALUES('bad-date-customer','Bad Date','+79990000002');
+    INSERT INTO customers(id,name,phone,role) VALUES('promoted-before-migration','Promoted','+79990000003','admin');
+    INSERT INTO telegram_oidc_identities VALUES('https://fixture.invalid','fixture','guest-proof','legacy-customer','fixture');
+    INSERT INTO telegram_oidc_identities VALUES('https://fixture.invalid','fixture','prior-guest-proof','promoted-before-migration','fixture');
   `);
   const issuedAt = Date.now() - 2 * 24 * 60 * 60 * 1000;
   db.prepare('INSERT INTO tokens(token,kind,ref,ts) VALUES(?,?,?,?)')
     .run('legacy-token', 'user', 'legacy-customer', new Date(issuedAt).toISOString());
   db.prepare('INSERT INTO tokens(token,kind,ref,ts) VALUES(?,?,?,?)')
     .run('malformed-legacy-token', 'user', 'bad-date-customer', 'not-a-date');
+  db.prepare('INSERT INTO tokens(token,kind,ref,ts) VALUES(?,?,?,?)')
+    .run('unclassified-promoted-token','user','promoted-before-migration',new Date(issuedAt).toISOString());
 
   initSchema();
 
   const row = db.prepare('SELECT expires_at FROM tokens WHERE token=?').get('legacy-token');
   assert.equal(row.expires_at, issuedAt + USER_SESSION_TTL_MS);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tokens').get().n, 2);
+  assert.equal(authUser({header:()=> 'Bearer unclassified-promoted-token'}),null);
+  assert.equal(db.prepare('SELECT role FROM customers WHERE id=?').get('promoted-before-migration').role,'admin');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get('promoted-before-migration').n,0);
+  assert.equal(db.prepare('SELECT role_at_link FROM telegram_oidc_identities WHERE customer_id=?').get('legacy-customer').role_at_link,'guest');
   assert.equal(db.prepare('SELECT expires_at FROM tokens WHERE token=?').get('malformed-legacy-token').expires_at, 0);
   assert.equal(
     db.prepare('SELECT status_changed_at FROM orders WHERE id=?').get('legacy-order').status_changed_at,

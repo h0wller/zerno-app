@@ -12,13 +12,26 @@ export function authUser(req) {
   const t = getBearerToken(req);
   if (!t || t.length > 128) return null;
   const row = db.prepare(`
-    SELECT ref
+    SELECT ref, login_scope
     FROM tokens
     WHERE token = ?
       AND kind = 'user'
       AND expires_at > ?
   `).get(t, Date.now());
-  return row ? db.prepare('SELECT * FROM customers WHERE id=?').get(row.ref) || null : null;
+  if (!row) return null;
+  const customer = db.prepare('SELECT * FROM customers WHERE id=?').get(row.ref);
+  if (!customer) return null;
+  // An OIDC session was proved for a specific identity and role. Never let a
+  // later profile role change enlarge its authority. Normal sessions retain
+  // their existing behavior; old indistinguishable OIDC tokens are revoked
+  // with the affected mapping by the identity-change trigger.
+  if (row.login_scope?.startsWith('oidc:')) {
+    if (Number(customer.verified) !== 1) return null;
+    if (row.login_scope !== 'oidc:action:' + customer.role &&
+        (row.login_scope !== 'oidc:' + customer.role ||
+         !db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=? AND role_at_link=?').get(customer.id,customer.role))) return null;
+  }
+  return customer;
 }
 
 function checkRole(req, res, next, allowedRoles, errorMsg = 'Недостаточно прав') {
