@@ -555,7 +555,7 @@
 
 /* Poster QR: Telegram needs only phone and consent. The manual path stays available. */
 #authModal #regManualChoice[hidden],
-#authModal.qr-registration #regNameRow,
+#authModal.qr-registration:not(.oidc-first) #regNameRow,
 #authModal.qr-registration #regPinRow,
 #authModal.qr-registration #regBtn,
 #authModal.qr-registration #regForm > .auth-help {
@@ -563,3 +563,32 @@
 }
 #authModal #regManualChoice { min-height: 44px; }
 #authModal.qr-registration #regTgBtn { min-height: 50px; width: 100%; }
+
+/* OIDC first-choice is opt-in readiness only; existing forms return unchanged on alternate. */
+#authModal.oidc-first #regForm > :not(#regNameRow, #regOidcConsentRow, #regOidcBtn, #regOidcStatus),
+#authModal.oidc-first #loginForm > :not(#loginOidcConsentRow, #loginOidcBtn, #loginOidcStatus),
+#authModal.oidc-first .auth-head .msub { display: none; }
+#authModal.oidc-first #regOidcConsentRow,
+#authModal.oidc-first #loginOidcConsentRow {
+  display:flex; align-items:center; box-sizing:border-box; width:100%; min-height:44px;
+  gap:9px; padding:8px; border:1px solid var(--line); border-radius:12px;
+  background:var(--panel); color:var(--soft); font-size:12px; line-height:1.35; font-weight:500; cursor:pointer;
+}
+#authModal #regOidcConsent, #authModal #loginOidcConsent {
+  width:20px; height:20px; flex:0 0 20px; margin:0; accent-color:var(--flame);
+}
+#authModal #regOidcConsentRow a, #authModal #loginOidcConsentRow a { color:var(--flame); text-decoration:underline; }
+#authModal.oidc-first #regOidcConsentRow:focus-within,
+#authModal.oidc-first #loginOidcConsentRow:focus-within { outline:2px solid var(--flame); outline-offset:2px; }
+#authModal #oidcOtherMethods { width: 100%; }
+
+#authModal.oidc-first #regNameRow { display: flex; }
+
+#authModal #regOidcBtn, #authModal #loginOidcBtn {
+  display:flex; align-items:center; justify-content:center; gap:8px; min-height:44px;
+}
+#authModal .oidc-provider-icon { flex:none; width:20px; height:20px; }
+
+/* Explicit no-Telegram registration: reuse the existing manual form only. */
+#authModal.oidc-manual #regTgBtn, #authModal.oidc-manual #regTgStatus,
+#authModal.oidc-manual #regManualChoice, #authModal.oidc-manual #regTelegramPinHint { display:none; }

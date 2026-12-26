@@ -9,6 +9,7 @@
   var authClosePendingReset = false;
   var authResetOnIdle = false;
   var qrManualRegistration = false;
+  var oidcOwnsManualRegistration = false;
 
   function beginAuthOperation() {
     authPendingOperations += 1;
@@ -128,6 +129,15 @@
     return compact;
   }
 
+  // Only the feature-gated OIDC chooser may explicitly open/close the existing
+  // manual QR form; the legacy QR toggle retains ownership when OIDC is off.
+  window.setOidcManualRegistration = function (manual) {
+    if (!manual && !oidcOwnsManualRegistration) return;
+    oidcOwnsManualRegistration = manual;
+    qrManualRegistration = manual;
+    if (document.getElementById('toReg')?.getAttribute('aria-pressed') === 'true') applyAuthBrand(false);
+  };
+
   function applyAuthBrand(login) {
     var modal = document.getElementById('authModal');
     if (!modal) return;
@@ -169,6 +179,7 @@
 
     setAuthFormMode(login);
     applyAuthBrand(login);
+    if (typeof window.refreshTelegramOidcControls === 'function') window.refreshTelegramOidcControls();
     if (typeof syncOverlay === 'function') syncOverlay();
     if (authFocusTimer) clearTimeout(authFocusTimer);
     authFocusTimer = setTimeout(function () {
@@ -176,7 +187,7 @@
       if (!am || !am.classList.contains('show')) return;
       // Do not steal focus after the user has started interacting with the dialog.
       if (am.contains(document.activeElement)) return;
-      var target = login ? document.getElementById('logPhone') : document.getElementById(am.classList.contains('qr-registration') ? 'regPhone' : 'regName');
+      var target = document.getElementById(am.classList.contains('oidc-first') ? (login ? 'loginOidcConsent' : 'regName') : login ? 'logPhone' : am.classList.contains('qr-registration') ? 'regPhone' : 'regName');
       if (target) target.focus();
     }, 180);
   }
@@ -185,9 +196,12 @@
     // Временные состояния не должны переживать закрытие модалки.
     loginMode = 'pin';
     qrManualRegistration = false;
+    oidcOwnsManualRegistration = false;
 
-    var consent = document.getElementById('consentBox');
-    if (consent) consent.checked = false;
+    ['consentBox', 'regOidcConsent', 'loginOidcConsent'].forEach(function (id) {
+      var consent = document.getElementById(id);
+      if (consent) consent.checked = false;
+    });
 
     ['regOtp', 'logOtp'].forEach(function (id) {
       var input = document.getElementById(id);
@@ -195,6 +209,7 @@
     });
 
     resetLoginPinState();
+    window.resetTelegramOidcControls?.();
   }
 
   function closeAuth() {
@@ -261,9 +276,11 @@
   function authSwap(login) {
     setAuthFormMode(login);
     applyAuthBrand(login);
+    window.resetTelegramOidcChoiceForTab?.();
+    window.syncTelegramOidcControls?.();
     if (login) resetLoginPinState();
     var modal = document.getElementById('authModal');
-    var target = document.getElementById(login ? 'logPhone' : modal?.classList.contains('qr-registration') ? 'regPhone' : 'regName');
+    var target = document.getElementById(modal?.classList.contains('oidc-first') ? (login ? 'loginOidcConsent' : 'regName') : login ? 'logPhone' : modal?.classList.contains('qr-registration') ? 'regPhone' : 'regName');
     if (modal && modal.classList.contains('show') && target) target.focus();
   }
 

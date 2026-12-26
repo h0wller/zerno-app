@@ -42,6 +42,52 @@ jobs:
       - name: Run Contract Smoke Tests
         run: npm run smoke
 
+  telegram-oidc-local-fixture:
+    name: E2E / Telegram OIDC local fixture
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            experiments/telegram-oidc-integration/package-lock.json
+      - name: Pin npm 11.21.3
+        run: |
+          npm install --global --no-audit --no-fund npm@11.21.3
+          test "$(npm --version)" = "11.21.3"
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify native Linux libc lock metadata
+        run: node scripts/check-lockfile-libc.mjs
+      - name: Install isolated local IdP fixture
+        run: npm ci --prefix experiments/telegram-oidc-integration --ignore-scripts --no-audit --no-fund
+      - name: Verify lockfiles remain unchanged
+        run: git diff --exit-code -- package-lock.json experiments/telegram-oidc-integration/package-lock.json
+      - name: Build client bundle
+        run: npm run build:client
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+      - name: Run local-only OIDC acceptance
+        run: npm test --prefix experiments/telegram-oidc-integration
+        env:
+          NODE_ENV: test
+          TG_OIDC_ENABLED: '0'
+          TG_OIDC_NEW_GUEST_ENABLED: '0'
+          TELEGRAM_BOT_TOKEN: ''
+          TEST_TOKEN: ''
+          PUBLIC_URL: ''
+
   e2e:
     name: E2E / ${{ matrix.group }}
     needs: quality-gates

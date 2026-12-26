@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS customers(
   id TEXT PRIMARY KEY, name TEXT, phone TEXT UNIQUE, phone10 TEXT,
   stamps INTEGER DEFAULT 0, free INTEGER DEFAULT 0, cups INTEGER DEFAULT 0,
   qr TEXT UNIQUE, created_at TEXT, role TEXT DEFAULT 'guest');
+CREATE TABLE IF NOT EXISTS telegram_oidc_identities(
+  issuer TEXT NOT NULL, client_id TEXT NOT NULL, subject TEXT NOT NULL,
+  customer_id TEXT NOT NULL UNIQUE REFERENCES customers(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL, PRIMARY KEY(issuer,client_id,subject));
 CREATE TABLE IF NOT EXISTS history(
   id INTEGER PRIMARY KEY AUTOINCREMENT, cid TEXT, ts TEXT, a TEXT, by TEXT);
 CREATE TABLE IF NOT EXISTS menu(

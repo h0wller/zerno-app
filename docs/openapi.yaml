@@ -445,6 +445,114 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/auth/telegram-oidc/status:
+    get:
+      tags: [Auth]
+      summary: Read-only readiness for Telegram OIDC
+      description: Disabled by default; existing contact and OTP paths are unchanged. No authentication or personal data.
+      responses:
+        '200':
+          description: Feature readiness
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, fallback]
+                properties:
+                  available: { type: boolean }
+                  fallback: { type: string, enum: [telegram-contact-or-otp] }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/auth/telegram-oidc/start:
+    post:
+      tags: [Auth]
+      summary: Start feature-gated Telegram OIDC in this browser
+      description: Same-origin explicit privacy/phone consent; creates a bounded browser-bound continuation, not a session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [brand, intent, consent, sharePhoneConsent]
+              properties:
+                brand: { type: string, enum: [coffee, delivery] }
+                intent: { type: string, enum: [register, login] }
+                consent: { type: boolean, enum: [true] }
+                sharePhoneConsent: { type: boolean, enum: [true] }
+                src: { type: string, enum: ['', qr] }
+                name: { type: string, minLength: 2, maxLength: 24, description: Required trimmed name for register; ignored for login }
+              oneOf:
+                - properties:
+                    intent: { type: string, enum: [register] }
+                  required: [intent, name]
+                - properties:
+                    intent: { type: string, enum: [login] }
+                  required: [intent]
+      responses:
+        '200':
+          description: Official authorization URL; no account or credential
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: { type: string, format: uri }
+        '400':
+          description: Invalid JSON, consent, brand or registration name missing or invalid
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    required: [status, fallback]
+                    properties:
+                      status: { type: string, enum: [fallback] }
+                      fallback: { type: string, enum: [telegram-contact-or-otp] }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
+        '403': { description: Wrong origin or active authorization }
+        '404': { description: Disabled }
+        '429': { description: Attempt limit }
+        '503': { description: Unavailable; existing flow remains }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/auth/telegram-oidc/callback:
+    get:
+      tags: [Auth]
+      summary: Validate official OIDC response for originating browser
+      description: Server verifies code and signed token; only an opaque pending proof is retained. No session or account write in callback.
+      responses:
+        '303': { description: 'Fixed same-origin brand page, no credentials or claims in URL' }
+        '404': { description: Disabled }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/auth/telegram-oidc/complete:
+    post:
+      tags: [Auth]
+      summary: Complete verified browser-bound OIDC continuation once
+      description: Same-origin browser consumes one verified proof, creates new guest or logs in exact linked guest, otherwise current ownership flow. No silent phone linking.
+      responses:
+        '200':
+          description: Standard authenticated guest result or existing ownership fallback
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [registered, signed-in, registration-required, existing-ownership-flow] }
+                  token: { type: string }
+                  customer: { type: object }
+                  needPin: { type: boolean }
+        '400': { $ref: '#/components/responses/InvalidJson' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
+        '403': { description: Wrong origin or active authorization }
+        '404': { description: Disabled }
+        '409': { description: 'Continuation missing, expired or already consumed' }
+        '503': { description: Unavailable }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/auth/register:
     post:
       tags: [Auth]

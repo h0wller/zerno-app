@@ -98,6 +98,7 @@
 | `core/auth-pin.js` | Единственный владелец `#setPinModal`: задание PIN для старого профиля и смена PIN | `window.openSetPin`, `window.closeSetPin` |
 | `core/telegram-link.js` | Общий helper внешних Telegram deep links: синхронный popup в обычном браузере, нативный `openTelegramLink` только в Mini App, blocked-popup fallback возвращается вызывающему модулю; DOM status принадлежат registration/profile owners | `isTelegramMiniApp`, `openTelegramLink` |
 | `core/registration.js` | Создание профиля и согласие; web/PWA имеет «Зарегистрироваться через Telegram» с одноразовым `check-reg` polling статуса без токена, переходом к отдельному входу по OTP, TTL, resume, отменой предыдущей попытки и защитой `__authSessionRevision`; обычное «Создать профиль» оставляет pending-активацию; регистрацию и профиль обслуживает общий helper `core/telegram-link.js`; регистрационный SMS UI отсутствует | — |
+| `core/telegram-oidc.js` | Owns only the optional hidden OIDC controls, explicit consent action, same-origin start/completion and harmless callback marker. Existing auth modal/session ownership unchanged; boot checks current session before accepting completion. | `window.refreshTelegramOidcControls`, `window.resumeTelegramOidc` |
 | `core/staffpin.js` | `#pinModal` (код сотрудника), `tryActivate`, делегирование submit форм | `window.openPin`, `window.closePin`, `window.tryActivate` |
 
 ## 8. Персонал: кассир и сканер

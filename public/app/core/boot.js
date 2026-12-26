@@ -196,6 +196,7 @@ async function boot() {
   var earlyCoffeeLoad = canPreloadCatalog ? preloadCoffeeCatalog() : null;
 
   await verifyStaffSession();
+  var oidcCompleted = typeof window.resumeTelegramOidc === 'function' && await window.resumeTelegramOidc();
   if (typeof window.syncBrandViews === 'function') window.syncBrandViews();
   try {
     var coffeeCatalogAlreadyRendered = await loadInitialCatalog(earlyDeliveryLoad, earlyCoffeeLoad);
@@ -205,6 +206,7 @@ async function boot() {
     renderAll({ skipCoffeeMenu: window.brand === 'coffee' && coffeeCatalogAlreadyRendered });
     if (typeof window.syncBrandViews === 'function') window.syncBrandViews();
     if (typeof showBadge === 'function') showBadge();
+    if (oidcCompleted && typeof window.openPanel === 'function') window.openPanel();
     if (typeof maybeAskReview === 'function') maybeAskReview();
     if (typeof initChatPointer === 'function') {
       runWhenIdle(function () { initChatPointer(); }, 2500);
