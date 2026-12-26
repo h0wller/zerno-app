@@ -1,28 +1,43 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": [
-    "public/sw.js",
-    "public/app/core/address-autocomplete.js",
-    "public/app/core/address-book.js",
-    "public/app/core/preorder-timer.js",
-    "tests/*.spec.js",
-    "tests/unit/*.test.mjs",
-    "scripts/*.mjs",
-    "server/services/order-push-child.js",
-    "tests/fixtures/status-outbox-hanging-transport.mjs"
-  ],
-  "project": [
-    "server/**/*.js",
-    "public/app/**/*.js",
-    "scripts/**/*.mjs",
-    "tests/**/*.js",
-    "tests/**/*.mjs"
-  ],
-  "ignore": [
-    "public/app/vendor/**"
-  ],
-  "ignoreDependencies": [
-    "@capacitor/*"
-  ],
-  "ignoreExportsUsedInFile": true
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "public/sw.js",
+        "public/app/core/address-autocomplete.js",
+        "public/app/core/address-book.js",
+        "public/app/core/preorder-timer.js",
+        "tests/*.spec.js",
+        "tests/unit/*.test.mjs",
+        "scripts/*.mjs",
+        "server/services/order-push-child.js",
+        "tests/fixtures/status-outbox-hanging-transport.mjs"
+      ],
+      "project": [
+        "server/**/*.js",
+        "public/app/**/*.js",
+        "scripts/**/*.mjs",
+        "tests/**/*.js",
+        "tests/**/*.mjs"
+      ],
+      "ignore": [
+        "public/app/vendor/**"
+      ],
+      "ignoreDependencies": [
+        "@capacitor/*"
+      ],
+      "ignoreExportsUsedInFile": true
+    },
+    "experiments/telegram-oidc-integration": {
+      "entry": [
+        "*.test.mjs"
+      ],
+      "project": [
+        "*.test.mjs"
+      ],
+      "ignoreBinaries": [
+        "openssl"
+      ]
+    }
+  }
 }
