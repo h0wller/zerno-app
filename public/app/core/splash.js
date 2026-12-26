@@ -19,7 +19,7 @@
   const forceSplash = QS.get('splash') === '1' || QS.get('splash') === 'true';
   // Если в URL есть ?brand=, пропускаем сплэш всегда, КРОМЕ случая reload после клика по сплэшу в этой же вкладке
   const fromBrandNav = !!QS.get('brand') && !forceSplash && !(navType === 'reload' && clickedSplashInTab);
-  const hasDeeplink = !!(QS.get('item') || QS.get('tab') || QS.get('no') || QS.get('reorder'));
+  const hasDeeplink = !!(QS.get('item') || QS.get('tab') || QS.get('no') || QS.get('reorder') || QS.get('ref') === 'qr');
   // Тот же детектор аудита, что в boot.js и в <head> index.html (класс is-audit ставит perf-lighthouse-bridge)
   const isAudit =
     document.documentElement.classList.contains('is-audit') ||
