@@ -58,22 +58,60 @@ export async function discoverTelegramOidc(settings) {
 
 // Only a verified ID-token result from the standard client reaches this
 // decision; this is a readiness classification, not authentication.
-export function classifyVerifiedTelegramClaims(claims, expectedIssuer) {
+function reportDiagnostic(diagnostic, event) { try { diagnostic(event); } catch { /* diagnostics cannot affect verification */ } }
+
+export function classifyVerifiedTelegramClaims(claims, expectedIssuer, diagnostic = () => {}) {
   if (!claims || claims.iss !== expectedIssuer || typeof claims.sub !== 'string' ||
-      !claims.sub.trim() || claims.sub.length > 255) return { status: 'fallback' };
+      !claims.sub.trim() || claims.sub.length > 255) { reportDiagnostic(diagnostic, 'identity-unavailable'); return { status: 'fallback' }; }
   const phone = claims.phone_number;
   // Telegram documents international digits without + as an example. Zerno's
   // current phone format is +7; never truncate, guess prefixes, or equate to tg.
-  if (claims.phone_number_verified !== true || typeof phone !== 'string' ||
-      !/^\+?7\d{10}$/.test(phone)) return { status: 'fallback' };
+  // These are diagnostic distinctions only. Keep the exact original
+  // acceptance predicate: verified === true, string, complete +7 number.
+  let phoneFailure;
+  if (claims.phone_number_verified === undefined) phoneFailure = 'verified-phone-flag-absent';
+  else if (claims.phone_number_verified === false) phoneFailure = 'verified-phone-flag-false';
+  else if (claims.phone_number_verified !== true) phoneFailure = 'verified-phone-flag-invalid';
+  else if (phone === undefined || phone === null) phoneFailure = 'phone-number-absent';
+  else if (typeof phone !== 'string') phoneFailure = 'phone-number-invalid-type';
+  else if (!/^\+?7\d{10}$/.test(phone)) phoneFailure = 'phone-number-unsupported-format';
+  if (phoneFailure) { reportDiagnostic(diagnostic, phoneFailure); return { status: 'fallback' }; }
   return { status: 'ownership-review-required' };
+}
+
+// openid-client 6.9.1 forwards oauth4webapi 3.8.9 error codes. Use only a
+// closed set of documented codes; read only the fixed claim selector for
+// the nonce case. Never read or log error text, response parameters, claim
+// values, expected values, tokens, signatures, or complete cause objects.
+export function oidcProtocolDiagnostic(error) {
+  try {
+    switch (error?.code) {
+      case 'OAUTH_AUTHORIZATION_RESPONSE_ERROR': return 'provider-authorization-error';
+      case 'OAUTH_RESPONSE_BODY_ERROR': return 'token-response-error';
+      case 'OAUTH_JWT_CLAIM_COMPARISON_FAILED':
+        return error.cause?.cause?.claim === 'nonce' ? 'nonce-check-failed' : 'jwt-claim-check-failed';
+      case 'OAUTH_JWT_TIMESTAMP_CHECK_FAILED': return 'jwt-time-check-failed';
+      case 'OAUTH_KEY_SELECTION_FAILED': return 'signature-key-selection-failed';
+      // State and signature verification failures may share this stable code.
+      // Do not guess which one from potentially sensitive exception messages.
+      case 'OAUTH_INVALID_RESPONSE': return 'protocol-invalid-response';
+      case 'OAUTH_RESPONSE_IS_NOT_CONFORM':
+      case 'OAUTH_RESPONSE_IS_NOT_JSON':
+      case 'OAUTH_PARSE_ERROR':
+      case 'OAUTH_JSON_ATTRIBUTE_COMPARISON_FAILED': return 'provider-response-rejected';
+      case 'OAUTH_TIMEOUT': case 'OAUTH_ABORT': return 'transport-timeout-or-abort';
+      default:
+        return ['ECONNRESET','ECONNREFUSED','ENOTFOUND','ENETDOWN','ENETUNREACH','EHOSTDOWN','UND_ERR_SOCKET'].includes(error?.cause?.code)
+          ? 'transport-network-failed' : 'protocol-proof-rejected';
+    }
+  } catch { return 'protocol-proof-rejected'; }
 }
 
 /**
  * Internal protocol primitive. The disabled-by-default route owns a bounded browser-bound continuation.
  * No credentials, claims, or token set are returned to UI or persisted here.
  */
-export async function beginTelegramOidc({ configuration, redirectUri }, { brand, privacyConsent, sharePhoneConsent } = {}, onVerifiedIdentity) {
+export async function beginTelegramOidc({ configuration, redirectUri }, { brand, privacyConsent, sharePhoneConsent, diagnostic = () => {} } = {}, onVerifiedIdentity) {
   if (!BRANDS.has(brand) || privacyConsent !== true || sharePhoneConsent !== true) return undefined;
   const client = await import('openid-client');
   const metadata = configuration.serverMetadata();
@@ -94,17 +132,23 @@ export async function beginTelegramOidc({ configuration, redirectUri }, { brand,
   return Object.freeze({
     brand, authorizationUrl,
     async complete(callbackUrl) {
-      if (consumed || Date.now() >= expiresAt) return { status: 'restart-required' };
+      if (consumed || Date.now() >= expiresAt) { reportDiagnostic(diagnostic, 'proof-expired-or-consumed'); return { status: 'restart-required' }; }
       consumed = true;
+      let failure = 'callback-target-rejected';
+      let verifyingProtocol = false;
       try {
         const callback = new URL(callbackUrl);
         if (callback.origin !== expected.origin || callback.pathname !== expected.pathname ||
-            callback.username || callback.password || callback.hash) return { status: 'fallback' };
+            callback.username || callback.password || callback.hash) { reportDiagnostic(diagnostic, failure); return { status: 'fallback' }; }
+        // The standard client still validates every protocol assertion.
+        verifyingProtocol = true;
         const tokens = await client.authorizationCodeGrant(configuration, callback, {
           pkceCodeVerifier: verifier, expectedState, expectedNonce, idTokenExpected: true,
         });
+        verifyingProtocol = false;
+        failure = 'verified-proof-continuation-failed';
         const claims = tokens.claims();
-        const result = classifyVerifiedTelegramClaims(claims, metadata.issuer);
+        const result = classifyVerifiedTelegramClaims(claims, metadata.issuer, diagnostic);
         if (result.status !== 'ownership-review-required' || typeof onVerifiedIdentity !== 'function') return result;
         const capability = Object.freeze({});
         verifiedCapabilities.set(capability, { configuration, expiresAt, identity: Object.freeze({
@@ -118,8 +162,9 @@ export async function beginTelegramOidc({ configuration, redirectUri }, { brand,
         // by that server continuation; the capability itself expires.
         try { return await onVerifiedIdentity(capability); }
         catch (error) { verifiedCapabilities.delete(capability); throw error; }
-      } catch {
+      } catch (error) {
         // Never leak provider exception text, code, tokens, or personal claims.
+        reportDiagnostic(diagnostic, verifyingProtocol ? oidcProtocolDiagnostic(error) : failure);
         return { status: 'fallback' };
       }
     },
