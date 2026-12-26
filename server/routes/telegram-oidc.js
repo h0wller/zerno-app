@@ -27,9 +27,13 @@ export function createTelegramOidcRouter({
   getSettings = configuredSettings,
   discover = discoverTelegramOidc,
   reserve = req => reserveOtpClientAttempt(req, 'oidc'),
+  diagnostic = event => console.info('[telegram-oidc]', event),
 } = {}) {
   const router = express.Router();
   const pending = new Map();
+  // Coarse, fixed event names only. No account IDs, phone, callback query,
+  // cookie, code, state, nonce, provider error or session body.
+  function record(event) { try { diagnostic(event); } catch { /* telemetry must not affect login */ } }
   function prune() {
     for (const [key, row] of pending) {
       if (row.expiresAt <= Date.now()) pending.delete(key);
@@ -80,7 +84,7 @@ export function createTelegramOidcRouter({
       const connection = await discover(settings);
       if (!connection || pending.get(binding) !== row || Date.now() >= row.expiresAt) throw new Error('continuation unavailable');
       const lifecycle = createOidcGuestLifecycle({ enabled: true, configuration: connection.configuration, source: row.source, intent: row.intent, name: row.name });
-      row.attempt = await beginTelegramOidc(connection, { brand, privacyConsent: consent, sharePhoneConsent }, capability => {
+      row.attempt = await beginTelegramOidc(connection, { brand, privacyConsent: consent, sharePhoneConsent, diagnostic: reason => { row.proofDiagnostic = reason; } }, capability => {
         // Store only a one-use opaque proof closure. No account or session
         // is created by the cross-site callback itself.
         row.finish = () => lifecycle(capability);
@@ -88,11 +92,13 @@ export function createTelegramOidcRouter({
       });
       if (!row.attempt || pending.get(binding) !== row || Date.now() >= row.expiresAt) throw new Error('continuation unavailable');
       row.phase = 'pending';
+      record('start-ready');
       noStore(res);
       res.cookie(COOKIE, binding, { ...cookieOptions, maxAge: TTL_MS });
       return res.json({ authorizationUrl: row.attempt.authorizationUrl });
     } catch {
       pending.delete(binding);
+      record('start-unavailable');
       return reject(res, 503);
     }
   });
@@ -104,6 +110,7 @@ export function createTelegramOidcRouter({
     const binding = readBinding(req);
     const row = pending.get(binding);
     if (!row || row.phase !== 'pending') {
+      record(!binding ? 'callback-no-browser-binding' : !row ? 'callback-no-continuation' : 'callback-not-pending');
       res.clearCookie(COOKIE, cookieOptions);
       return returnPage(res, settings, 'coffee', 'fallback');
     }
@@ -115,9 +122,11 @@ export function createTelegramOidcRouter({
       const result = await row.attempt.complete(callback);
       if (result.status === 'ready' && row.finish && pending.get(binding) === row && Date.now() < row.expiresAt) {
         row.phase = 'ready';
+        record('callback-ready');
         return returnPage(res, settings, row.brand, 'ready');
       }
     } catch { /* No provider details or credentials in logs or response. */ }
+    record(row.proofDiagnostic ? 'callback-' + row.proofDiagnostic : 'callback-not-ready');
     pending.delete(binding);
     res.clearCookie(COOKIE, cookieOptions);
     return returnPage(res, settings, row.brand, 'fallback');
@@ -130,14 +139,16 @@ export function createTelegramOidcRouter({
     prune();
     const binding = readBinding(req);
     const row = pending.get(binding);
-    if (!row || row.phase !== 'ready') return reject(res, 409);
+    if (!row || row.phase !== 'ready') { record('complete-no-ready-continuation'); return reject(res, 409); }
     pending.delete(binding);
     res.clearCookie(COOKIE, cookieOptions);
     try {
       const result = row.finish();
+      const outcomes = ['registered','signed-in','registration-required','existing-ownership-flow'];
+      record(outcomes.includes(result?.status) ? 'complete-' + result.status : 'complete-unavailable');
       noStore(res);
       return res.json(result);
-    } catch { return reject(res, 503); }
+    } catch { record('complete-unavailable'); return reject(res, 503); }
   });
 
   return router;
