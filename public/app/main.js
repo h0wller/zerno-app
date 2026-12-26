@@ -10,6 +10,7 @@ import './core/auth-session.js';
 import './core/auth-pin.js';
 import './core/auth.js';
 import './core/registration.js';
+import './core/telegram-oidc.js';
 import './core/panel.js';
 import './core/qr.js';
 import './core/review.js';

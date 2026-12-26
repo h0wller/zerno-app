@@ -5,6 +5,7 @@ import { db } from '../db/connection.js';
 import { cust, addHist, logEv, issueToken } from '../domain/helpers.js';
 import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { linkTelegram } from '../domain/telegram-link.js';
+import { createTelegramOidcRouter } from './telegram-oidc.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { hashPin, safeEqual } from '../utils/security.js';
@@ -22,6 +23,8 @@ import { validate, RegisterSchema, LoginSchema, SetupPinSchema, ActivateCodeSche
 import { TG_BOT_USERNAME, ADMIN_CODE, CASHIER_CODE, DISPATCH_CODE, SMS_AUTH_ENABLED } from '../config.js';
 
 export const authRouter = express.Router();
+
+authRouter.use(createTelegramOidcRouter());
 
 function newCashierActivationCode() {
   let code;

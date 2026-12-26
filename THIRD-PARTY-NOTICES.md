@@ -209,3 +209,8 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+
+## Telegram logo
+
+`public/images/telegram-official-logo.svg` is the unmodified `Logo.svg` from the official Telegram press materials archive linked at https://telegram.org/press (Telegram logos section). Download: https://telegram.org/file/464001088/1/bI7AJLo7oX4.287931.zip/374fe3b0a59dc60005. SHA-256: `54842d414c100f0110f90caf09ff58cd0d229629820e4576bd70befca88befd5`. Telegram permits use of its provided logos including buttons provided it is clear the app is not an official Telegram representative. Zerno is independent; the icon identifies only the Telegram sign-in provider. This is a trademark asset, not a new software license.
