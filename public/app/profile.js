@@ -305,7 +305,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
                     ? "🔑 роль: администратор"
                     : r === "cashier"
                         ? "🧾 роль: кассир"
-                        : r === "dispatch" ? "роль: диспетчер" : "роль: гость";
+                        : r === "dispatch" ? "роль: диспетчер" : "Гость";
             const activateButton = $("#activateBtn");
             const staffAccessSection = $("#staffAccessSection");
             const isGuest = r === "guest";

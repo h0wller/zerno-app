@@ -90,6 +90,19 @@ test.describe('Модуль заказов профиля', () => {
       element.nextElementSibling?.classList.contains('profile-history-section')
     )).toBe(true);
   });
+  test('заказ предшествует вторичному предложению уведомлений', async ({ page }) => {
+    const priority = await page.evaluate(() => {
+      const orders = document.getElementById('profileOrdersSection');
+      const notify = document.getElementById('pushBtn');
+      const button = document.getElementById('myOrdersBtn').getBoundingClientRect();
+      return { before: !!(orders.compareDocumentPosition(notify) & Node.DOCUMENT_POSITION_FOLLOWING), height: button.height, width: button.width };
+    });
+    expect(priority.before).toBe(true);
+    expect(Math.min(priority.width, priority.height)).toBeGreaterThanOrEqual(44);
+    await page.locator('#myOrdersBtn').click();
+    await expect(page.locator('#ordersModal')).toHaveClass(/show/);
+  });
+
   test('визуальный снимок профиля доставки на мобильном экране', async ({ page }, testInfo) => {
     await expect(page.locator('#profileBox')).toBeVisible();
     await expect(page.locator('#profileOrdersSection')).toBeVisible();
@@ -646,8 +659,12 @@ test.describe('Модуль заказов профиля', () => {
     await expect(info).not.toContainText('самовывоз');
     await expect(info).not.toContainText('Ежедневно 11:00–22:00');
 
-    await info.locator('.friday-info-details summary').click();
+    await expect(info.getByRole('heading', { name: 'О заведении' })).toBeVisible();
+    await expect(info.locator('details, summary')).toHaveCount(0);
     await expect(info.locator('.friday-info-body')).toBeVisible();
+    const phone = info.getByRole('link', {name:'Заказать по телефону +7 (911) 455-42-82'});
+    await expect(phone).toBeVisible();
+    await expect(phone).toHaveAttribute('href','tel:+79114554282');
 
     const vk = info.getByRole('link', { name: 'ВКонтакте' });
     const yandex = info.getByRole('link', { name: 'Яндекс Карты' });
@@ -662,18 +679,29 @@ test.describe('Модуль заказов профиля', () => {
       const firstRect = first.getBoundingClientRect();
       const secondRect = second.getBoundingClientRect();
       return {
-        justifyContent: getComputedStyle(element).justifyContent,
+        display: getComputedStyle(element).display,
         gap: getComputedStyle(element).columnGap,
         distance: secondRect.left - firstRect.right,
-        centerOffset: Math.abs((firstRect.left + secondRect.right) / 2 - (row.left + row.width / 2)),
+        firstWidth: firstRect.width, secondWidth: secondRect.width,
+        firstHeight: firstRect.height, secondHeight: secondRect.height,
+        firstLabelWidth: first.querySelector('span').getBoundingClientRect().width,
+        secondLabelWidth: second.querySelector('span').getBoundingClientRect().width,
+        boundsFit: firstRect.left >= row.left && secondRect.right <= row.right + 1,
         bottom: row.bottom
       };
     });
-    expect(socialLayout.justifyContent).toBe('center');
-    expect(socialLayout.gap).toBe('28px');
-    expect(socialLayout.distance).toBeGreaterThanOrEqual(27);
-    expect(socialLayout.distance).toBeLessThanOrEqual(29);
-    expect(socialLayout.centerOffset).toBeLessThanOrEqual(1);
+    expect(socialLayout.display).toBe('grid');
+    expect(socialLayout.gap).toBe('8px');
+    expect(socialLayout.distance).toBeGreaterThanOrEqual(7);
+    expect(socialLayout.distance).toBeLessThanOrEqual(9);
+    expect(socialLayout.boundsFit).toBe(true);
+    expect(Math.abs(socialLayout.firstWidth - socialLayout.secondWidth)).toBeLessThanOrEqual(1);
+    expect(socialLayout.firstWidth).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.secondWidth).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.firstHeight).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.secondHeight).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.firstLabelWidth).toBeGreaterThan(1);
+    expect(socialLayout.secondLabelWidth).toBeGreaterThan(1);
 
     const summerHours = info.locator('.friday-info-hours-row').first().locator('span');
     await expect.poll(() => summerHours.evaluate(element => getComputedStyle(element).textAlign))
@@ -682,6 +710,7 @@ test.describe('Модуль заказов профиля', () => {
     const review = info.locator('.friday-info-review');
     await expect(review).toBeVisible();
     await expect(review).toHaveText('Оставить отзыв');
+    await expect(review).toHaveAttribute('href', 'https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/?add-review=true');
     await expect(review.locator('svg')).toHaveCount(0);
     const reviewLayout = await review.evaluate(element => {
       const rect = element.getBoundingClientRect();
@@ -702,6 +731,37 @@ test.describe('Модуль заказов профиля', () => {
 
     expect(await info.evaluate(element => getComputedStyle(element).textAlign)).toBe('left');
   });
+
+  for (const width of [320, 390]) {
+    test(`раздел о заведении Пятницы всегда виден без обрезания на ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      const venue = page.locator('#fridayInfo');
+      const body = venue.locator('.friday-info-body');
+      await expect(venue.getByRole('heading',{name:'О заведении'})).toBeVisible();
+      await expect(venue.locator('details, summary, .friday-info-chevron')).toHaveCount(0);
+      await expect(body).toBeVisible();
+      await expect(venue.getByRole('link',{name:'Заказать по телефону +7 (911) 455-42-82'})).toHaveAttribute('href','tel:+79114554282');
+      const geometry = await venue.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const targets = [...el.querySelectorAll('a')].map(e => e.getBoundingClientRect());
+        const labels = [...el.querySelectorAll('.friday-info-link span')].map(e => e.getBoundingClientRect());
+        return {
+          fits: el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+          targetsFit: targets.every(r => r.width >= 44 && r.height >= 44 && r.left >= box.left && r.right <= box.right + 1),
+          labelFits: labels.every((r,i) => r.width > 1 && r.left >= targets[i+1].left && r.right <= targets[i+1].right + 1),
+        };
+      });
+      expect(geometry).toEqual({ fits: true, targetsFit: true, labelFits: true });
+      await expect(venue.getByRole('link', {name:'ВКонтакте'})).toHaveAttribute('href','https://vk.ru/fridaypizza39');
+      await expect(venue.getByRole('link', {name:'Яндекс Карты'})).toHaveAttribute('href','https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/');
+      await expect(venue.getByRole('link', {name:'Оставить отзыв на Яндекс Картах'})).toHaveAttribute('href','https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/?add-review=true');
+      await venue.getByRole('heading',{name:'О заведении'}).click();
+      await expect(body).toBeVisible();
+      const phone = venue.getByRole('link',{name:'Заказать по телефону +7 (911) 455-42-82'});
+      await phone.focus();
+      await expect(phone).toBeFocused();
+    });
+  }
 
   test('кнопка закрытия списка заказов использует кофейные брендированные токены', async ({ page }) => {
     await page.locator('#myOrdersBtn').click();

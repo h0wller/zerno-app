@@ -209,10 +209,10 @@ test('baseline: профиль и бонусы (зарегистрирован)'
   await page.locator('#profileTopBtn').click();
   await expect(panel).toBeVisible();
   await expect(page.locator('#fridayInfo')).toBeVisible();
-  await expect(page.locator('#fridayInfo .friday-info-details summary')).toContainText('О заведении');
-  await expect(page.locator('#fridayInfo .friday-info-details')).toHaveJSProperty('open', false);
+  await expect(page.locator('#fridayInfo').getByRole('heading',{name:'О заведении'})).toBeVisible();
+  await expect(page.locator('#fridayInfo details, #fridayInfo summary')).toHaveCount(0);
+  await expect(page.locator('#fridayInfo').getByRole('link',{name:'Заказать по телефону +7 (911) 455-42-82'})).toHaveAttribute('href','tel:+79114554282');
   await expect(page.locator('#fridayInfo .friday-info-link')).toHaveCount(2);
-  await page.locator('#fridayInfo .friday-info-details summary').click();
   await expect(page.locator('#fridayInfo .friday-info-body')).toBeVisible();
 
   await panel.locator('.tabs .btn-back').click();
@@ -222,6 +222,7 @@ test('baseline: профиль и бонусы (зарегистрирован)'
   await page.locator('#profileTopBtn').click();
   await expect(panel).toBeVisible();
   await expect(page.locator('.coffee-review-card')).toBeVisible();
+  await expect(page.locator('#fridayInfo')).toBeHidden();
   await shot(page, '03-profile');
 
   await expect(page.locator('#bonusBox')).toBeVisible({ timeout: 10000 });
