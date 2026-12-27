@@ -1,5 +1,6 @@
 /* public/app/core/staffpin.js — Ф5.7: кластер "staffpin" из legacy-core.js (вербатим, порядок сохранён). Top-level = global. */
 function openPin() {
+        window.ztBus?.emit('auth:staff-intent');
         armPw();
         $("#pinModal").classList.add("show");
         syncOverlay();

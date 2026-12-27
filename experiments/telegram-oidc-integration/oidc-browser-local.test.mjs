@@ -462,6 +462,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       const roleOutput=process.env.ZERNO_FIXTURE_ROLE_SHOTS || output;
       await page.locator('#profileSettingsBtn').click();
       await page.locator('#activateBtn').click();
+      assert.equal(await page.locator('#toasts .toast').filter({hasText:'Номер подтверждён через Telegram'}).count(),0,'old success notice must not cover the staff dialog');
       await page.locator('#pinInput').fill('fixture-cashier-access-code');
       if(roleOutput) await page.screenshot({path:path.join(roleOutput,tag+'-role-before.png')});
       await page.locator('#pinGo').click();
