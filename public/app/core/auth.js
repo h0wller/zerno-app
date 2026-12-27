@@ -453,7 +453,7 @@
             if (typeof renderAll === 'function') renderAll();
             if (typeof window.openPanel === 'function') window.openPanel();
             if (rOtp.telegramLinked === true) toast('Профиль открыт. В следующий раз можно войти через Telegram.', '✅');
-            else if (rOtp.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Попробуйте снова.', '🔑');
+            else if (rOtp.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Выйдите и войдите через Telegram ещё раз, если хотите его подключить.', '🔑');
             else toast('С возвращением, ' + rOtp.customer.name + '! Ваш профиль открыт.', '🔗');
             if (rOtp.needPin) toast('PIN не задан. Задайте PIN в профиле — кнопка 🔐', '🔐');
           } else {
@@ -468,7 +468,7 @@
             if (typeof renderAll === 'function') renderAll();
             if (typeof window.openPanel === 'function') window.openPanel();
             if (rPin.telegramLinked === true) toast('Профиль открыт. В следующий раз можно войти через Telegram.', '✅');
-            else if (rPin.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Попробуйте снова.', '🔑');
+            else if (rPin.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Выйдите и войдите через Telegram ещё раз, если хотите его подключить.', '🔑');
             else toast('С возвращением, ' + rPin.customer.name + '! Ваш профиль открыт.', '🔗');
           }
         } catch (e) {

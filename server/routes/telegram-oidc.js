@@ -164,7 +164,9 @@ export function createTelegramOidcRouter({
       let result = row.finish();
       pruneLinks();
       if (result?.canLink === true && row.confirmLink && linkContinuations.size < MAX_PENDING) {
-        linkContinuations.set(binding, { origin: new URL(settings.redirectUri).origin, expiresAt: row.expiresAt, confirm: row.confirmLink, stillEnabled: () => { const current = getSettings(); return !!current && current.redirectUri === settings.redirectUri && current.clientId === settings.clientId && current.clientSecret === settings.clientSecret; } });
+        // Only the already-validated existing-account confirmation gets a fresh bounded window.
+        linkContinuations.set(binding, { origin: new URL(settings.redirectUri).origin, expiresAt: Date.now() + TTL_MS, confirm: row.confirmLink, stillEnabled: () => { const current = getSettings(); return !!current && current.redirectUri === settings.redirectUri && current.clientId === settings.clientId && current.clientSecret === settings.clientSecret; } });
+        res.cookie(COOKIE, binding, { ...cookieOptions, maxAge: TTL_MS });
       } else {
         if (result?.canLink === true) { result = { ...result }; delete result.canLink; }
         res.clearCookie(COOKIE, cookieOptions);

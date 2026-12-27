@@ -1,5 +1,6 @@
 /* public/app/core/staffpin.js — Ф5.7: кластер "staffpin" из legacy-core.js (вербатим, порядок сохранён). Top-level = global. */
 function openPin() {
+        window.ztBus?.emit('auth:staff-intent');
         armPw();
         $("#pinModal").classList.add("show");
         syncOverlay();
@@ -38,6 +39,11 @@ function openPin() {
             "✅",
           );
         } catch (e) {
+          if (e.status === 409 && e.data?.code === 'PIN_REQUIRED_FOR_ROLE' && typeof window.openSetPin === 'function') {
+            window.closePin();
+            window.openSetPin('staff-role');
+            return;
+          }
           if (e.code === 429) {
             let sec = parseInt((e.message.match(/\d+/) || ["60"])[0], 10);
             const btn = $("#pinGo");

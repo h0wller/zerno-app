@@ -486,9 +486,11 @@ authRouter.post('/api/auth/setup-pin', userGuard, validate(SetupPinSchema), (req
 authRouter.post('/api/auth/set-pin', userGuard, (req, res) => {
   const pin = String(req.body.pin || '').trim();
   if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'PIN — ровно 4 цифры' });
+  const hadTelegramLink = !!db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=?').get(req.user.id);
   db.prepare('UPDATE customers SET pin=? WHERE id=?').run(hashPin(pin), req.user.id);
   addHist(req.user.id, 'Задан новый PIN', 'Приложение');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req) });
+  const relinkRequired = hadTelegramLink && !db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=?').get(req.user.id);
+  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req), ...(relinkRequired ? {telegramRelinkRequired:true} : {}) });
 });
 
 authRouter.post('/api/auth/request-otp', async (req, res) => {
@@ -544,6 +546,12 @@ authRouter.post('/api/auth/activate', userGuard, validate(ActivateCodeSchema), (
   // F3.60: админ не понижает себя кодом активации — только «Отключить права» (/api/auth/deactivate, с защитой последнего админа).
   if (req.user.role === 'admin' && role !== 'admin') {
     return res.status(409).json({ error: 'Администратор не может понизить себя кодом активации' });
+  }
+  // Role changes revoke Telegram Login associations. Do not remove the only
+  // working credential of an OIDC-only account; prepare a PIN first.
+  if (role !== req.user.role && !req.user.pin && !req.user.tg &&
+      db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=?').get(req.user.id)) {
+    return res.status(409).json({ code:'PIN_REQUIRED_FOR_ROLE', error:'Перед назначением роли задайте PIN для следующего входа.' });
   }
   clearLock(req);
   db.prepare('UPDATE customers SET role=? WHERE id=?').run(role, req.user.id);

@@ -8,6 +8,8 @@
   var busy = false;
   var otherMethods = false;
   var linkPhone = '';
+  var successNotice;
+  window.ztBus?.on('auth:staff-intent', () => { successNotice?.remove(); successNotice = undefined; });
   var intentKey = 'zt_oidc_return_intent';
   var get = id => document.getElementById(id);
   var revision = () => Number(window.__authSessionRevision) || 0;
@@ -190,7 +192,7 @@
       window.markAuthResetOnIdle?.();
       window.setUser(result.token, result.customer);
       if (get('authModal')?.classList.contains('show')) window.closeAuth?.();
-      window.toast?.(result.needPin ? 'Номер подтверждён через Telegram. Задайте PIN в профиле на случай недоступности Telegram.' : 'Профиль открыт.', '✅');
+      successNotice = window.toast?.(result.needPin ? 'Номер подтверждён через Telegram. Задайте PIN в профиле на случай недоступности Telegram.' : 'Профиль открыт.', '✅');
       return true;
     } catch (_) {
       if (!hasSession()) {
