@@ -2202,6 +2202,36 @@ paths:
         '404': { description: Гость не найден }
         '409': { description: Уже активирован }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/admin/pending-guests/delete:
+    post:
+      tags: [Staff]
+      summary: Удалить пустую ошибочную неактивированную регистрацию
+      description: Только администратор; повторная проверка роли, статуса, номера и отсутствия связанных деловых данных в транзакции. Активированные профили не удаляются.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, phone]
+              properties:
+                id: { type: string, minLength: 1, maxLength: 128 }
+                phone: { type: string, minLength: 1, maxLength: 32, description: Точный номер из списка ожидающих активации. }
+      responses:
+        '200': { description: Регистрация удалена и прежние сессии отозваны. }
+        '400':
+          description: Неверный идентификатор или номер.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Регистрация уже отсутствует. }
+        '409': { description: Профиль изменился, активирован или содержит связанные данные. }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/staff/pending:
     get:
       tags: [Staff]

@@ -3,7 +3,7 @@ import { validateTgInitData, isTgAuthFresh } from '../utils/tg-auth.js';
 import crypto from 'crypto';
 import { db } from '../db/connection.js';
 import { cust, addHist, logEv, issueToken } from '../domain/helpers.js';
-import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
+import { createCustomer, verifyPendingGuestOwnership, deletePendingGuest } from '../domain/customers.js';
 import { linkTelegram } from '../domain/telegram-link.js';
 import { createTelegramOidcRouter, bindTelegramAfterExistingLogin } from './telegram-oidc.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
@@ -573,6 +573,18 @@ authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
   grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
   logEv(req.user.name, `активировал гостя ${c.name}`);
   res.json({ ok: true });
+});
+
+authRouter.post('/api/admin/pending-guests/delete', adminGuard, (req, res) => {
+  const {id,phone} = req.body || {};
+  if (typeof id !== 'string' || !id || id.length > 128 || typeof phone !== 'string' || !phone || phone.length > 32) {
+    return res.status(400).json({error:'Укажите гостя и номер из списка.'});
+  }
+  const result = deletePendingGuest(id,phone,req.user.name);
+  if (result === 'missing') return res.status(404).json({error:'Регистрация уже отсутствует. Обновите список.'});
+  if (result === 'protected') return res.status(409).json({error:'У профиля есть данные или операции. Удаление недоступно.'});
+  if (result !== 'ok') return res.status(409).json({error:'Профиль изменился или уже активирован. Обновите список.'});
+  res.json({ok:true});
 });
 
 authRouter.get('/api/staff/pending', pendingGuard, (req, res) => {

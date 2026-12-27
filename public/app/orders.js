@@ -687,16 +687,67 @@ setInterval(() => {
 })();
 
 /* ── Активация гостей ── */
+var pendingListRevision = 0;
+var pendingDeletes = new Set();
+let pendingSession = queueSession();
+window.ztBus?.on('auth:user-changed', () => {
+  const changed = queueSession();
+  if (pendingSession === changed) return;
+  pendingSession = changed;
+  ++pendingListRevision;
+  for (const id of ['pendingBox','pendingBoxD']) document.getElementById(id)?.replaceChildren();
+});
 window.loadPending = async function () {
+  const revision = ++pendingListRevision;
+  const session = queueSession();
   try {
     var r = await api('/staff/pending');
+    if (revision !== pendingListRevision || session !== queueSession()) return;
+    const canDelete = window.me?.role === 'admin';
     var html = r.pending.length ? r.pending.map(function (p) {
-      return '<div class="hmini"><b>' + esc(p.name) + '</b> · ' + esc(p.phone) + ' · код для гостя (8 цифр): <b style="font-size:15px">' + p.actcode + '</b> <button class="btn fire" data-actg="' + p.id + '" style="margin-left:6px;padding:4px 10px;font-size:11px">Активировать</button></div>';
+      const disabled = pendingDeletes.has(p.id) ? ' disabled' : '';
+      return '<div class="hmini pending-guest-row" data-pending-id="' + esc(p.id) + '"><div class="pending-guest-info"><b>' + esc(p.name) + '</b> · ' + esc(p.phone) + '<br>Код для гостя (8 цифр): <b>' + esc(p.actcode) + '</b></div><div class="pending-guest-actions"><button type="button" class="btn fire" data-actg="' + esc(p.id) + '"' + disabled + '>Активировать</button>' +
+        (canDelete ? '<button type="button" class="btn ghost danger" data-delete-pending="' + esc(p.id) + '" data-phone="' + esc(p.phone) + '" aria-label="Удалить неактивированную регистрацию: ' + esc(p.phone) + '"' + disabled + '>Удалить</button>' : '') + '</div></div>';
     }).join('') : '<div class="hmini">Все гости активированы ✅</div>';
     var a = document.getElementById('pendingBox'); if (a) a.innerHTML = html;
     var b = document.getElementById('pendingBoxD'); if (b) b.innerHTML = html;
-  } catch (e) {}
+  } catch (e) {
+    if (revision === pendingListRevision && session === queueSession()) {
+      for (const id of ['pendingBox','pendingBoxD']) {
+        const box = document.getElementById(id);
+        if (box && !box.children.length) box.innerHTML = '<div class="hmini" role="status">Не удалось загрузить список гостей.</div>';
+      }
+    }
+  }
 };
+
+document.addEventListener('click', async function (e) {
+  const button = e.target.closest('[data-delete-pending]');
+  if (!button || window.me?.role !== 'admin') return;
+  const {deletePending:id,phone} = button.dataset;
+  if (!id || !phone || pendingDeletes.has(id)) return;
+  const session = queueSession();
+  if (!window.confirm('Удалить ошибочную неактивированную регистрацию?\nНомер: ' + phone + '\nПосле удаления номер можно зарегистрировать заново.')) return;
+  if (session !== queueSession()) return;
+  pendingDeletes.add(id);
+  ++pendingListRevision;
+  const relatedRows = () => [...document.querySelectorAll('[data-pending-id]')].filter(row => row.dataset.pendingId === id);
+  relatedRows().forEach(row => row.querySelectorAll('button').forEach(control => { control.disabled = true; }));
+  try {
+    await api('/admin/pending-guests/delete',{method:'POST',body:{id,phone}});
+    if (session !== queueSession()) return;
+    relatedRows().forEach(row => row.remove());
+    toast('Ошибочная регистрация удалена. Номер свободен.', '✅');
+  } catch (error) {
+    if (session === queueSession()) toast(error.message, '⚠️');
+  } finally {
+    pendingDeletes.delete(id);
+    if (session === queueSession()) {
+      relatedRows().forEach(row => row.querySelectorAll('button').forEach(control => { control.disabled = false; }));
+      await window.loadPending();
+    }
+  }
+});
 
 renderOrders = (function (_ro) { 
   return async function (s, force) {
@@ -707,7 +758,7 @@ renderOrders = (function (_ro) {
 })(renderOrders);
 
 document.addEventListener('click', async function (e) {
-  var b = e.target.closest('[data-actg]'); if (!b) return;
+  var b = e.target.closest('[data-actg]'); if (!b || pendingDeletes.has(b.dataset.actg)) return;
   const pin = window.prompt('Попросите гостя выбрать новый PIN из четырёх цифр. Прежние PIN и сессии будут сброшены.');
   if (pin === null) return;
   if (!/^\d{4}$/.test(pin.trim())) { toast('PIN — ровно 4 цифры', '⚠️'); return; }

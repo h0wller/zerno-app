@@ -1355,3 +1355,50 @@ test('registration attempt budget is shared across rotating phone numbers and bo
   assert.equal(linked.status,429);
   assert.equal(linked.json.code,'OTP_ATTEMPT_LIMIT');
 });
+
+test('administrator can delete only an empty pending registration with the displayed phone', async () => {
+  const register = async (suffix, name='Pending deletion fixture') => {
+    const response = await api('/api/auth/register',{name,phone:'+7 900 000-14-'+suffix,pin:'1357',consent:true});
+    assert.equal(response.status,200,JSON.stringify(response.json));
+    return response.json;
+  };
+  const admin = await register('01','Deletion admin');
+  assert.equal((await api('/api/auth/activate',{code:'integration-test-admin'},admin.token)).status,200);
+  const pending = await register('02');
+  const cashier = await register('03','Deletion cashier');
+  const dispatch = await register('04','Deletion dispatcher');
+  inspectDb.prepare('UPDATE customers SET role=? WHERE id=?').run('cashier',cashier.customer.id);
+  inspectDb.prepare('UPDATE customers SET role=? WHERE id=?').run('dispatch',dispatch.customer.id);
+  const verified = await register('05');
+  inspectDb.prepare('UPDATE customers SET verified=1 WHERE id=?').run(verified.customer.id);
+  const withOrder = await register('06');
+  inspectDb.prepare('INSERT INTO orders(id,cid,status) VALUES(?,?,?)').run('pending-deletion-order',withOrder.customer.id,'done');
+  const withBonus = await register('07');
+  inspectDb.prepare('INSERT INTO bonus_grants(cid,kind,ts) VALUES(?,?,?)').run(withBonus.customer.id,'signup',new Date().toISOString());
+  const withChat = await register('08');
+  inspectDb.prepare('INSERT INTO chat(key,who,text,ts) VALUES(?,?,?,?)').run(withChat.customer.id+':c','guest','fixture message',new Date().toISOString());
+  const remove = (customer,token=admin.token)=>api('/api/admin/pending-guests/delete',{id:customer.id,phone:customer.phone},token);
+  const row = c=>inspectDb.prepare('SELECT * FROM customers WHERE id=?').get(c.id);
+  assert.equal((await api('/api/admin/pending-guests/delete',{id:pending.customer.id,phone:pending.customer.phone})).status,401);
+  for(const token of [pending.token,cashier.token,dispatch.token]) assert.equal((await remove(pending.customer,token)).status,403);
+  assert.equal((await remove({...pending.customer,phone:'+7 900 000-14-99'})).status,409);
+  for(const c of [verified.customer,cashier.customer,dispatch.customer,withOrder.customer,withBonus.customer,withChat.customer]) {
+    const before=row(c);
+    assert.equal((await remove(c)).status,409);
+    assert.deepEqual(row(c),before);
+  }
+  assert.equal(row(pending.customer).verified,0);
+  inspectDb.prepare('INSERT INTO subs(cid,sub,created) VALUES(?,?,?)').run(pending.customer.id,'{"endpoint":"https://fixture.invalid/push"}',new Date().toISOString());
+  inspectDb.prepare('INSERT INTO fcm(cid,token,created) VALUES(?,?,?)').run(pending.customer.id,'fixture-pending-deletion-fcm',new Date().toISOString());
+  assert.equal((await remove(pending.customer)).status,200);
+  assert.equal(row(pending.customer),undefined);
+  assert.equal(inspectDb.prepare('SELECT COUNT(*) AS n FROM tokens WHERE ref=?').get(pending.customer.id).n,0);
+  for(const table of ['subs','fcm','history']) assert.equal(inspectDb.prepare('SELECT COUNT(*) AS n FROM '+table+' WHERE cid=?').get(pending.customer.id).n,0);
+  assert.equal((await fetch(base+'/api/me',{headers:{authorization:'Bearer '+pending.token}})).status,401);
+  const list = await fetch(base+'/api/staff/pending',{headers:{authorization:'Bearer '+admin.token}}).then(r=>r.json());
+  assert.ok(!list.pending.some(c=>c.id===pending.customer.id));
+  const recreated=await register('02','Correct registration');
+  assert.notEqual(recreated.customer.id,pending.customer.id);
+  assert.equal((await remove(pending.customer)).status,404);
+  assert.ok(row(recreated.customer));
+});

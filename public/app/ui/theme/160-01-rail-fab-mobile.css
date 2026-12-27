@@ -21,6 +21,26 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
+/* Pending guest actions use the staff minimum touch area and wrap at 320px. */
+.pending-guest-row {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+.pending-guest-info {
+  overflow-wrap: anywhere;
+}
+.pending-guest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pending-guest-actions .btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
 @media (max-width: 640px){.toasts{
     left: 12px;
     right: 12px;
