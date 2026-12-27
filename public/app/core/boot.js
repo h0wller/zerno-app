@@ -247,6 +247,37 @@ function registerSW() {
     let waitingWorker = null;
     let updateDialog = null;
     let updateCheckFrame = 0;
+    const genericUpdateDescription = 'Мы подготовили новую версию приложения. Обновите приложение, чтобы применить изменения.';
+
+    function describeWaitingUpdate(dialog, worker) {
+      const description = dialog.querySelector('#swUpdateDialogDescription');
+      description.replaceChildren(genericUpdateDescription);
+      if (!worker || typeof MessageChannel !== 'function') return;
+      // Query the exact waiting worker, not a mutable /latest update endpoint.
+      // The response can arrive after dismissal, a brand change or a new worker.
+      const channel = new MessageChannel();
+      const timeout = setTimeout(finish, 1500);
+      function finish() {
+        clearTimeout(timeout);
+        channel.port1.close();
+        channel.port2.close();
+      }
+      channel.port1.onmessage = ({ data }) => {
+        finish();
+        if (worker !== waitingWorker || dialog !== updateDialog || updateApproved) return;
+        if (data?.type !== 'UPDATE_DETAILS' || !/^zerno-static-v\d+$/.test(data.version) ||
+            typeof data.note !== 'string' || !data.note.trim() || data.note.length > 96) return;
+        description.replaceChildren('Что нового: ' + data.note.trim());
+      };
+      try { worker.postMessage({ type: 'GET_UPDATE_DETAILS' }, [channel.port2]); }
+      catch (_) { finish(); }
+    }
+
+    function setWaitingWorker(worker) {
+      if (worker === waitingWorker) return;
+      waitingWorker = worker;
+      if (updateDialog) describeWaitingUpdate(updateDialog, worker);
+    }
 
     function isVisibleSurface(element) {
       if (!element || !element.isConnected || element.hidden) return false;
@@ -356,6 +387,7 @@ function registerSW() {
             color: var(--soft, #687783);
             font-size: 14px;
             line-height: 1.55;
+            overflow-wrap: anywhere;
           }
           .sw-update-dialog-actions {
             display: flex;
@@ -394,7 +426,7 @@ function registerSW() {
         <div class="sw-update-dialog-card">
           <div class="sw-update-dialog-icon" aria-hidden="true">↻</div>
           <h2 id="swUpdateDialogTitle">Доступно обновление</h2>
-          <p id="swUpdateDialogDescription">Мы подготовили новую версию приложения. Обновите приложение, чтобы применить изменения.</p>
+          <p id="swUpdateDialogDescription" aria-live="polite">Мы подготовили новую версию приложения. Обновите приложение, чтобы применить изменения.</p>
           <div class="sw-update-dialog-actions">
             <button type="button" class="btn ghost" data-sw-update-later>Позже</button>
             <button type="button" class="btn fire" data-sw-update-accept>Обновить приложение</button>
@@ -439,6 +471,7 @@ function registerSW() {
 
       document.body.appendChild(dialog);
       updateDialog = dialog;
+      describeWaitingUpdate(dialog, waitingWorker);
       try {
         if (typeof dialog.showModal === 'function') dialog.showModal();
         else dialog.setAttribute('open', '');
@@ -502,7 +535,7 @@ function registerSW() {
         if (reg.waiting) {
           // Keep the waiting worker even if the active controller is not ready yet.
           // controllerchange below will re-check the prompt when it becomes available.
-          waitingWorker = reg.waiting;
+          setWaitingWorker(reg.waiting);
           scheduleUpdateCheck();
         }
         reg.addEventListener('updatefound', () => {
@@ -510,7 +543,7 @@ function registerSW() {
           if (!inst) return;
           inst.addEventListener('statechange', () => {
             if (inst.state === 'installed') {
-              waitingWorker = reg.waiting || inst;
+              setWaitingWorker(reg.waiting || inst);
               scheduleUpdateCheck();
             }
           });
@@ -521,7 +554,7 @@ function registerSW() {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (updateApproved) {
         if (reloadStarted) return;
-        waitingWorker = navigator.serviceWorker.controller || waitingWorker;
+        setWaitingWorker(navigator.serviceWorker.controller || waitingWorker);
         reloadPending = true;
       }
       // The first controller may arrive after the waiting worker was discovered.

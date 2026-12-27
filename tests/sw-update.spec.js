@@ -50,6 +50,57 @@ async function installWaitingServiceWorker(page, { standalone = true } = {}) {
   });
 }
 
+test('describes the exact waiting worker and drops delayed notes after replacement', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+    localStorage.setItem('zt_onb', '1');
+    sessionStorage.setItem('splashDone', '1');
+    const container = new EventTarget();
+    const registration = new EventTarget();
+    container.controller = { state: 'activated' };
+    function candidate(version, note, delay = 0) {
+      const worker = new EventTarget();
+      worker.state = 'installed';
+      worker.postMessage = (message, ports) => {
+        if (message.type !== 'GET_UPDATE_DETAILS') return;
+        if (note === null) return; // worker predates the protocol
+        setTimeout(() => {
+          ports[0].postMessage({ type: 'UPDATE_DETAILS', version, note });
+          if (delay) requestAnimationFrame(() => { window.__obsoleteReplySent = true; });
+        }, delay);
+      };
+      return worker;
+    }
+    registration.waiting = candidate('zerno-static-v714', 'Старая версия', 1000);
+    registration.update = async () => {};
+    container.register = async () => registration;
+    window.__replaceWaitingWorker = (version, note) => {
+      const worker = candidate(version, note);
+      registration.installing = worker;
+      registration.waiting = worker;
+      registration.dispatchEvent(new Event('updatefound'));
+      worker.dispatchEvent(new Event('statechange'));
+    };
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container });
+  });
+  await page.goto('/?brand=coffee');
+  const dialog = page.getByRole('dialog', { name: 'Доступно обновление' });
+  const description = page.locator('#swUpdateDialogDescription');
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v715', 'Улучшили профиль'));
+  await expect(description).toHaveText('Что нового: Улучшили профиль');
+  // The obsolete worker's deferred response must not restore its text.
+  await expect.poll(() => page.evaluate(() => window.__obsoleteReplySent)).toBe(true);
+  await expect(description).toHaveText('Что нового: Улучшили профиль');
+  // An old worker (rollback) has no protocol; clear immediately, still actionable.
+  await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v713', null));
+  await expect(description).toContainText('Мы подготовили новую версию приложения');
+  await expect(page.getByRole('button', { name: 'Обновить приложение' })).toBeVisible();
+  // A subsequent worker with an absent note also stays generic.
+  await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v716', ''));
+  await expect(description).toContainText('Мы подготовили новую версию приложения');
+});
+
 test('an update waits for explicit choice and stays visible until dismissed', async ({ page }, testInfo) => {
   await installWaitingServiceWorker(page);
 
