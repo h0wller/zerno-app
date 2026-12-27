@@ -25,7 +25,9 @@
           ? 'Этот профиль создан до введения PIN.<br>Придумайте 4 цифры — это ваш ключ для входа.<br>Или запросите код в Telegram ниже.'
           : mode === 'activation'
             ? 'Профиль активирован. Прежний PIN сброшен.<br>Придумайте 4 цифры для следующего входа.'
-            : 'Придумайте или смените PIN (4 цифры).<br>Понадобится, если Telegram будет недоступен.';
+            : mode === 'staff-role'
+              ? 'Задайте PIN (4 цифры), затем снова введите код сотрудника.<br>После смены роли вход через Telegram нужно подтвердить заново.'
+              : 'Придумайте или смените PIN (4 цифры).<br>Понадобится, если Telegram будет недоступен.';
       }
       var alt = document.getElementById('setPinOtp');
       if (alt) alt.style.display = mode === 'claim' ? '' : 'none';
@@ -56,7 +58,8 @@
       var pin = (document.getElementById('setPinInput') || {}).value.trim();
       if (!/^\d{4}$/.test(pin)) return toast('PIN — ровно 4 цифры', '🔐');
       try {
-        if (setPinCtx && ['claim','activation'].includes(setPinCtx.mode)) {
+        if (setPinCtx && ['claim','activation','staff-role'].includes(setPinCtx.mode)) {
+          var staffRole = setPinCtx.mode === 'staff-role';
           var r = await api('/auth/setup-pin', {
             method: 'POST',
             body: { pin: pin }
@@ -64,7 +67,8 @@
           window.me = r.customer;
           closeSetPin();
           if (typeof window.renderProfile === 'function') window.renderProfile();
-          toast('PIN задан', '🔐');
+          if (staffRole && typeof window.openPin === 'function') window.openPin();
+          else toast('PIN задан', '🔐');
         } else {
           var rSet = await api('/auth/set-pin', {
             method: 'POST',
@@ -74,7 +78,7 @@
           else window.me = rSet.customer;
           if (typeof window.renderProfile === 'function') window.renderProfile();
           closeSetPin();
-          toast('PIN сохранён', '🔐');
+          toast(rSet.telegramRelinkRequired ? 'PIN сохранён. При следующем входе через Telegram подтвердите профиль новым PIN.' : 'PIN сохранён', '🔐');
         }
       } catch (e) {
         toast(e.message, '⚠️');

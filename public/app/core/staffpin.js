@@ -38,6 +38,11 @@ function openPin() {
             "✅",
           );
         } catch (e) {
+          if (e.status === 409 && e.data?.code === 'PIN_REQUIRED_FOR_ROLE' && typeof window.openSetPin === 'function') {
+            window.closePin();
+            window.openSetPin('staff-role');
+            return;
+          }
           if (e.code === 429) {
             let sec = parseInt((e.message.match(/\d+/) || ["60"])[0], 10);
             const btn = $("#pinGo");
