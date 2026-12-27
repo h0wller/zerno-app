@@ -251,6 +251,7 @@ function registerSW() {
 
     function describeWaitingUpdate(dialog, worker) {
       const description = dialog.querySelector('#swUpdateDialogDescription');
+      description.classList.remove('is-release-note');
       description.replaceChildren(genericUpdateDescription);
       if (!worker || typeof MessageChannel !== 'function') return;
       // Query the exact waiting worker, not a mutable /latest update endpoint.
@@ -267,7 +268,10 @@ function registerSW() {
         if (worker !== waitingWorker || dialog !== updateDialog || updateApproved) return;
         if (data?.type !== 'UPDATE_DETAILS' || !/^zerno-static-v\d+$/.test(data.version) ||
             typeof data.note !== 'string' || !data.note.trim() || data.note.length > 96) return;
-        description.replaceChildren('Что нового: ' + data.note.trim());
+        const title = document.createElement('strong');
+        title.textContent = 'Что нового';
+        description.replaceChildren(title, ' ' + data.note.trim());
+        description.classList.add('is-release-note');
       };
       try { worker.postMessage({ type: 'GET_UPDATE_DETAILS' }, [channel.port2]); }
       catch (_) { finish(); }
@@ -388,6 +392,17 @@ function registerSW() {
             font-size: 14px;
             line-height: 1.55;
             overflow-wrap: anywhere;
+          }
+          .sw-update-dialog p.is-release-note {
+            color: var(--ink, #101418);
+            line-height: 1.45;
+          }
+          .sw-update-dialog p.is-release-note strong {
+            display: block;
+            margin-bottom: 4px;
+            font-size: 15px;
+            font-weight: 700;
+            line-height: 1.25;
           }
           .sw-update-dialog-actions {
             display: flex;

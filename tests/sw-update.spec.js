@@ -88,13 +88,18 @@ test('describes the exact waiting worker and drops delayed notes after replaceme
   const description = page.locator('#swUpdateDialogDescription');
   await expect(dialog).toBeVisible();
   await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v715', 'Улучшили профиль'));
-  await expect(description).toHaveText('Что нового: Улучшили профиль');
+  await expect(description).toHaveText('Что нового Улучшили профиль');
+  const title = description.locator('strong');
+  await expect(title).toHaveText('Что нового');
+  await expect(title).toHaveCSS('font-weight', '700');
   // The obsolete worker's deferred response must not restore its text.
   await expect.poll(() => page.evaluate(() => window.__obsoleteReplySent)).toBe(true);
-  await expect(description).toHaveText('Что нового: Улучшили профиль');
+  await expect(description).toHaveText('Что нового Улучшили профиль');
   // An old worker (rollback) has no protocol; clear immediately, still actionable.
   await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v713', null));
   await expect(description).toContainText('Мы подготовили новую версию приложения');
+  await expect(title).toHaveCount(0);
+  await expect(description).not.toHaveClass(/is-release-note/);
   await expect(page.getByRole('button', { name: 'Обновить приложение' })).toBeVisible();
   // A subsequent worker with an absent note also stays generic.
   await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v716', ''));
