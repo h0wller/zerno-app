@@ -141,6 +141,22 @@ test('new Service Worker waits for explicit user consent before activation', asy
 });
 
 
+test('update details return only to the requesting port without activating the worker', async () => {
+  const worker = createWorker();
+  const replies = [];
+  await worker.dispatch('message', {
+    data: { type: 'GET_UPDATE_DETAILS' },
+    ports: [{ postMessage: value => replies.push(value) }]
+  });
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].type, 'UPDATE_DETAILS');
+  assert.match(replies[0].version, /^zerno-static-v\d+$/);
+  assert.equal(typeof replies[0].note, 'string');
+  assert.equal(worker.skipWaitingCalls.length, 0);
+  await worker.dispatch('message', { data: { type: 'GET_UPDATE_DETAILS' } });
+  assert.equal(worker.skipWaitingCalls.length, 0);
+});
+
 function createMediaCacheWorker(fetcher = async request => new Response('network:' + request.url, { status: 200 })) {
   const handlers = new Map();
   const entries = new Map();

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const swPath = 'public/sw.js';
 const idxPath = 'public/index.html';
@@ -15,10 +16,22 @@ if (!match) {
 const oldVer = parseInt(match[1], 10);
 const newVer = process.env.BUILD_NUM ? oldVer + Number(process.env.BUILD_NUM) : oldVer + 1;
 
+// Only the checked-out release commit can supply its note. A later unrelated
+// commit (or a source archive without Git) deliberately gets no stale copy.
+let note = '';
+try {
+  const trailers = execFileSync('git', ['log', '-1', '--format=%(trailers:key=Zerno-Update,valueonly)'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+  }).trim();
+  const items = trailers.split(' | ').map(item => item.trim());
+  if (trailers && trailers.length <= 96 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(trailers) &&
+      items.length <= 3 && items.every(item => item && !item.includes('|'))) note = trailers;
+} catch (_) {}
+
 const nextSw = sw.replace(
   /const STATIC_CACHE = ['"]zerno-static-v\d+['"]/,
   `const STATIC_CACHE = 'zerno-static-v${newVer}'`
-);
+).replace(/^const UPDATE_NOTE = .*;$/m, () => `const UPDATE_NOTE = ${JSON.stringify(note)};`);
 writeFileSync(swPath, nextSw, 'utf8');
 
 // Синхронизируем ?v=newVer в public/index.html для гарантированного сброса кэша в Telegram WebView и iOS PWA
