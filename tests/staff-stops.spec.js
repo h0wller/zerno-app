@@ -565,3 +565,87 @@ test.describe('Cashier guest PIN and reward picker', () => {
   });
 
 });
+
+test('admin deletes the mistaken pending registration after confirmation and preserves activated guests', async ({page,request,browser},testInfo) => {
+  const adminToken = await staffToken(request,TEST_ADMIN_CODE,'Pending UI Admin');
+  const auth = {Authorization:'Bearer '+adminToken};
+  let sequence = 0;
+  async function pending(name, phone) {
+    const value = phone || '+79'+String(Date.now()+sequence++).slice(-9);
+    const result = await request.post('/api/auth/register',{data:{name,phone:value,pin:'1357',consent:1}});
+    expect(result.ok(),await result.text()).toBeTruthy();
+    return result.json();
+  }
+  await page.addInitScript(token=>{localStorage.setItem('zt_user',token);localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');},adminToken);
+  for(const [brand,mode,width,height] of [['coffee','cashier',320,568],['delivery','orders',390,844],['coffee','cashier',667,375],['delivery','orders',667,375]]) {
+    const guest=await pending('Гость '+brand+' '+width);
+    await page.setViewportSize({width,height});
+    await page.goto('/?brand='+brand);
+    await page.waitForFunction(()=>window.me?.role==='admin'&&document.documentElement.hasAttribute('data-staff-ready')&&typeof window.setMode==='function');
+    await page.evaluate(m=>window.setMode(m),mode);
+    await page.evaluate(()=>window.loadPending());
+    const host=page.locator(mode==='cashier'?'#pendingBox':'#pendingBoxD');
+    const row=host.locator('[data-pending-id="'+guest.customer.id+'"]');
+    await host.getByText(guest.customer.phone,{exact:false}).first().waitFor({state:'visible'});
+    const loadedShot=testInfo.outputPath('pending-'+brand+'-'+width+'-loaded.png');
+    await page.screenshot({path:loadedShot,animations:'disabled'});
+    await testInfo.attach('pending-'+brand+'-'+width+'-loaded',{path:loadedShot,contentType:'image/png'});
+    const button=row.getByRole('button',{name:'Удалить неактивированную регистрацию: '+guest.customer.phone});
+    await expect(button).toBeVisible();
+    await button.scrollIntoViewIfNeeded();
+    const box=await button.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(32);
+    expect(box.width).toBeGreaterThanOrEqual(32);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width+1);
+    const deleteShot=testInfo.outputPath('pending-'+brand+'-'+width+'-delete.png');
+    await page.screenshot({path:deleteShot,animations:'disabled'});
+    await testInfo.attach('pending-'+brand+'-'+width+'-delete',{path:deleteShot,contentType:'image/png'});
+    page.once('dialog',async dialog=>{expect(dialog.message()).toContain(guest.customer.phone);await dialog.dismiss();});
+    await button.click();
+    await expect(row).toBeVisible();
+    const confirmResponse=page.waitForResponse(r=>r.url().endsWith('/api/admin/pending-guests/delete')&&r.request().method()==='POST');
+    page.once('dialog',dialog=>dialog.accept());
+    await button.click();
+    expect((await confirmResponse).status()).toBe(200);
+    await expect(row).toHaveCount(0);
+    const old=await request.get('/api/me',{headers:{Authorization:'Bearer '+guest.token}});
+    expect(old.status()).toBe(401);
+    const recreated=await pending('Правильный номер',guest.customer.phone);
+    expect(recreated.customer.id).not.toBe(guest.customer.id);
+    // The test creates a fresh pending row for each viewport. Clean it only on the isolated test server.
+    const cleanup=await request.post('/api/admin/pending-guests/delete',{headers:auth,data:{id:recreated.customer.id,phone:recreated.customer.phone}});
+    expect(cleanup.status()).toBe(200);
+  }
+  const raced=await pending('Гость активируется');
+  await page.evaluate(()=>window.loadPending());
+  const racedRow=page.locator('#pendingBoxD [data-pending-id="'+raced.customer.id+'"]');
+  const racedButton=racedRow.getByRole('button',{name:'Удалить неактивированную регистрацию: '+raced.customer.phone});
+  await expect(racedButton).toBeVisible();
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/admin/pending-guests/delete')&&r.request().method()==='POST');
+  page.once('dialog',async dialog=>{
+    const act=await request.post('/api/staff/activate-guest',{headers:auth,data:{id:raced.customer.id,pin:'2468'}});
+    expect(act.status()).toBe(200);
+    await dialog.accept();
+  });
+  await racedButton.click();
+  expect((await response).status()).toBe(409);
+  await expect(racedRow).toHaveCount(0);
+  const verified=await request.post('/api/auth/login',{data:{phone:raced.customer.phone,pin:'2468'}});
+  expect(verified.ok()).toBeTruthy();
+  expect((await verified.json()).customer.id).toBe(raced.customer.id);
+
+  const cashier = await staffToken(request,TEST_CASHIER_CODE,'Pending UI Cashier');
+  const guest=await pending('Ожидает активации');
+  const context=await browser.newContext();
+  try {
+    const other=await context.newPage();
+    await other.addInitScript(token=>{localStorage.setItem('zt_user',token);localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');},cashier);
+    await other.goto('/?brand=coffee');
+    await other.waitForFunction(()=>window.me?.role==='cashier'&&document.documentElement.hasAttribute('data-staff-ready'));
+    await other.evaluate(()=>{window.setMode('cashier');return window.loadPending();});
+    const cashierRow=other.locator('#pendingBox [data-pending-id="'+guest.customer.id+'"]');
+    await expect(cashierRow.getByRole('button',{name:'Активировать'})).toBeVisible();
+    await expect(cashierRow.getByRole('button',{name:/Удалить/})).toHaveCount(0);
+  } finally {await context.close();}
+});

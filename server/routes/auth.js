@@ -3,7 +3,7 @@ import { validateTgInitData, isTgAuthFresh } from '../utils/tg-auth.js';
 import crypto from 'crypto';
 import { db } from '../db/connection.js';
 import { cust, addHist, logEv, issueToken } from '../domain/helpers.js';
-import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
+import { createCustomer, verifyPendingGuestOwnership, deletePendingGuest } from '../domain/customers.js';
 import { linkTelegram } from '../domain/telegram-link.js';
 import { createTelegramOidcRouter, bindTelegramAfterExistingLogin } from './telegram-oidc.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
@@ -486,9 +486,11 @@ authRouter.post('/api/auth/setup-pin', userGuard, validate(SetupPinSchema), (req
 authRouter.post('/api/auth/set-pin', userGuard, (req, res) => {
   const pin = String(req.body.pin || '').trim();
   if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'PIN — ровно 4 цифры' });
+  const hadTelegramLink = !!db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=?').get(req.user.id);
   db.prepare('UPDATE customers SET pin=? WHERE id=?').run(hashPin(pin), req.user.id);
   addHist(req.user.id, 'Задан новый PIN', 'Приложение');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req) });
+  const relinkRequired = hadTelegramLink && !db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=?').get(req.user.id);
+  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req), ...(relinkRequired ? {telegramRelinkRequired:true} : {}) });
 });
 
 authRouter.post('/api/auth/request-otp', async (req, res) => {
@@ -545,6 +547,12 @@ authRouter.post('/api/auth/activate', userGuard, validate(ActivateCodeSchema), (
   if (req.user.role === 'admin' && role !== 'admin') {
     return res.status(409).json({ error: 'Администратор не может понизить себя кодом активации' });
   }
+  // Role changes revoke Telegram Login associations. Do not remove the only
+  // working credential of an OIDC-only account; prepare a PIN first.
+  if (role !== req.user.role && !req.user.pin && !req.user.tg &&
+      db.prepare('SELECT 1 FROM telegram_oidc_identities WHERE customer_id=?').get(req.user.id)) {
+    return res.status(409).json({ code:'PIN_REQUIRED_FOR_ROLE', error:'Перед назначением роли задайте PIN для следующего входа.' });
+  }
   clearLock(req);
   db.prepare('UPDATE customers SET role=? WHERE id=?').run(role, req.user.id);
   addHist(req.user.id, role === 'admin' ? '🔓 Выдан доступ администратора' : '🧾 Выдан доступ кассира', 'Система');
@@ -573,6 +581,18 @@ authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
   grantBonus(c.id, c.src === QR_SOURCE ? 'qr' : 'signup');
   logEv(req.user.name, `активировал гостя ${c.name}`);
   res.json({ ok: true });
+});
+
+authRouter.post('/api/admin/pending-guests/delete', adminGuard, (req, res) => {
+  const {id,phone} = req.body || {};
+  if (typeof id !== 'string' || !id || id.length > 128 || typeof phone !== 'string' || !phone || phone.length > 32) {
+    return res.status(400).json({error:'Укажите гостя и номер из списка.'});
+  }
+  const result = deletePendingGuest(id,phone,req.user.name);
+  if (result === 'missing') return res.status(404).json({error:'Регистрация уже отсутствует. Обновите список.'});
+  if (result === 'protected') return res.status(409).json({error:'У профиля есть данные или операции. Удаление недоступно.'});
+  if (result !== 'ok') return res.status(409).json({error:'Профиль изменился или уже активирован. Обновите список.'});
+  res.json({ok:true});
 });
 
 authRouter.get('/api/staff/pending', pendingGuard, (req, res) => {

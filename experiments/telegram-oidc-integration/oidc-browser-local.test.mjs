@@ -88,6 +88,9 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   process.env.TELEGRAM_BOT_TOKEN = '';
   process.env.TEST_TOKEN = '';
   process.env.PUBLIC_URL = '';
+  process.env.ADMIN_CODE = 'fixture-admin-access-code';
+  process.env.CASHIER_CODE = 'fixture-cashier-access-code';
+  process.env.DISPATCH_CODE = 'fixture-dispatch-access-code';
   const {db} = await import('../../server/db/connection.js');
   const {initSchema} = await import('../../server/db/schema.js');
   const {createTelegramOidcRouter} = await import('../../server/routes/telegram-oidc.js');
@@ -116,7 +119,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   const browser=await chromium.launch(executablePath?{executablePath,args:['--no-sandbox']}:{});
   t.after(()=>browser.close());
   const snapshot=()=>['customers','telegram_oidc_identities','tokens','bonus_grants','promos'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
-  async function normalFlow({intent,subject=SUBJECT,brand='coffee',cancel=false,expectFallback=false,name='Тестовый гость', legacyLogin, beforeLegacyLogin}) {
+  async function normalFlow({intent,subject=SUBJECT,brand='coffee',cancel=false,expectFallback=false,name='Тестовый гость', legacyLogin, beforeComplete, beforeLegacyLogin}) {
     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},serviceWorkers:'block'});
     try {
       await context.route('**/*',route=>[origin,fixture.issuer.origin].includes(new URL(route.request().url()).origin)?route.continue():route.abort());
@@ -139,6 +142,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       if(cancel) return {status:'cancelled'};
       if(expectFallback) return {status:'fallback'};
       await page.reload();
+      if(beforeComplete) beforeComplete();
       const completion=await page.evaluate(async()=>await (await fetch('/api/auth/telegram-oidc/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json());
       if (legacyLogin) {
         if(beforeLegacyLogin) beforeLegacyLogin();
@@ -158,6 +162,38 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bonus_grants WHERE cid=?').get(first.customer.id).n,1);
   const repeatedRegister=await normalFlow({intent:'register',name:'Другое имя'});
   assert.equal(repeatedRegister.status,'signed-in');assert.equal(repeatedRegister.customer.name,'Тестовый гость');assert.equal(repeatedRegister.customer.id,first.customer.id);
+  // A new Telegram-only guest must establish a usable fallback before a
+  // staff role change revokes its guest association and sessions.
+  for (const [index,role] of ['cashier','dispatch','admin'].entries()) {
+    const subject='fixture-promotion-'+role, phone='+7000000040'+index;
+    fixture.accounts.set(subject,phone);
+    const guest=await normalFlow({intent:'register',subject});
+    assert.equal(guest.status,'registered');
+    const id=guest.customer.id;
+    const context=await browser.newContext({ignoreHTTPSErrors:true});
+    try {
+      const headers={Authorization:'Bearer '+guest.token};
+      const code='fixture-'+role+'-access-code';
+      const original=snapshot();
+      const denied=await context.request.post(origin+'/api/auth/activate',{headers,data:{code}});
+      assert.equal(denied.status(),409,'role change must not strand the account');
+      assert.equal((await denied.json()).code,'PIN_REQUIRED_FOR_ROLE');
+      assert.deepEqual(snapshot(),original);
+      assert.equal((await context.request.get(origin+'/api/me',{headers})).status(),200);
+      const setup=await context.request.post(origin+'/api/auth/setup-pin',{headers,data:{pin:'1357'}});
+      assert.equal(setup.status(),200);
+      const accepted=await context.request.post(origin+'/api/auth/activate',{headers,data:{code}});
+      assert.equal(accepted.status(),200);
+      const staff=await accepted.json();
+      assert.equal(staff.customer.role,role);
+      assert.ok(staff.token);
+      assert.equal((await context.request.get(origin+'/api/me',{headers})).status(),401);
+      const login=await context.request.post(origin+'/api/auth/login',{data:{phone,pin:'1357'}});
+      assert.equal(login.status(),200);
+      assert.equal((await login.json()).customer.role,role);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(id).n,0);
+    } finally {await context.close();}
+  }
   const before=snapshot();
   fixture.accounts.set('fixture-no-phone',undefined);
   assert.equal((await normalFlow({intent:'register',subject:'fixture-no-phone',expectFallback:true})).status,'fallback');assert.deepEqual(snapshot(),before);
@@ -174,6 +210,24 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   const {authUser} = await import('../../server/middleware/auth.js');
   const {otpStore} = await import('../../server/utils/otp.js');
   const {fmtPhone} = await import('../../server/utils/phone.js');
+  // Model time at the application boundary only, not at the provider's signed
+  // callback. A returned, validated proof gets a fresh bounded linking window.
+  for (const [index,expired] of [false,true].entries()) {
+    const subject='fixture-link-window-'+index,phone='+7000000060'+index;
+    fixture.accounts.set(subject,phone);
+    const old=createCustomer('Существующий профиль',phone,'');
+    db.prepare('UPDATE customers SET verified=1,pin=? WHERE id=?').run(hashPin('1357'),old.customer.id);
+    const now=Date.now;
+    try {
+      const linked=await normalFlow({intent:'login',subject,legacyLogin:{phone,pin:'1357',rememberTelegram:true},
+        beforeComplete:()=>{Date.now=()=>now()+240_000;},
+        beforeLegacyLogin:()=>{Date.now=()=>now()+(expired?545_000:360_000);}});
+      assert.equal(linked.completion.canLink,true);
+      assert.equal(linked.login.status,200);
+      assert.equal(linked.login.body.telegramLinked,!expired,'confirmation has its own bounded five-minute window');
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(old.customer.id).n,expired?0:1);
+    } finally {Date.now=now;}
+  }
   for (const [index, role] of ['guest','cashier','dispatch','admin'].entries()) {
     const phone = '+7000000010'+index;
     const subject = 'fixture-existing-'+role;
@@ -240,7 +294,9 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     try {
       const changed=await actionContext.request.post(origin+'/api/auth/set-pin',{headers:{Authorization:'Bearer '+repeat.token},data:{pin:'9753'}});
       assert.equal(changed.status(),200);
-      replacement=(await changed.json()).token;
+      const response=await changed.json();
+      assert.equal(response.telegramRelinkRequired,true);
+      replacement=response.token;
       assert.ok(replacement);
       assert.equal(authUser(request(repeat.token)),null);
       assert.equal(authUser(request(replacement)).role,role);
@@ -256,7 +312,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   // Additional UI path uses the actual built app and actual local provider.
   // Interception is fixture transport only; never contact the official origin.
   serveUi=true;
-  async function uiFlow({brand,width,height=844,subject,intent='register',cancel=false,off=false,registrationRequired=false,ownershipConflict=false,linkViaUi=false,expectedRole='guest',expectedName='Тестовый гость'}) {
+  async function uiFlow({brand,width,height=844,subject,intent='register',cancel=false,off=false,registrationRequired=false,ownershipConflict=false,linkViaUi=false,expectedRole='guest',expectedName='Тестовый гость',promote=false}) {
   const ui = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width,height},serviceWorkers:'block'});
   try {
     let nextLocal;
@@ -402,6 +458,29 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       await page.locator('#toasts .toast').first().waitFor({state:'hidden',timeout:8000}).catch(()=>{});
       await page.screenshot({path:path.join(output,tag+'-03-profile.png')});
     }
+    if(promote) {
+      const roleOutput=process.env.ZERNO_FIXTURE_ROLE_SHOTS || output;
+      await page.locator('#profileSettingsBtn').click();
+      await page.locator('#activateBtn').click();
+      assert.equal(await page.locator('#toasts .toast').filter({hasText:'Номер подтверждён через Telegram'}).count(),0,'old success notice must not cover the staff dialog');
+      await page.locator('#pinInput').fill('fixture-cashier-access-code');
+      if(roleOutput) await page.screenshot({path:path.join(roleOutput,tag+'-role-before.png')});
+      await page.locator('#pinGo').click();
+      try { await page.locator('#setPinModal.show').waitFor({timeout:5000}); }
+      catch(error) { if(roleOutput) await page.screenshot({path:path.join(roleOutput,tag+'-role-error.png')}); throw error; }
+      assert.equal(await page.locator('#pinModal.show').count(),0);
+      assert.equal(await page.evaluate(()=>window.me?.role),'guest');
+      if(roleOutput) await page.screenshot({path:path.join(roleOutput,tag+'-role-fallback-pin.png')});
+      await page.locator('#setPinInput').fill('1357');
+      await page.locator('#setPinGo').click();
+      await page.locator('#pinModal.show').waitFor();
+      assert.equal(await page.locator('#pinInput').inputValue(),'');
+      if(roleOutput) await page.screenshot({path:path.join(roleOutput,tag+'-role-retry.png')});
+      await page.locator('#pinInput').fill('fixture-cashier-access-code');
+      await page.locator('#pinGo').click();
+      await page.waitForFunction(()=>window.me?.role==='cashier' && !!window.USER_TOKEN);
+      if(roleOutput) await page.screenshot({path:path.join(roleOutput,tag+'-role-complete.png')});
+    }
   } finally {await ui.close();}
   }
   let index=4;
@@ -448,6 +527,11 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     db.prepare('UPDATE customers SET role=?,verified=1,pin=? WHERE id=?').run(role,hashPin('1357'),account.customer.id);
     await uiFlow({brand,width:667,height:375,subject,intent:'login',linkViaUi:true,expectedRole:role});
     assert.equal(db.prepare('SELECT role_at_link FROM telegram_oidc_identities WHERE customer_id=?').get(account.customer.id)?.role_at_link,role);
+  }
+  for(const [index,[brand,width,height]] of [['coffee',320,844],['delivery',390,844],['coffee',667,375],['delivery',667,375]].entries()) {
+    const subject='fixture-ui-promote-'+index;
+    fixture.accounts.set(subject,'+7000000050'+index);
+    await uiFlow({brand,width,height,subject,promote:true});
   }
   enabled=false;await uiFlow({brand:'coffee',width:320,off:true});
 
