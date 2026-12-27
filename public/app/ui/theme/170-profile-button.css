@@ -29,7 +29,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 3px 8px;
 }
 #profileBox .phead > .profile-name-row {
   display: grid;
@@ -60,16 +60,16 @@
   min-width: 0;
 }
 #profileBox .profile-meta-row .ava {
-  flex: 0 0 52px;
-  width: 52px;
-  height: 52px;
-  min-width: 52px;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
   align-self: center;
 }
 #profileBox .profile-meta-copy {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
+  gap: 1px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -167,13 +167,13 @@
 }
 
 @media (max-width: 380px) {
-  #profileBox .phead { gap: 8px; }
+  #profileBox .phead { gap: 3px 8px; }
   #profileBox .profile-meta-row { gap: 10px; }
   #profileBox .profile-meta-row .ava {
-    flex-basis: 44px;
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
+    flex-basis: 36px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
   }
   #profileBox #profileSettingsBtn,
   #profileBox .profile-name-edit-icon {
@@ -731,6 +731,21 @@
 #profileCoffeeSection .bonus-qr-copy small {
   font-size: 11px;
 }
+#profileCoffeeSection .profile-qr-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-block: 0 12px;
+}
+#profileCoffeeSection .profile-qr-link {
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+
 #profileCoffeeSection .bonus-qr-row .demoBtn {
   width: 100%;
   min-height: 50px;
@@ -806,17 +821,18 @@
   background-size: auto;
 }
 #profileBox > .profile-identity {
-  padding: 14px;
+  padding: 10px;
   border: var(--profile-section-border, 1px solid var(--line));
   border-radius: var(--profile-section-radius, 16px);
   background: var(--profile-section-bg, #fff);
   box-shadow: var(--profile-section-shadow, none);
 }
 #profileBox .phead .ava {
-  width: 52px;
-  height: 52px;
-  min-width: 52px;
-  border-radius: 16px;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 12px;
+  font-size: 15px;
 }
 #profileBox input#nameInput {
   min-height: 44px;
@@ -827,6 +843,11 @@
   color: var(--ink);
   font-size: 16px;
   font-weight: 800;
+}
+#profileBox input#nameInput[readonly] {
+  font-family: "Golos Text", system-ui, sans-serif;
+  background: transparent;
+  padding-inline: 3px;
 }
 #profileBox .profile-name-edit-icon,
 #profileBox #profileSettingsBtn {
@@ -852,6 +873,7 @@
 #profileBox #profileSettingsBtn,
 #profileBox .profile-all-orders,
 #profileBox .profile-history-toggle,
+#profileBox #pushBtn,
 #profileBox .friday-info-link {
   border: var(--profile-btn-secondary-border, 1.5px solid var(--line));
   border-radius: var(--profile-btn-radius, 12px);
@@ -860,7 +882,6 @@
   box-shadow: var(--profile-btn-secondary-shadow, 0 2px 6px rgba(0,0,0,.12));
 }
 #profileBox .profile-name-action.is-primary,
-#profileBox #pushBtn,
 #profileBox .profile-qr-link,
 #profileBox .profile-activation-row button,
 #profileBox .free-card-action {
@@ -896,7 +917,7 @@
 #profileBox > #profileOrdersSection,
 #profileBox > .placebox,
 #profileBox > .profile-history-section {
-  padding: 14px;
+  padding: 12px;
 }
 #profileBox > #profileCoffeeSection,
 #profileBox > #profileOrdersSection,
@@ -917,8 +938,9 @@
 #profileBox .profile-history-heading h4 {
   margin: 0;
   color: var(--ink);
-  font-size: 15px;
-  font-weight: 800;
+  font: 800 15px/1.25 "Golos Text", system-ui, sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
 }
 #profileBox .profile-history-section { display: grid; gap: 10px; }
 #profileBox #histList .hmini {
@@ -972,6 +994,7 @@
   #profileBox .profile-name-action:not(.is-primary):hover,
   #profileBox .profile-all-orders:hover,
   #profileBox .profile-history-toggle:hover,
+  #profileBox #pushBtn:hover,
   #profileBox #profileSettingsBtn:hover,
   #profileBox .profile-name-edit-icon:hover,
   #profileBox .friday-info-link:hover {
@@ -998,7 +1021,8 @@
 #profileBox .profile-name-edit-icon:active,
 #profileBox #profileSettingsBtn:active,
 #profileBox .profile-all-orders:active,
-#profileBox .profile-history-toggle:active {
+#profileBox .profile-history-toggle:active,
+#profileBox #pushBtn:active {
   box-shadow: var(--profile-btn-secondary-shadow-active, var(--profile-btn-secondary-shadow, none));
 }
 #profileBox .coffee-review-button {

@@ -181,6 +181,17 @@ window.renderVerifyNote=function(){
   }
 
   var isDelivery = window.brand === 'delivery';
+  // Keep the activation action first for a pending profile. Once verified,
+  // the optional coffee explanation follows the actual loyalty card in DOM
+  // order, so screen-reader and keyboard navigation follow the visible flow.
+  var primarySection = profile.querySelector('#profileCoffeeSection');
+  if (primarySection) {
+    if (isVerified && !isDelivery) {
+      if (primarySection.nextElementSibling !== n) primarySection.after(n);
+    } else if (n.nextElementSibling !== primarySection) {
+      profile.insertBefore(n, primarySection);
+    }
+  }
   if (telegramActivationState.customerId !== String(customer.id)) {
     resetTelegramActivationState(customer.id);
   }

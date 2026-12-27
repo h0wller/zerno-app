@@ -342,6 +342,31 @@ test('coffee profile keeps one QR action and avoids a duplicate large QR on the 
   await expect(page.locator('#menuView .mh-top .upd')).toBeHidden();
 });
 
+test('coffee profile exposes the cashier QR before secondary guidance at narrow landscape', async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await installCoffeeGuest(page, 6, 1);
+  const priority = await page.evaluate(() => {
+    const primary = document.getElementById('profileCoffeeSection');
+    const qr = document.getElementById('qrOpenProfile');
+    const rect = qr.getBoundingClientRect();
+    const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const back = document.querySelector('#panel .tabs').getBoundingClientRect();
+    return {
+      qrBeforeStamps: before(qr, document.getElementById('stampGrid')),
+      primaryBeforeHelp: before(primary, document.getElementById('verifyNote')),
+      primaryBeforePush: before(primary, document.getElementById('pushBtn')),
+      hitSize: [rect.width, rect.height], qrBottom: rect.bottom, closeTop: back.top
+    };
+  });
+  expect(priority.qrBeforeStamps).toBe(true);
+  expect(priority.primaryBeforeHelp).toBe(true);
+  expect(priority.primaryBeforePush).toBe(true);
+  expect(Math.min(...priority.hitSize)).toBeGreaterThanOrEqual(44);
+  expect(priority.qrBottom).toBeLessThanOrEqual(priority.closeTop);
+  await page.locator('#qrOpenProfile').click();
+  await expect(page.locator('#qrModal')).toHaveClass(/show/);
+});
+
 test('coffee profile groups bonus explanations in one collapsed disclosure', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await installCoffeeGuest(page, 6, 1);

@@ -90,6 +90,19 @@ test.describe('Модуль заказов профиля', () => {
       element.nextElementSibling?.classList.contains('profile-history-section')
     )).toBe(true);
   });
+  test('заказ предшествует вторичному предложению уведомлений', async ({ page }) => {
+    const priority = await page.evaluate(() => {
+      const orders = document.getElementById('profileOrdersSection');
+      const notify = document.getElementById('pushBtn');
+      const button = document.getElementById('myOrdersBtn').getBoundingClientRect();
+      return { before: !!(orders.compareDocumentPosition(notify) & Node.DOCUMENT_POSITION_FOLLOWING), height: button.height, width: button.width };
+    });
+    expect(priority.before).toBe(true);
+    expect(Math.min(priority.width, priority.height)).toBeGreaterThanOrEqual(44);
+    await page.locator('#myOrdersBtn').click();
+    await expect(page.locator('#ordersModal')).toHaveClass(/show/);
+  });
+
   test('визуальный снимок профиля доставки на мобильном экране', async ({ page }, testInfo) => {
     await expect(page.locator('#profileBox')).toBeVisible();
     await expect(page.locator('#profileOrdersSection')).toBeVisible();

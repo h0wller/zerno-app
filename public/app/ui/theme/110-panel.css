@@ -520,7 +520,7 @@
 #profileBox:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 #profileBox > * {
   min-width: 0;
