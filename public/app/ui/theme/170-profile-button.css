@@ -366,7 +366,7 @@
 }
 .friday-info-body {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   padding: 0 12px 12px;
 }
 .friday-info-address {

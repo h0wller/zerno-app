@@ -675,18 +675,29 @@ test.describe('Модуль заказов профиля', () => {
       const firstRect = first.getBoundingClientRect();
       const secondRect = second.getBoundingClientRect();
       return {
-        justifyContent: getComputedStyle(element).justifyContent,
+        display: getComputedStyle(element).display,
         gap: getComputedStyle(element).columnGap,
         distance: secondRect.left - firstRect.right,
-        centerOffset: Math.abs((firstRect.left + secondRect.right) / 2 - (row.left + row.width / 2)),
+        firstWidth: firstRect.width, secondWidth: secondRect.width,
+        firstHeight: firstRect.height, secondHeight: secondRect.height,
+        firstLabelWidth: first.querySelector('span').getBoundingClientRect().width,
+        secondLabelWidth: second.querySelector('span').getBoundingClientRect().width,
+        boundsFit: firstRect.left >= row.left && secondRect.right <= row.right + 1,
         bottom: row.bottom
       };
     });
-    expect(socialLayout.justifyContent).toBe('center');
-    expect(socialLayout.gap).toBe('28px');
-    expect(socialLayout.distance).toBeGreaterThanOrEqual(27);
-    expect(socialLayout.distance).toBeLessThanOrEqual(29);
-    expect(socialLayout.centerOffset).toBeLessThanOrEqual(1);
+    expect(socialLayout.display).toBe('grid');
+    expect(socialLayout.gap).toBe('8px');
+    expect(socialLayout.distance).toBeGreaterThanOrEqual(7);
+    expect(socialLayout.distance).toBeLessThanOrEqual(9);
+    expect(socialLayout.boundsFit).toBe(true);
+    expect(Math.abs(socialLayout.firstWidth - socialLayout.secondWidth)).toBeLessThanOrEqual(1);
+    expect(socialLayout.firstWidth).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.secondWidth).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.firstHeight).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.secondHeight).toBeGreaterThanOrEqual(44);
+    expect(socialLayout.firstLabelWidth).toBeGreaterThan(1);
+    expect(socialLayout.secondLabelWidth).toBeGreaterThan(1);
 
     const summerHours = info.locator('.friday-info-hours-row').first().locator('span');
     await expect.poll(() => summerHours.evaluate(element => getComputedStyle(element).textAlign))
@@ -695,6 +706,7 @@ test.describe('Модуль заказов профиля', () => {
     const review = info.locator('.friday-info-review');
     await expect(review).toBeVisible();
     await expect(review).toHaveText('Оставить отзыв');
+    await expect(review).toHaveAttribute('href', 'https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/?add-review=true');
     await expect(review.locator('svg')).toHaveCount(0);
     const reviewLayout = await review.evaluate(element => {
       const rect = element.getBoundingClientRect();
@@ -715,6 +727,38 @@ test.describe('Модуль заказов профиля', () => {
 
     expect(await info.evaluate(element => getComputedStyle(element).textAlign)).toBe('left');
   });
+
+  for (const width of [320, 390]) {
+    test(`раздел о заведении Пятницы раскрывается без обрезания на ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      const venue = page.locator('#fridayInfo');
+      const details = venue.locator('details');
+      const summary = venue.locator('summary');
+      const body = venue.locator('.friday-info-body');
+      await expect(details).not.toHaveAttribute('open', '');
+      await expect(body).toBeHidden();
+      await summary.focus();
+      await summary.press('Enter');
+      await expect(details).toHaveAttribute('open', '');
+      await expect(body).toBeVisible();
+      const geometry = await venue.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const targets = [...el.querySelectorAll('summary, a')].map(e => e.getBoundingClientRect());
+        const labels = [...el.querySelectorAll('.friday-info-link span')].map(e => e.getBoundingClientRect());
+        return {
+          fits: el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+          targetsFit: targets.every(r => r.width >= 44 && r.height >= 44 && r.left >= box.left && r.right <= box.right + 1),
+          labelFits: labels.every((r,i) => r.width > 1 && r.left >= targets[i+1].left && r.right <= targets[i+1].right + 1),
+        };
+      });
+      expect(geometry).toEqual({ fits: true, targetsFit: true, labelFits: true });
+      await expect(venue.getByRole('link', {name:'ВКонтакте'})).toHaveAttribute('href','https://vk.ru/fridaypizza39');
+      await expect(venue.getByRole('link', {name:'Яндекс Карты'})).toHaveAttribute('href','https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/');
+      await expect(venue.getByRole('link', {name:'Оставить отзыв на Яндекс Картах'})).toHaveAttribute('href','https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/?add-review=true');
+      await summary.click();
+      await expect(body).toBeHidden();
+    });
+  }
 
   test('кнопка закрытия списка заказов использует кофейные брендированные токены', async ({ page }) => {
     await page.locator('#myOrdersBtn').click();
