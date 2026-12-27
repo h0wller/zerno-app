@@ -57,12 +57,13 @@ function setTelegramActivationState(state, message, url) {
 /* ── fridayInfo: инжект инфо-блока (было R4) ── */
 (function(){
   var pb=document.getElementById('profileBox');if(!pb||document.getElementById('fridayInfo'))return;
-  var d=document.createElement('div');d.id='fridayInfo';
+  var d=document.createElement('section');d.id='fridayInfo';
+  d.setAttribute('aria-labelledby','fridayInfoTitle');
   d.innerHTML =
-    '<details class="friday-info-details">' +
-      '<summary><span>О заведении</span><span class="friday-info-chevron" aria-hidden="true">⌄</span></summary>' +
+      '<h4 id="fridayInfoTitle" class="friday-info-title">О заведении</h4>' +
       '<div class="friday-info-body">' +
         '<p class="friday-info-address">п. Янтарный, ул. Советская, 38А · доставка из приложения</p>' +
+        '<a class="friday-info-phone" href="tel:+79114554282"><span>Заказать по телефону</span><strong>+7 (911) 455-42-82</strong></a>' +
         '<div class="friday-info-hours" aria-label="Время работы">' +
           '<div class="friday-info-hours-row"><b>Май–сентябрь:</b><span>пн–вс 11:00–22:00</span></div>' +
           '<div class="friday-info-hours-row"><b>Октябрь–апрель:</b><span>пн–чт 11:00–21:00<br>пт–вс 11:00–22:00</span></div>' +
@@ -80,8 +81,7 @@ function setTelegramActivationState(state, message, url) {
         '<a href="https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/?add-review=true" target="_blank" rel="noopener noreferrer" class="friday-info-review" aria-label="Оставить отзыв на Яндекс Картах">' +
           '<span>Оставить отзыв</span>' +
         '</a>' +
-      '</div>' +
-    '</details>';
+      '</div>';
   var historySection=pb.querySelector('.profile-history-section');
   if(historySection)pb.insertBefore(d,historySection);else pb.appendChild(d);
 })();

@@ -330,39 +330,11 @@
   box-shadow: var(--profile-btn-shadow, none);
 }
 
-/* «Пятница»: компактное раскрытие адреса и графика, ссылки-иконки. */
+/* «Пятница»: адрес, звонок, график и ссылки всегда доступны. */
 #profileBox > #fridayInfo {
   padding: 0;
   border-color: var(--line);
   background: #fff;
-}
-.friday-info-details {
-  margin: 0;
-}
-.friday-info-details > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  padding: 10px 12px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 800;
-  cursor: pointer;
-  list-style: none;
-}
-.friday-info-details > summary::-webkit-details-marker {
-  display: none;
-}
-.friday-info-chevron {
-  color: var(--soft);
-  font-size: 18px;
-  line-height: 1;
-  transition: transform 160ms ease;
-}
-.friday-info-details[open] .friday-info-chevron {
-  transform: rotate(180deg);
 }
 .friday-info-body {
   display: grid;
@@ -1061,7 +1033,6 @@
   #profileTopBtn:hover,
   .tabs .btn-back,
   .profile-stamps-track > span,
-  .friday-info-chevron,
   #profileBox .profile-name-edit-icon,
   #profileBox #profileSettingsBtn,
   #profileBox .profile-name-action,

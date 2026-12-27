@@ -659,8 +659,12 @@ test.describe('Модуль заказов профиля', () => {
     await expect(info).not.toContainText('самовывоз');
     await expect(info).not.toContainText('Ежедневно 11:00–22:00');
 
-    await info.locator('.friday-info-details summary').click();
+    await expect(info.getByRole('heading', { name: 'О заведении' })).toBeVisible();
+    await expect(info.locator('details, summary')).toHaveCount(0);
     await expect(info.locator('.friday-info-body')).toBeVisible();
+    const phone = info.getByRole('link', {name:'Заказать по телефону +7 (911) 455-42-82'});
+    await expect(phone).toBeVisible();
+    await expect(phone).toHaveAttribute('href','tel:+79114554282');
 
     const vk = info.getByRole('link', { name: 'ВКонтакте' });
     const yandex = info.getByRole('link', { name: 'Яндекс Карты' });
@@ -729,21 +733,17 @@ test.describe('Модуль заказов профиля', () => {
   });
 
   for (const width of [320, 390]) {
-    test(`раздел о заведении Пятницы раскрывается без обрезания на ${width}px`, async ({ page }) => {
+    test(`раздел о заведении Пятницы всегда виден без обрезания на ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 740 });
       const venue = page.locator('#fridayInfo');
-      const details = venue.locator('details');
-      const summary = venue.locator('summary');
       const body = venue.locator('.friday-info-body');
-      await expect(details).not.toHaveAttribute('open', '');
-      await expect(body).toBeHidden();
-      await summary.focus();
-      await summary.press('Enter');
-      await expect(details).toHaveAttribute('open', '');
+      await expect(venue.getByRole('heading',{name:'О заведении'})).toBeVisible();
+      await expect(venue.locator('details, summary, .friday-info-chevron')).toHaveCount(0);
       await expect(body).toBeVisible();
+      await expect(venue.getByRole('link',{name:'Заказать по телефону +7 (911) 455-42-82'})).toHaveAttribute('href','tel:+79114554282');
       const geometry = await venue.evaluate(el => {
         const box = el.getBoundingClientRect();
-        const targets = [...el.querySelectorAll('summary, a')].map(e => e.getBoundingClientRect());
+        const targets = [...el.querySelectorAll('a')].map(e => e.getBoundingClientRect());
         const labels = [...el.querySelectorAll('.friday-info-link span')].map(e => e.getBoundingClientRect());
         return {
           fits: el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth,
@@ -755,8 +755,11 @@ test.describe('Модуль заказов профиля', () => {
       await expect(venue.getByRole('link', {name:'ВКонтакте'})).toHaveAttribute('href','https://vk.ru/fridaypizza39');
       await expect(venue.getByRole('link', {name:'Яндекс Карты'})).toHaveAttribute('href','https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/');
       await expect(venue.getByRole('link', {name:'Оставить отзыв на Яндекс Картах'})).toHaveAttribute('href','https://yandex.ru/maps/org/pyatnitsa/33658031357/reviews/?add-review=true');
-      await summary.click();
-      await expect(body).toBeHidden();
+      await venue.getByRole('heading',{name:'О заведении'}).click();
+      await expect(body).toBeVisible();
+      const phone = venue.getByRole('link',{name:'Заказать по телефону +7 (911) 455-42-82'});
+      await phone.focus();
+      await expect(phone).toBeFocused();
     });
   }
 
