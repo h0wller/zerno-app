@@ -530,10 +530,10 @@ paths:
     post:
       tags: [Auth]
       summary: Complete verified browser-bound OIDC continuation once
-      description: Same-origin browser consumes one verified proof, creates new guest or logs in exact linked guest, otherwise current ownership flow. No silent phone linking.
+      description: Same-origin browser consumes one verified proof, creates a new guest or signs in a previously verified linked account in its unchanged role; otherwise existing ownership flow. No silent phone linking.
       responses:
         '200':
-          description: Standard authenticated guest result or existing ownership fallback
+          description: Standard authenticated account result or existing ownership fallback
           content:
             application/json:
               schema:
@@ -541,6 +541,7 @@ paths:
                 required: [status]
                 properties:
                   status: { type: string, enum: [registered, signed-in, registration-required, existing-ownership-flow, unavailable] }
+                  canLink: { type: boolean, description: Optional one-time browser-bound offer to link after existing credential proof and explicit consent. }
                   loginPhone: { type: string, description: "Optional consented verified provider phone for pre-filling the existing code-login form; never an authentication proof" }
                   token: { type: string }
                   customer: { type: object }
@@ -706,10 +707,11 @@ paths:
                 phone: { type: string, minLength: 10 }
                 pin: { type: string, pattern: '^\d{4}$' }
                 otp: { type: string, description: Одноразовый код; SMS-сессии действительны только при SMS_AUTH_ENABLED=true }
+                rememberTelegram: { type: boolean, description: Явное согласие сохранить ранее проверенную OIDC-связь после успешного PIN или OTP в том же браузере. Само по себе не подтверждает личность. }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Возвращает token, customer и возможный needPin' }
+        '200': { description: 'Возвращает token, customer, возможный needPin и telegramLinked при попытке добровольной привязки' }
         '400':
           description: 'Некорректный PIN или PIN отсутствует'
           content:
@@ -2072,7 +2074,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Возвращает customer' }
+        '200': { description: 'Возвращает customer и возможный token для текущего браузера после отзыва OIDC-сессии' }
         '400':
           description: Некорректный PIN
           content:
@@ -2102,7 +2104,7 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
-        '200': { description: 'Возвращает customer' }
+        '200': { description: 'Возвращает customer и возможный token для текущего браузера после отзыва OIDC-сессии' }
         '400':
           description: Код не соответствует требованиям длины и формата
           content:
@@ -2120,7 +2122,7 @@ paths:
       summary: Отключить роль сотрудника
       security: [{ BearerAuth: [] }]
       responses:
-        '200': { description: Возвращает customer с ролью guest }
+        '200': { description: Возвращает customer с ролью guest и возможный token для текущего браузера после отзыва OIDC-сессии }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: Нельзя отключить последнего администратора }
         '500': { $ref: '#/components/responses/InternalServerError' }

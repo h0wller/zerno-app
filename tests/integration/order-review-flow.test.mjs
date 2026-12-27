@@ -9,6 +9,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { getOrderReminderState } from '../../public/app/core/order-reminder-policy.js';
+import { getDeliveryDays } from '../../server/domain/delivery-hours.js';
+import { getKaliningradDayStartIso } from '../../server/domain/order-delay.js';
 
 async function reservePort() {
   const server = net.createServer();
@@ -147,18 +149,7 @@ before(async () => {
   addOrder({ id: 'review-order-unlinked', no: 704, cid: 'review-unlinked' });
   addOrder({ id: 'review-order-disabled', no: 705, cid: 'review-disabled' });
   addOrder({ id: 'review-order-rollback', no: 706, cid: 'review-customer' });
-  const individualStageAt = new Date(Date.now() - 40 * 60_000).toISOString();
-  addOrder({
-    id: 'stage-delay-individual', no: 707, cid: 'review-customer', status: 'cook',
-    createdAt: new Date(Date.now() - 45 * 60_000).toISOString(),
-    statusChangedAt: individualStageAt,
-  });
-  const delayAllStageAt = new Date(Date.now() - 60 * 60_000).toISOString();
-  addOrder({
-    id: 'stage-delay-all', no: 708, cid: 'review-customer', status: 'way',
-    createdAt: new Date(Date.now() - 70 * 60_000).toISOString(),
-    statusChangedAt: delayAllStageAt,
-  });
+
 });
 
 after(async () => {
@@ -172,9 +163,22 @@ after(async () => {
   }
 });
 
+// Delay routes intentionally select today's active orders. The old setup
+// seeded orders 45/70 minutes ago, so shortly after Kaliningrad midnight
+// the row was yesterday's and the bulk route correctly left it unchanged.
+function addTodayStageOrder({id,no,status,createdAgeMin,stageAgeMin}) {
+  const now=Date.now();
+  const today=getDeliveryDays(new Date(now),1)[0].date;
+  const dayStart=Date.parse(getKaliningradDayStartIso(today));
+  const created=Math.max(dayStart,now-createdAgeMin*60_000);
+  const since=Math.max(created,now-stageAgeMin*60_000);
+  addOrder({id,no,cid:'review-customer',status,createdAt:new Date(created).toISOString(),statusChangedAt:new Date(since).toISOString()});
+}
+
 test('individual ETA delay preserves the active stage timestamp', async () => {
+  addTodayStageOrder({id:'stage-delay-individual',no:707,status:'cook',createdAgeMin:45,stageAgeMin:40});
   const before = db.prepare(
-    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+    'SELECT status, created, updated, status_changed_at, eta FROM orders WHERE id=?'
   ).get('stage-delay-individual');
   const response = await request('/orders/stage-delay-individual/delay', {
     method: 'POST', token: 'review-dispatcher-session', body: { min: 15 },
@@ -182,19 +186,21 @@ test('individual ETA delay preserves the active stage timestamp', async () => {
   assert.equal(response.status, 200, JSON.stringify(response.json));
 
   const after = db.prepare(
-    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+    'SELECT status, created, updated, status_changed_at, eta FROM orders WHERE id=?'
   ).get('stage-delay-individual');
   assert.equal(after.status, before.status);
   assert.equal(after.status_changed_at, before.status_changed_at);
   assert.notEqual(after.updated, before.updated);
-  const reminder = getOrderReminderState(after, Date.now());
-  assert.ok(reminder.elapsedMs >= 40 * 60_000);
+  assert.equal(after.eta,'+15 мин');
+  const reminder = getOrderReminderState(after, Date.parse(before.status_changed_at)+40*60_000);
+  assert.equal(reminder.elapsedMs,40*60_000);
   assert.equal(reminder.level, 'overdue');
 });
 
 test('delay-all preserves each active order stage timestamp', async () => {
+  addTodayStageOrder({id:'stage-delay-all',no:708,status:'way',createdAgeMin:70,stageAgeMin:60});
   const before = db.prepare(
-    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+    'SELECT status, created, updated, status_changed_at, eta FROM orders WHERE id=?'
   ).get('stage-delay-all');
   const response = await request('/orders/delay-all', {
     method: 'POST', token: 'review-dispatcher-session', body: { min: 30 },
@@ -203,13 +209,14 @@ test('delay-all preserves each active order stage timestamp', async () => {
   assert.ok(response.json.count >= 1);
 
   const after = db.prepare(
-    'SELECT status, created, updated, status_changed_at FROM orders WHERE id=?'
+    'SELECT status, created, updated, status_changed_at, eta FROM orders WHERE id=?'
   ).get('stage-delay-all');
   assert.equal(after.status, before.status);
   assert.equal(after.status_changed_at, before.status_changed_at);
   assert.notEqual(after.updated, before.updated);
-  const reminder = getOrderReminderState(after, Date.now());
-  assert.ok(reminder.elapsedMs >= 60 * 60_000);
+  assert.equal(after.eta,'+30 мин');
+  const reminder = getOrderReminderState(after, Date.parse(before.status_changed_at)+60*60_000);
+  assert.equal(reminder.elapsedMs,60*60_000);
   assert.equal(reminder.level, 'overdue');
 });
 

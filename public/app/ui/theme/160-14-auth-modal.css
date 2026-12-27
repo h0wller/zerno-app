@@ -569,17 +569,19 @@
 #authModal.oidc-first #loginForm > :not(#loginOidcConsentRow, #loginOidcBtn, #loginOidcStatus),
 #authModal.oidc-first .auth-head .msub { display: none; }
 #authModal.oidc-first #regOidcConsentRow,
-#authModal.oidc-first #loginOidcConsentRow {
+#authModal.oidc-first #loginOidcConsentRow,
+#authModal #loginRememberTelegramRow:not([hidden]) {
   display:flex; align-items:center; box-sizing:border-box; width:100%; min-height:44px;
   gap:9px; padding:8px; border:1px solid var(--line); border-radius:12px;
   background:var(--panel); color:var(--soft); font-size:12px; line-height:1.35; font-weight:500; cursor:pointer;
 }
-#authModal #regOidcConsent, #authModal #loginOidcConsent {
+#authModal #regOidcConsent, #authModal #loginOidcConsent, #authModal #loginRememberTelegram {
   width:20px; height:20px; flex:0 0 20px; margin:0; accent-color:var(--flame);
 }
 #authModal #regOidcConsentRow a, #authModal #loginOidcConsentRow a { color:var(--flame); text-decoration:underline; }
 #authModal.oidc-first #regOidcConsentRow:focus-within,
-#authModal.oidc-first #loginOidcConsentRow:focus-within { outline:2px solid var(--flame); outline-offset:2px; }
+#authModal.oidc-first #loginOidcConsentRow:focus-within,
+#authModal #loginRememberTelegramRow:focus-within { outline:2px solid var(--flame); outline-offset:2px; }
 #authModal #oidcOtherMethods { width: 100%; }
 
 #authModal.oidc-first #regNameRow { display: flex; }

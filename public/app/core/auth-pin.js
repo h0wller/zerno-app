@@ -70,7 +70,8 @@
             method: 'POST',
             body: { pin: pin }
           });
-          window.me = rSet.customer;
+          if (rSet.token) window.setUser(rSet.token,rSet.customer);
+          else window.me = rSet.customer;
           if (typeof window.renderProfile === 'function') window.renderProfile();
           closeSetPin();
           toast('PIN сохранён', '🔐');

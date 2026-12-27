@@ -156,10 +156,11 @@ test('feature-off internal guest lifecycle: exact verified OIDC proof, new QR ac
   assert.deepEqual(snapshot(),beforeLegacy);
   fixture.accounts.set(SUBJECT,FICTIONAL_PHONE);
   // A verified guest may become staff through existing role workflow; OIDC
-  // is never a staff authentication mechanism.
+  // cannot reuse the prior guest binding to open staff access.
   db.prepare("UPDATE customers SET role='cashier' WHERE id=?").run(id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(id).n,0);
   const beforeStaff = snapshot();
-  assert.deepEqual(await fixture.runAttempt(lifecycle(true)),{status:'existing-ownership-flow'});
+  assert.deepEqual(await fixture.runAttempt(lifecycle(true)),{status:'existing-ownership-flow',loginPhone:FICTIONAL_PHONE});
   assert.deepEqual(snapshot(),beforeStaff);
   db.prepare("UPDATE customers SET role='guest' WHERE id=?").run(id);
   // Transaction failure injection only on this disposable DB: no new account,

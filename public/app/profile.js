@@ -297,7 +297,7 @@ var stampIcon = i => i === 9 ? '☕' : BEAN;
             $("#avInit").textContent = (me.name[0] || "Г").toUpperCase();
             $("#profileTopBtn").textContent = (me.name[0] || "Г").toUpperCase();
             if (!nameEditing) $("#nameInput").value = me.name || "";
-            $("#phoneLbl").textContent = me.phone + " · вход по номеру";
+            $("#phoneLbl").textContent = me.phone;
             // Кнопки админа (чаты, дашборд, промокоды) показывает views.js по режиму, а не по роли.
             const r = me.role || "guest";
             $("#roleLbl").textContent =

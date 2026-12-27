@@ -445,27 +445,31 @@
             var otpVal = (document.getElementById('logOtp') || {}).value.trim();
             var rOtp = await api('/auth/login', {
               method: 'POST',
-              body: { phone: phone, otp: otpVal }
+              body: { phone: phone, otp: otpVal, ...(window.telegramLinkConsent?.() === true ? {rememberTelegram:true} : {}) }
             });
             markAuthResetOnIdle();
             window.setUser(rOtp.token, rOtp.customer);
             closeAuth();
             if (typeof renderAll === 'function') renderAll();
             if (typeof window.openPanel === 'function') window.openPanel();
-            toast('С возвращением, ' + rOtp.customer.name + '! Ваш профиль открыт.', '🔗');
+            if (rOtp.telegramLinked === true) toast('Профиль открыт. В следующий раз можно войти через Telegram.', '✅');
+            else if (rOtp.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Попробуйте снова.', '🔑');
+            else toast('С возвращением, ' + rOtp.customer.name + '! Ваш профиль открыт.', '🔗');
             if (rOtp.needPin) toast('PIN не задан. Задайте PIN в профиле — кнопка 🔐', '🔐');
           } else {
             var pinVal = (document.getElementById('logPin') || {}).value.trim();
             var rPin = await api('/auth/login', {
               method: 'POST',
-              body: { phone: phone, pin: pinVal }
+              body: { phone: phone, pin: pinVal, ...(window.telegramLinkConsent?.() === true ? {rememberTelegram:true} : {}) }
             });
             markAuthResetOnIdle();
             window.setUser(rPin.token, rPin.customer);
             closeAuth();
             if (typeof renderAll === 'function') renderAll();
             if (typeof window.openPanel === 'function') window.openPanel();
-            toast('С возвращением, ' + rPin.customer.name + '! Ваш профиль открыт.', '🔗');
+            if (rPin.telegramLinked === true) toast('Профиль открыт. В следующий раз можно войти через Telegram.', '✅');
+            else if (rPin.telegramLinked === false) toast('Профиль открыт, но Telegram не подключён. Попробуйте снова.', '🔑');
+            else toast('С возвращением, ' + rPin.customer.name + '! Ваш профиль открыт.', '🔗');
           }
         } catch (e) {
           if (e.code === 409) {

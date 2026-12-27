@@ -82,7 +82,7 @@ async function setupFixture(t, redirect) {
   return {configuration: config, issuer, accounts};
 }
 
-test('normal browser-bound guest registration and repeat sign-in, local fixture only', {timeout: 90_000}, async t => {
+test('normal browser-bound guest registration and repeat sign-in, local fixture only', {timeout: 240_000}, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'zerno-browser-oidc-'));
   process.env.DB_PATH = path.join(directory,'fixture.db');
   process.env.TELEGRAM_BOT_TOKEN = '';
@@ -116,7 +116,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   const browser=await chromium.launch(executablePath?{executablePath,args:['--no-sandbox']}:{});
   t.after(()=>browser.close());
   const snapshot=()=>['customers','telegram_oidc_identities','tokens','bonus_grants','promos'].map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
-  async function normalFlow({intent,subject=SUBJECT,brand='coffee',cancel=false,expectFallback=false,name='Тестовый гость'}) {
+  async function normalFlow({intent,subject=SUBJECT,brand='coffee',cancel=false,expectFallback=false,name='Тестовый гость', legacyLogin, beforeLegacyLogin}) {
     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},serviceWorkers:'block'});
     try {
       await context.route('**/*',route=>[origin,fixture.issuer.origin].includes(new URL(route.request().url()).origin)?route.continue():route.abort());
@@ -140,6 +140,14 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       if(expectFallback) return {status:'fallback'};
       await page.reload();
       const completion=await page.evaluate(async()=>await (await fetch('/api/auth/telegram-oidc/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json());
+      if (legacyLogin) {
+        if(beforeLegacyLogin) beforeLegacyLogin();
+        const login = await page.evaluate(async body => {
+          const response = await fetch('/api/auth/login', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+          return {status: response.status, body: await response.json()};
+        }, legacyLogin);
+        return {completion, login};
+      }
       return completion;
     } finally {await context.close();}
   }
@@ -159,11 +167,97 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   assert.equal(cancelled.status,'cancelled'); assert.deepEqual(snapshot(),before);
   const conflict=await normalFlow({intent:'register',subject:'fixture-other'});
   assert.equal(conflict.status,'existing-ownership-flow'); assert.deepEqual(snapshot(),before);
+  // Existing real route credentials, not synthetic session injection. A phone
+  // match alone never issues a session. The user may link only after normal proof.
+  const {createCustomer} = await import('../../server/domain/customers.js');
+  const {hashPin} = await import('../../server/utils/security.js');
+  const {authUser} = await import('../../server/middleware/auth.js');
+  const {otpStore} = await import('../../server/utils/otp.js');
+  const {fmtPhone} = await import('../../server/utils/phone.js');
+  for (const [index, role] of ['guest','cashier','dispatch','admin'].entries()) {
+    const phone = '+7000000010'+index;
+    const subject = 'fixture-existing-'+role;
+    fixture.accounts.set(subject,phone);
+    const old = createCustomer('Существующий профиль',phone,'');
+    const id = old.customer.id;
+    db.prepare('UPDATE customers SET role=?,verified=1,pin=? WHERE id=?').run(role,hashPin('1357'),id);
+    const before = snapshot();
+    const initial = await normalFlow({intent:'login',subject});
+    assert.equal(initial.status,'existing-ownership-flow',role);
+    assert.equal(initial.canLink,true,role);
+    assert.deepEqual(snapshot(),before,role+' phone alone did not authorize or link');
+    const wrong = await normalFlow({intent:'login',subject,legacyLogin:{phone,pin:'2468',rememberTelegram:true}});
+    assert.equal(wrong.login.status,403,role);
+    assert.deepEqual(snapshot(),before,role+' incorrect PIN did not authorize or link');
+    const ordinary = await normalFlow({intent:'login',subject,legacyLogin:{phone,pin:'1357'}});
+    assert.equal(ordinary.login.status,200,role);
+    assert.equal(ordinary.login.body.telegramLinked,undefined,role);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(id).n,0);
+    if(role==='admin') {
+      const changed = await normalFlow({intent:'login',subject,legacyLogin:{phone,pin:'1357',rememberTelegram:true},beforeLegacyLogin:()=>{
+        db.prepare("UPDATE customers SET role='guest' WHERE id=?").run(id);
+        db.prepare("UPDATE customers SET role='admin' WHERE id=?").run(id);
+      }});
+      assert.equal(changed.login.status,200);
+      assert.equal(changed.login.body.telegramLinked,false);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(id).n,0);
+    }
+    const useOtp = index%2===1;
+    if(useOtp) assert.equal(otpStore.trySetMany([[fmtPhone(phone),{code:'8642',via:'telegram',expires:Date.now()+60_000}]]),true);
+    const linked = await normalFlow({intent:'login',subject,legacyLogin:{phone,...(useOtp?{otp:'8642'}:{pin:'1357'}),rememberTelegram:true}});
+    if(useOtp) assert.equal(otpStore.get(fmtPhone(phone)),undefined);
+    assert.equal(linked.login.status,200,role);
+    assert.equal(linked.login.body.telegramLinked,true,role);
+    assert.equal(linked.login.body.customer.id,id,role);
+    assert.equal(linked.login.body.customer.role,role);
+    const repeat = await normalFlow({intent:'login',subject,brand:'delivery'});
+    assert.equal(repeat.status,'signed-in',role);
+    assert.equal(repeat.customer.id,id,role);
+    assert.equal(repeat.customer.role,role);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM customers WHERE phone10=?').get(phone.slice(2)).n,1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bonus_grants WHERE cid=?').get(id).n,0);
+    const conflictingSubject = subject+'-other';
+    fixture.accounts.set(conflictingSubject,phone);
+    const conflict = await normalFlow({intent:'login',subject:conflictingSubject});
+    assert.equal(conflict.status,'existing-ownership-flow');
+    assert.equal(conflict.canLink,undefined);
+    assert.equal(conflict.token,undefined);
+    // Role change revokes OIDC sessions before they could inherit new rights.
+    const request = token => ({header:()=>`Bearer ${token}`});
+    assert.equal(authUser(request(repeat.token)).role,role);
+    const actionContext=await browser.newContext({ignoreHTTPSErrors:true});
+    const bearer={Authorization:'Bearer '+repeat.token};
+    const me=await actionContext.request.get(origin+'/api/me',{headers:bearer});
+    assert.equal(me.status(),200);
+    assert.equal((await me.json()).customer.role,role);
+    const staff=await actionContext.request.get(origin+'/api/staff/pending',{headers:bearer});
+    assert.equal(staff.status(),role==='guest'?403:200);
+    const admin=await actionContext.request.get(origin+'/api/admin/bonuses',{headers:bearer});
+    assert.equal(admin.status(),role==='admin'?200:403);
+    console.log('verified role guards',role,'profile',me.status(),'staff',staff.status(),'admin',admin.status());
+
+    let replacement;
+    try {
+      const changed=await actionContext.request.post(origin+'/api/auth/set-pin',{headers:{Authorization:'Bearer '+repeat.token},data:{pin:'9753'}});
+      assert.equal(changed.status(),200);
+      replacement=(await changed.json()).token;
+      assert.ok(replacement);
+      assert.equal(authUser(request(repeat.token)),null);
+      assert.equal(authUser(request(replacement)).role,role);
+      assert.equal(db.prepare('SELECT login_scope FROM tokens WHERE token=?').get(replacement).login_scope,'oidc:action:'+role);
+    } finally {await actionContext.close();}
+    db.prepare('UPDATE customers SET role=? WHERE id=?').run(role==='admin'?'guest':'admin',id);
+    assert.equal(authUser(request(replacement)),null);
+    assert.equal(authUser(request(repeat.token)),null);
+    assert.equal(authUser(request(linked.login.body.token)).id,id);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(id).n,0);
+
+  }
   // Additional UI path uses the actual built app and actual local provider.
   // Interception is fixture transport only; never contact the official origin.
   serveUi=true;
-  async function uiFlow({brand,width,subject,intent='register',cancel=false,off=false,registrationRequired=false,ownershipConflict=false}) {
-  const ui = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width,height:844},serviceWorkers:'block'});
+  async function uiFlow({brand,width,height=844,subject,intent='register',cancel=false,off=false,registrationRequired=false,ownershipConflict=false,linkViaUi=false,expectedRole='guest',expectedName='Тестовый гость'}) {
+  const ui = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width,height},serviceWorkers:'block'});
   try {
     let nextLocal;
     await ui.addInitScript(()=>{localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');});
@@ -186,7 +280,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     page.on('response', r=>{const pathname=new URL(r.url()).pathname;if(pathname.startsWith('/api/auth/telegram-oidc/')) console.log('fixture HTTP',pathname,r.status());});
     page.on('pageerror',()=>console.log('fixture page error'));
     const output=process.env.ZERNO_FIXTURE_SHOTS;
-    const tag=brand+'-'+width+'-'+intent+(cancel?'-cancel':'')+(off?'-off':'')+(registrationRequired?'-new':'')+(ownershipConflict?'-existing':'');
+    const tag=brand+'-'+width+(height===844?'':'x'+height)+'-'+intent+(cancel?'-cancel':'')+(off?'-off':'')+(registrationRequired?'-new':'')+(ownershipConflict?'-existing':'')+(linkViaUi?'-link':'')+'-'+expectedRole;
     await page.goto(origin+'/?brand='+brand+'&ref=qr');
     await page.locator('#authModal.show').waitFor();
     if(off) {await page.locator('#regTgBtn').waitFor();assert.equal(await page.locator('#regOidcBtn').isVisible(),false);assert.equal(await page.locator('#regPhone').isVisible(),true);return;}
@@ -257,7 +351,7 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
     if(output) await page.screenshot({path:path.join(output,tag+'-02-local-provider-consent.png')});
     if(cancel){await page.getByRole('link',{name:'[ Cancel ]'}).click();await page.locator('#authModal.show').waitFor();assert.equal(await page.evaluate(()=>!!window.USER_TOKEN),false);return;}
     await page.getByRole('button',{name:'Continue'}).click();
-    if(registrationRequired || ownershipConflict) {
+    if(registrationRequired || ownershipConflict || linkViaUi) {
       await page.locator('#authModal.show').waitFor();
       if(registrationRequired) {
         await page.locator('#regOidcBtn').waitFor({state:'visible'});
@@ -272,10 +366,36 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
       }
       assert.equal(await page.evaluate(()=>!!window.USER_TOKEN),false);
       if(output) await page.screenshot({path:path.join(output,tag+'-03-return-choice.png')});
+      if (!linkViaUi) return;
+      const remember=page.locator('#loginRememberTelegram');
+      await remember.waitFor({state:'visible'});
+      assert.equal(await remember.isChecked(),false);
+      assert.equal(await page.locator('#loginRememberTelegramHint').isVisible(),true);
+      assert.equal(await page.locator('#toasts .toast').count(),0);
+      const rememberRow=page.locator('#loginRememberTelegramRow');
+      assert.ok((await rememberRow.boundingBox()).height>=44);
+      await remember.focus();
+      await rememberRow.scrollIntoViewIfNeeded();
+      const box=await rememberRow.boundingBox();
+      assert.ok(box.x>=0 && box.x+box.width<=width+1);
+      if(output) await page.screenshot({path:path.join(output,tag+'-03-link-offer.png')});
+      assert.notEqual(await rememberRow.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
+      await rememberRow.click();
+      assert.equal(await remember.isChecked(),true);
+      await page.locator('#logPin').fill('1357');
+      await page.locator('#logBtn').click();
+      await page.waitForFunction(role=>!!window.USER_TOKEN && window.me?.role===role,expectedRole);
+      assert.equal(await page.locator('#authModal').evaluate(el=>el.classList.contains('show')),false);
+      if(output) {
+        await page.locator('#toasts .toast').first().waitFor({state:'hidden',timeout:8000}).catch(()=>{});
+        await page.screenshot({path:path.join(output,tag+'-04-linked-profile.png')});
+      }
       return;
     }
     try {await page.locator('#profileBox').waitFor({state:'visible',timeout:8000});} catch(e) {console.log('fixture post-return state',await page.evaluate(()=>({path:location.pathname,queryKeys:[...new URL(location.href).searchParams.keys()],boot:document.documentElement.getAttribute('data-staff-boot-started'),signedIn:!!window.USER_TOKEN,profile:!!window.me,auth:document.getElementById('authModal')?.classList.contains('show')})));if(output)await page.screenshot({path:path.join(output,tag+'-debug.png')});throw e;}
-    assert.equal(await page.locator('#nameInput').inputValue(),'Тестовый гость');
+    assert.equal(await page.locator('#nameInput').inputValue(),expectedName);
+    assert.equal(await page.evaluate(()=>window.me?.role),expectedRole);
+    assert.doesNotMatch(await page.locator('#phoneLbl').textContent(),/вход по номеру/);
     assert.ok(await page.locator('#nameEditBtn').isVisible());
     assert.equal(await page.evaluate(()=>Number(window.me?.verified)),1);
     if(output) {
@@ -294,6 +414,41 @@ test('normal browser-bound guest registration and repeat sign-in, local fixture 
   const beforeNewLogin=snapshot();fixture.accounts.set('fixture-ui-new-login','+70000000008');
   await uiFlow({brand:'delivery',width:320,subject:'fixture-ui-new-login',intent:'login',registrationRequired:true});assert.deepEqual(snapshot(),beforeNewLogin);
   await uiFlow({brand:'coffee',width:390,subject:'fixture-other',intent:'login',ownershipConflict:true});assert.deepEqual(snapshot(),beforeNewLogin);
+  // Actual application UI and real server PIN route; all four roles link
+  // voluntarily and then open on a fresh browser without a second PIN.
+  for (const [index,role] of ['guest','cashier','dispatch','admin'].entries()) {
+    const phone = '+7000000020'+index;
+    const subject = 'fixture-ui-legacy-'+role;
+    fixture.accounts.set(subject,phone);
+    const account = createCustomer('Существующий профиль',phone,'');
+    const id = account.customer.id;
+    db.prepare('UPDATE customers SET role=?,verified=1,pin=? WHERE id=?').run(role,hashPin('1357'),id);
+    const brand=index%2===0?'coffee':'delivery';
+    const width=index%2===0?320:390;
+    await uiFlow({brand,width,subject,intent:'login',linkViaUi:true,expectedRole:role});
+    assert.equal(db.prepare('SELECT role_at_link FROM telegram_oidc_identities WHERE customer_id=?').get(id)?.role_at_link,role);
+    await uiFlow({brand:brand==='coffee'?'delivery':'coffee',width:width===320?390:320,subject,intent:'login',expectedRole:role,expectedName:'Существующий профиль'});
+    await uiFlow({brand,width:667,height:375,subject,intent:'login',expectedRole:role,expectedName:'Существующий профиль'});
+    // Reset of a pre-existing PIN revokes the OIDC association, not the profile or its role.
+    db.prepare('UPDATE customers SET pin=? WHERE id=?').run(hashPin('9753'),id);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_oidc_identities WHERE customer_id=?').get(id).n,0);
+    serveUi=false;
+    const revoked = await normalFlow({intent:'login',subject});
+    serveUi=true;
+    assert.equal(revoked.status,'existing-ownership-flow');
+    assert.equal(revoked.token,undefined);
+    assert.equal(db.prepare('SELECT role FROM customers WHERE id=?').get(id).role,role);
+  }
+  for (const [index,brand] of ['coffee','delivery'].entries()) {
+    const phone = '+7000000030'+index;
+    const subject = 'fixture-landscape-link-'+brand;
+    fixture.accounts.set(subject,phone);
+    const account = createCustomer('Существующий профиль',phone,'');
+    const role=index===0?'guest':'admin';
+    db.prepare('UPDATE customers SET role=?,verified=1,pin=? WHERE id=?').run(role,hashPin('1357'),account.customer.id);
+    await uiFlow({brand,width:667,height:375,subject,intent:'login',linkViaUi:true,expectedRole:role});
+    assert.equal(db.prepare('SELECT role_at_link FROM telegram_oidc_identities WHERE customer_id=?').get(account.customer.id)?.role_at_link,role);
+  }
   enabled=false;await uiFlow({brand:'coffee',width:320,off:true});
 
 });

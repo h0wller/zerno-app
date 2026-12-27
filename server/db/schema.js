@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS fcm(
   if (!tokenCols.includes('expires_at')) {
     db.exec('ALTER TABLE tokens ADD COLUMN expires_at INTEGER');
   }
+  if (!tokenCols.includes('login_scope')) db.exec('ALTER TABLE tokens ADD COLUMN login_scope TEXT');
   const legacyTokens = db.prepare(
     'SELECT token, ts FROM tokens WHERE expires_at IS NULL'
   ).all();
@@ -208,10 +209,42 @@ CREATE TABLE IF NOT EXISTS fcm(
   if (tcols.length && !tcols.includes('welcome')) db.exec('ALTER TABLE customers ADD COLUMN welcome INTEGER DEFAULT 0');
   if (tcols.length && !tcols.includes('actcode')) db.exec('ALTER TABLE customers ADD COLUMN actcode TEXT');
 
+  if (!tcols.includes('oidc_auth_revision')) db.exec('ALTER TABLE customers ADD COLUMN oidc_auth_revision INTEGER NOT NULL DEFAULT 0');
+
+  // Legacy OIDC rows were issued only for guests. Never silently extend them
+  // to a staff role. New links record the role proven by the existing login.
+  const oidcCols = db.prepare('PRAGMA table_info(telegram_oidc_identities)').all().map(c => c.name);
+  if (!oidcCols.includes('role_at_link')) db.exec("ALTER TABLE telegram_oidc_identities ADD COLUMN role_at_link TEXT NOT NULL DEFAULT 'guest'");
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_oidc_revoke_on_identity_change
+    AFTER UPDATE OF role, phone, verified, tg, pin ON customers
+    WHEN OLD.role IS NOT NEW.role OR OLD.phone IS NOT NEW.phone OR
+      (OLD.verified=1 AND NEW.verified IS NOT 1) OR
+      (COALESCE(OLD.tg,'')<>'' AND OLD.tg IS NOT NEW.tg) OR
+      (COALESCE(OLD.pin,'')<>'' AND OLD.pin IS NOT NEW.pin)
+    BEGIN
+      UPDATE customers SET oidc_auth_revision=oidc_auth_revision+1 WHERE id=OLD.id;
+      DELETE FROM tokens WHERE kind='user' AND ref=OLD.id AND
+        (login_scope LIKE 'oidc:%' OR (login_scope IS NULL AND EXISTS
+          (SELECT 1 FROM telegram_oidc_identities WHERE customer_id=OLD.id)));
+      DELETE FROM telegram_oidc_identities WHERE customer_id=OLD.id;
+    END;`);
+
   if (!db.prepare("SELECT 1 FROM meta WHERE key='verified_migrated'").get()) {
     db.exec('UPDATE customers SET verified=1');
     db.prepare("INSERT INTO meta(key,value) VALUES('verified_migrated','1')").run();
   }
+
+  // Previous releases could retain a guest OIDC link after role promotion.
+  // Its old tokens lack provenance. Remove only stale associations and their
+  // unclassified/scoped sessions; unrelated and known normal sessions survive.
+  db.transaction(() => {
+    const stale = db.prepare(`SELECT i.customer_id FROM telegram_oidc_identities i
+      LEFT JOIN customers c ON c.id=i.customer_id
+      WHERE c.id IS NULL OR c.role IS NOT i.role_at_link OR c.verified IS NOT 1`).all();
+    const revoke = db.prepare("DELETE FROM tokens WHERE kind='user' AND ref=? AND (login_scope IS NULL OR login_scope LIKE 'oidc:%')");
+    const remove = db.prepare('DELETE FROM telegram_oidc_identities WHERE customer_id=?');
+    for (const {customer_id} of stale) { revoke.run(customer_id); remove.run(customer_id); }
+  }).immediate();
 
   /* ── доставка: колонки и таблицы ── */
   const menuCols = db.prepare('PRAGMA table_info(menu)').all().map(c => c.name);

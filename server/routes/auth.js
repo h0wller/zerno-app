@@ -5,7 +5,7 @@ import { db } from '../db/connection.js';
 import { cust, addHist, logEv, issueToken } from '../domain/helpers.js';
 import { createCustomer, verifyPendingGuestOwnership } from '../domain/customers.js';
 import { linkTelegram } from '../domain/telegram-link.js';
-import { createTelegramOidcRouter } from './telegram-oidc.js';
+import { createTelegramOidcRouter, bindTelegramAfterExistingLogin } from './telegram-oidc.js';
 import { grantWelcome, redeem } from '../domain/loyalty.js';
 import { fmtPhone, ph10 } from '../utils/phone.js';
 import { hashPin, safeEqual } from '../utils/security.js';
@@ -44,6 +44,23 @@ function createCustomerWithSource(res, name, phone, pin, source) {
     db.prepare('UPDATE customers SET src=? WHERE id=?').run(QR_SOURCE, result.customer.id);
   }
   return result;
+}
+
+// Keep only the already authenticated request that deliberately changed
+// credentials or used the existing staff-access code usable after revocation.
+function replacementAfterSecurityChange(req) {
+  const token = getBearerToken(req);
+  if (!token || db.prepare('SELECT 1 FROM tokens WHERE token=?').get(token)) return {};
+  const current = db.prepare('SELECT role,verified FROM customers WHERE id=?').get(req.user.id);
+  // Deliberate security changes do not transform an OIDC-proved session into
+  // an unscoped PIN/OTP session. The replacement is confined to this role and
+  // also revoked on the next change, even though its old link was removed.
+  return current && Number(current.verified) === 1 && ['guest','cashier','dispatch','admin'].includes(current.role)
+    ? {token:issueToken(req.user.id,current.role,true)} : {};
+}
+function telegramLinkResult(req, res, customerId) {
+  const linked = bindTelegramAfterExistingLogin(req,res,customerId);
+  return req.body?.rememberTelegram === true ? {telegramLinked:linked} : {};
 }
 
 function respondWithCustomer(res, customerId) {
@@ -435,6 +452,7 @@ authRouter.post('/api/auth/login', validate(LoginSchema), (req, res) => {
       token: issueToken(c.id),
       customer: cust(verifiedCustomer),
       needPin: !verifiedCustomer.pin,
+      ...telegramLinkResult(req,res,verifiedCustomer.id),
     });
   }
 
@@ -453,7 +471,7 @@ authRouter.post('/api/auth/login', validate(LoginSchema), (req, res) => {
 
   clearLock(req, 'login', p);
   addHist(c.id, 'Вход по PIN', 'Приложение');
-  res.json({ token: issueToken(c.id), customer: cust(c) });
+  res.json({ token: issueToken(c.id), customer: cust(c), ...telegramLinkResult(req,res,c.id) });
 });
 
 authRouter.post('/api/auth/setup-pin', userGuard, validate(SetupPinSchema), (req, res) => {
@@ -470,7 +488,7 @@ authRouter.post('/api/auth/set-pin', userGuard, (req, res) => {
   if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'PIN — ровно 4 цифры' });
   db.prepare('UPDATE customers SET pin=? WHERE id=?').run(hashPin(pin), req.user.id);
   addHist(req.user.id, 'Задан новый PIN', 'Приложение');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)) });
+  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req) });
 });
 
 authRouter.post('/api/auth/request-otp', async (req, res) => {
@@ -531,7 +549,7 @@ authRouter.post('/api/auth/activate', userGuard, validate(ActivateCodeSchema), (
   db.prepare('UPDATE customers SET role=? WHERE id=?').run(role, req.user.id);
   addHist(req.user.id, role === 'admin' ? '🔓 Выдан доступ администратора' : '🧾 Выдан доступ кассира', 'Система');
   logEv(req.user.name, role === 'admin' ? 'активирован админ' : 'активирован кассир');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)) });
+  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req) });
 });
 
 authRouter.post('/api/staff/activate-guest', pendingGuard, (req, res) => {
@@ -591,7 +609,7 @@ authRouter.post('/api/auth/deactivate', userGuard, (req, res) => {
   }
   db.prepare("UPDATE customers SET role='guest' WHERE id=?").run(req.user.id);
   addHist(req.user.id, 'Права сотрудника отключены', 'Система');
-  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)) });
+  res.json({ customer: cust(db.prepare('SELECT * FROM customers WHERE id=?').get(req.user.id)), ...replacementAfterSecurityChange(req) });
 });
 
 authRouter.post('/api/exit', userGuard, (req, res) => {
