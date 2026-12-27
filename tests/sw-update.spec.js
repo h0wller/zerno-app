@@ -88,13 +88,20 @@ test('describes the exact waiting worker and drops delayed notes after replaceme
   const description = page.locator('#swUpdateDialogDescription');
   await expect(dialog).toBeVisible();
   await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v715', 'Улучшили профиль'));
-  await expect(description).toHaveText('Что нового Улучшили профиль');
+  await expect(description).toHaveText('Что новогоУлучшили профиль');
   const title = description.locator('strong');
   await expect(title).toHaveText('Что нового');
   await expect(title).toHaveCSS('font-weight', '700');
+  await expect(description.getByRole('listitem')).toHaveText(['Улучшили профиль']);
   // The obsolete worker's deferred response must not restore its text.
   await expect.poll(() => page.evaluate(() => window.__obsoleteReplySent)).toBe(true);
-  await expect(description).toHaveText('Что нового Улучшили профиль');
+  await expect(description).toHaveText('Что новогоУлучшили профиль');
+  await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v717', 'Вход проще. Теперь быстрее | Удобнее профиль | <b>Текст</b>'));
+  await expect(description.getByRole('listitem')).toHaveText(['Вход проще. Теперь быстрее', 'Удобнее профиль', '<b>Текст</b>']);
+  await expect(description.locator('b')).toHaveCount(0);
+  await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v718', 'А | Б | В | Г'));
+  await expect(description).toContainText('Мы подготовили новую версию приложения');
+  await expect(description.getByRole('listitem')).toHaveCount(0);
   // An old worker (rollback) has no protocol; clear immediately, still actionable.
   await page.evaluate(() => window.__replaceWaitingWorker('zerno-static-v713', null));
   await expect(description).toContainText('Мы подготовили новую версию приложения');
@@ -107,11 +114,14 @@ test('describes the exact waiting worker and drops delayed notes after replaceme
 });
 
 test('an update waits for explicit choice and stays visible until dismissed', async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
   await installWaitingServiceWorker(page);
 
   for (const brand of ['coffee', 'delivery']) {
     for (const viewport of [
+      { width: 320, height: 568 },
       { width: 390, height: 844 },
+      { width: 667, height: 375 },
       { width: 844, height: 390 },
     ]) {
       await page.setViewportSize(viewport);
@@ -132,7 +142,17 @@ test('an update waits for explicit choice and stays visible until dismissed', as
           return { width: rect.width, height: rect.height };
         }))
       );
-      expect(buttonSizes.every((size) => size.width > 0 && size.height >= 44)).toBe(true);
+      expect(buttonSizes.every((size) => size.width >= 44 && size.height >= 44)).toBe(true);
+      const layout = await dialog.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const buttons = [...element.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+        return {
+          fits: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth,
+          oneRow: Math.abs(buttons[0].top - buttons[1].top) < 1,
+          noOverlap: buttons[0].right <= buttons[1].left,
+        };
+      });
+      expect(layout).toEqual({ fits: true, oneRow: true, noOverlap: true });
 
 
       const focusOffset = await update.evaluate((button) => getComputedStyle(button).outlineOffset);

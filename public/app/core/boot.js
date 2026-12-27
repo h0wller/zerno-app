@@ -267,10 +267,18 @@ function registerSW() {
         finish();
         if (worker !== waitingWorker || dialog !== updateDialog || updateApproved) return;
         if (data?.type !== 'UPDATE_DETAILS' || !/^zerno-static-v\d+$/.test(data.version) ||
-            typeof data.note !== 'string' || !data.note.trim() || data.note.length > 96) return;
+            typeof data.note !== 'string' || !data.note.trim() || data.note.length > 96 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(data.note)) return;
+        const notes = data.note.split(' | ').map(note => note.trim());
+        if (notes.length > 3 || notes.some(note => !note || note.includes('|'))) return;
         const title = document.createElement('strong');
         title.textContent = 'Что нового';
-        description.replaceChildren(title, ' ' + data.note.trim());
+        const list = document.createElement('ul');
+        for (const note of notes) {
+          const item = document.createElement('li');
+          item.textContent = note;
+          list.append(item);
+        }
+        description.replaceChildren(title, list);
         description.classList.add('is-release-note');
       };
       try { worker.postMessage({ type: 'GET_UPDATE_DETAILS' }, [channel.port2]); }
@@ -345,7 +353,7 @@ function registerSW() {
             position: fixed;
             inset: 0;
             margin: auto;
-            width: min(440px, calc(100vw - 24px));
+            width: min(400px, calc(100vw - 24px));
             max-width: none;
             max-height: calc(100dvh - 28px);
             padding: 0;
@@ -361,73 +369,65 @@ function registerSW() {
           .sw-update-dialog-card {
             box-sizing: border-box;
             display: grid;
-            gap: 13px;
+            gap: 10px;
             width: 100%;
-            padding: clamp(20px, 5vw, 28px);
+            max-height: calc(100dvh - 28px);
+            overflow: auto;
+            padding: clamp(16px, 4vw, 20px);
             border: var(--modal-border, 1px solid rgba(62, 143, 208, .25));
             border-radius: var(--modal-radius, 22px);
             background: var(--modal-bg, #fff);
             box-shadow: var(--modal-shadow, 0 25px 60px rgba(18, 58, 107, .2));
           }
-          .sw-update-dialog-icon {
-            display: grid;
-            place-items: center;
-            width: 48px;
-            height: 48px;
-            border-radius: 15px;
-            background: color-mix(in srgb, var(--flame, #C8402A) 12%, transparent);
-            color: var(--flame, #C8402A);
-            font-size: 27px;
-            line-height: 1;
-          }
           .sw-update-dialog h2 {
             margin: 0;
             color: var(--modal-title-color, var(--ink, #101418));
             font: var(--modal-title-font, 400 24px Prata, "Golos Text", serif);
-            line-height: 1.2;
+            font-size: clamp(18px, 5.2vw, 22px);
+            line-height: 1.25;
           }
-          .sw-update-dialog p {
+          .sw-update-dialog #swUpdateDialogDescription {
             margin: 0;
             color: var(--soft, #687783);
             font-size: 14px;
-            line-height: 1.55;
+            line-height: 1.45;
             overflow-wrap: anywhere;
           }
-          .sw-update-dialog p.is-release-note {
+          .sw-update-dialog #swUpdateDialogDescription.is-release-note {
             color: var(--ink, #101418);
             line-height: 1.45;
           }
-          .sw-update-dialog p.is-release-note strong {
+          .sw-update-dialog #swUpdateDialogDescription.is-release-note strong {
             display: block;
-            margin-bottom: 4px;
+            margin-bottom: 3px;
             font-size: 15px;
             font-weight: 700;
             line-height: 1.25;
           }
+          .sw-update-dialog #swUpdateDialogDescription ul {
+            margin: 0;
+            padding-inline-start: 18px;
+            list-style: disc;
+          }
+          .sw-update-dialog #swUpdateDialogDescription li + li {
+            margin-top: 3px;
+          }
           .sw-update-dialog-actions {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: flex-end;
-            gap: 9px;
-            margin-top: 4px;
+            display: grid;
+            grid-template-columns: minmax(72px, auto) minmax(0, 1fr);
+            gap: 8px;
+            margin-top: 2px;
           }
           .sw-update-dialog-actions button {
             min-width: 0;
             min-height: 44px;
-            flex: 1 1 auto;
+            width: 100%;
+            padding: 8px 10px;
             white-space: normal;
           }
           .sw-update-dialog-actions button:focus-visible {
             outline: 2px solid var(--staff-focus-ring, var(--ink, #101418));
             outline-offset: 0;
-          }
-          @media (max-width: 420px) {
-            .sw-update-dialog-actions {
-              flex-direction: column-reverse;
-            }
-            .sw-update-dialog-actions button {
-              width: 100%;
-            }
           }
         `;
         document.head.appendChild(style);
@@ -439,9 +439,8 @@ function registerSW() {
       dialog.setAttribute('aria-describedby', 'swUpdateDialogDescription');
       dialog.innerHTML = `
         <div class="sw-update-dialog-card">
-          <div class="sw-update-dialog-icon" aria-hidden="true">↻</div>
           <h2 id="swUpdateDialogTitle">Доступно обновление</h2>
-          <p id="swUpdateDialogDescription" aria-live="polite">Мы подготовили новую версию приложения. Обновите приложение, чтобы применить изменения.</p>
+          <div id="swUpdateDialogDescription" aria-live="polite">Мы подготовили новую версию приложения. Обновите приложение, чтобы применить изменения.</div>
           <div class="sw-update-dialog-actions">
             <button type="button" class="btn ghost" data-sw-update-later>Позже</button>
             <button type="button" class="btn fire" data-sw-update-accept>Обновить приложение</button>

@@ -23,7 +23,9 @@ try {
   const trailers = execFileSync('git', ['log', '-1', '--format=%(trailers:key=Zerno-Update,valueonly)'], {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
   }).trim();
-  if (trailers && trailers.length <= 96 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(trailers)) note = trailers;
+  const items = trailers.split(' | ').map(item => item.trim());
+  if (trailers && trailers.length <= 96 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(trailers) &&
+      items.length <= 3 && items.every(item => item && !item.includes('|'))) note = trailers;
 } catch (_) {}
 
 const nextSw = sw.replace(

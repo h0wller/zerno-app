@@ -32,6 +32,12 @@ test('SW version bump reads only the checked-out release trailer, clears missing
     assert.match(next, /UPDATE_NOTE = ""/);
     git('commit', '--allow-empty', '-m', 'Invalid release', '-m', 'Zerno-Update: First\nZerno-Update: Second');
     assert.match(build(), /UPDATE_NOTE = ""/);
+    git('commit', '--allow-empty', '-m', 'List release', '-m', 'Zerno-Update: Вход проще. Теперь быстрее | Удобнее профиль | Заказ по телефону');
+    assert.match(build(), /UPDATE_NOTE = "Вход проще\. Теперь быстрее \| Удобнее профиль \| Заказ по телефону"/);
+    for (const invalid of ['А | Б | В | Г', 'А |  | В', 'А|Б', 'А'.repeat(97)]) {
+      git('commit', '--allow-empty', '-m', 'Invalid release', '-m', 'Zerno-Update: ' + invalid);
+      assert.match(build(), /UPDATE_NOTE = ""/);
+    }
     git('reset', '--hard', release);
     const rollback = build();
     assert.match(rollback, /zerno-static-v100/);
