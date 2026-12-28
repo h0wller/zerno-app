@@ -147,3 +147,24 @@ test('current Telegram start failure still shows the fallback warning', async ()
   assert.equal(f.control('regOidcStatus').hidden, false);
   assert.deepEqual(f.navigations, []);
 });
+
+test('a current login click while an obsolete registration settles gives feedback and can retry', async () => {
+  const f = await fixture();
+  const first = f.control('regOidcBtn').click();
+  f.control('toLogin').click();
+  f.control('loginOidcConsent').checked = true;
+  await f.control('loginOidcBtn').click();
+  assert.equal(f.pending.length, 1);
+  assert.equal(f.control('loginOidcStatus').hidden, false);
+  assert.match(f.control('loginOidcStatus').textContent, /предыдущего запроса/);
+  complete(f.pending[0]);
+  await first;
+  assert.deepEqual(f.navigations, []);
+  const second = f.control('loginOidcBtn').click();
+  assert.equal(f.pending.length, 2);
+  assert.equal(f.control('loginOidcStatus').hidden, true);
+  complete(f.pending[1]);
+  await second;
+  assert.deepEqual(f.navigations, [url]);
+  assert.equal(f.context.__authPendingOperations, 0);
+});

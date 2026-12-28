@@ -96,7 +96,11 @@
   }
 
   async function start(login) {
-    if (!available || otherMethods || !canOffer() || busy) return;
+    if (!available || otherMethods || !canOffer()) return;
+    if (busy) {
+      message(login, 'Дождитесь завершения предыдущего запроса и нажмите ещё раз.');
+      return;
+    }
     clearLinkOffer();
     var nameInput = get('regName');
     var registrationName = login ? undefined : nameInput?.value.trim();
