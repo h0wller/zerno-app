@@ -216,6 +216,8 @@
   }
 
   function closeAuth() {
+    // Closing a dialog is a user decision even while its request is pending.
+    window.invalidateTelegramOidcIntent?.();
     if (authFocusTimer) {
       clearTimeout(authFocusTimer);
       authFocusTimer = null;

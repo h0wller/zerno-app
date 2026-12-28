@@ -7,6 +7,8 @@
   var pendingRefresh = false;
   var busy = false;
   var otherMethods = false;
+  var intentRevision = 0;
+  function invalidateIntent() { intentRevision += 1; }
   var linkPhone = '';
   var successNotice;
   window.ztBus?.on('auth:staff-intent', () => { successNotice?.remove(); successNotice = undefined; });
@@ -111,7 +113,12 @@
     }
     var button = get(login ? 'loginOidcBtn' : 'regOidcBtn');
     var startedRevision = revision();
+    var startedIntent = intentRevision;
     var brand = currentBrand();
+    function stillCurrent() {
+      return canOffer() && !otherMethods && revision() === startedRevision && intentRevision === startedIntent &&
+        currentBrand() === brand && isLogin() === login && get('authModal')?.classList.contains('show');
+    }
     var src = '';
     try { src = !login && localStorage.getItem('zt_src') === 'qr' ? 'qr' : ''; } catch (_) {}
     busy = true;
@@ -125,13 +132,11 @@
           target.username || target.password || target.hash) throw new Error('Unexpected authorization URL');
       // Don't navigate after the user closed the modal, changed brand, or
       // entered a different session in this or another tab.
-      var modal = get('authModal');
-      if (!canOffer() || otherMethods || revision() !== startedRevision || currentBrand() !== brand ||
-          !modal?.classList.contains('show')) return;
+      if (!stillCurrent()) return;
       try { sessionStorage.setItem(intentKey, login ? 'login' : 'register'); } catch (_) {}
       window.location.assign(target.href);
     } catch (_) {
-      message(login, 'Telegram Login недоступен. Используйте подтверждение контакта, код или PIN.');
+      if (stillCurrent()) message(login, 'Telegram Login недоступен. Используйте подтверждение контакта, код или PIN.');
     } finally {
       busy = false;
       if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
@@ -204,15 +209,16 @@
     }
   }
 
-  window.selectTelegramLegacyLogin = function () { clearLinkOffer(); otherMethods = true; showControls(available); };
-  window.resetTelegramOidcControls = function () { clearLinkOffer(); otherMethods = false; showControls(available); };
-  window.resetTelegramOidcChoiceForTab = function () { clearLinkOffer(); if (available) otherMethods = false; };
+  window.invalidateTelegramOidcIntent = invalidateIntent;
+  window.selectTelegramLegacyLogin = function () { invalidateIntent(); clearLinkOffer(); otherMethods = true; showControls(available); };
+  window.resetTelegramOidcControls = function () { invalidateIntent(); clearLinkOffer(); otherMethods = false; showControls(available); };
+  window.resetTelegramOidcChoiceForTab = function () { invalidateIntent(); clearLinkOffer(); if (available) otherMethods = false; };
   window.syncTelegramOidcControls = function () { showControls(available); };
   window.refreshTelegramOidcControls = refreshTelegramOidcControls;
   window.resumeTelegramOidc = resumeTelegramOidc;
   document.addEventListener('DOMContentLoaded', function () {
     get('oidcOtherMethods')?.addEventListener('click', () => {
-      clearLinkOffer(); otherMethods = !otherMethods; showControls(available);
+      invalidateIntent(); clearLinkOffer(); otherMethods = !otherMethods; showControls(available);
       ['regOidcConsent','loginOidcConsent'].forEach(id => { if (get(id)) get(id).checked=false; });
       message(false, ''); message(true, '');
       get(isLogin() ? (otherMethods ? 'logPhone' : 'loginOidcConsent') : 'regName')?.focus();
