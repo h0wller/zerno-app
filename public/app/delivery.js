@@ -21,6 +21,31 @@ function getKaliningradNow() {
   ) - 2 * 3600000);
 }
 
+function todayDeliveryCutoff() {
+  var today = window.deliveryInfo && window.deliveryInfo.today;
+  var date = new Date(Date.now() + 2 * 3600000).toISOString().slice(0, 10);
+  if (!today || today.date !== date || !Number.isInteger(today.cutoffMinutes)
+      || today.cutoffMinutes < 0 || today.cutoffMinutes >= 1440) return null;
+  var time = getKaliningradTime();
+  return { reached: today.cutoffReached === true || time.hour * 60 + time.minute >= today.cutoffMinutes,
+    blockAll: today.blockAll === true, cutoffMinutes: today.cutoffMinutes, closed: today.closed === true || today.cutoffMinutes === 0 };
+}
+
+window.nextDeliveryDateText = function () {
+  var day=(window.deliveryInfo?.days || []).find(item=>Number(item.offset)>0&&!item.closed);
+  if (!day) return '';
+  var parts=String(day.date).split('-');
+  return parts[2]+'.'+parts[1];
+};
+window.deliveryCutoffText = function () {
+  var cutoff = todayDeliveryCutoff();
+  if (!cutoff) return '';
+  if (cutoff.closed) return 'Сегодня не работаем.';
+  var hour = String(Math.floor(cutoff.cutoffMinutes / 60)).padStart(2, '0');
+  var minute = String(cutoff.cutoffMinutes % 60).padStart(2, '0');
+  return 'Сегодня приём заказов ' + (cutoff.reached ? 'завершён в ' : 'до ') + hour + ':' + minute + '.';
+};
+
 function isDeliveryServiceOpen() {
   var schedule = deliveryInfo && (deliveryInfo.today || deliveryInfo.schedule);
   if (!schedule) return false;
@@ -31,7 +56,7 @@ function isDeliveryServiceOpen() {
 
   var time = getKaliningradTime();
   var currentMinute = time.hour * 60 + time.minute;
-  return currentMinute >= open * 60 && currentMinute < close * 60;
+  return !todayDeliveryCutoff()?.reached && currentMinute >= open * 60 && currentMinute < close * 60;
 }
 
 if (typeof window !== 'undefined') {
@@ -117,6 +142,7 @@ window.refreshDeliveryInfo = function (afterWrite = false) {
         window.populateSlots();
         if (typeof window.restoreCheckoutDraft === "function") window.restoreCheckoutDraft();
         if (typeof window.applyBrandChrome === 'function') window.applyBrandChrome(true);
+        window.syncFridayCutoffNotice?.();
         return info;
       })
       .finally(function () {
@@ -1091,7 +1117,7 @@ function buildSlotItem(now, daySchedule, startMinute, busyList, pad) {
   var endPart = pad(Math.floor(endMinute / 60)) + ':' + pad(endMinute % 60);
   var slotVal = datePart + ' | ' + startPart + '–' + endPart;
   var slotShort = startPart + ' – ' + endPart;
-  var slotFull = (Number(daySchedule.offset) === 0 ? 'Сегодня' : 'Завтра')
+  var slotFull = (Number(daySchedule.offset) === 0 ? 'Сегодня' : Number(daySchedule.offset) === 1 ? 'Завтра' : 'Предзаказ')
     + ' (' + datePart + ') · ' + slotShort;
   var isBusy = busyList.indexOf(slotVal) > -1;
 
@@ -1104,7 +1130,7 @@ function buildSlotItem(now, daySchedule, startMinute, busyList, pad) {
 }
 
 function buildDaySlots(now, daySchedule, busyList, pad) {
-  if (!daySchedule) return null;
+  if (!daySchedule || daySchedule.closed) return null;
   var items = [];
   var step = Number(deliveryInfo && deliveryInfo.slotStep) || 30;
   var firstMinute = Number(daySchedule.open) * 60 + step;
@@ -1118,7 +1144,7 @@ function buildDaySlots(now, daySchedule, busyList, pad) {
 
   var parts = String(daySchedule.date || '').split('-');
   return {
-    label: (Number(daySchedule.offset) === 0 ? 'Сегодня' : 'Завтра')
+    label: (Number(daySchedule.offset) === 0 ? 'Сегодня' : Number(daySchedule.offset) === 1 ? 'Завтра' : 'Предзаказ')
       + ' (' + parts[2] + '.' + parts[1] + ')',
     items: items,
   };
@@ -1154,7 +1180,9 @@ window.populateSlots = function () {
   var previousMode = sel && (sel.dataset.checkoutTimeMode || sel.__checkoutTimeMode);
   var days = {};
   var scheduleDays = deliveryInfo && Array.isArray(deliveryInfo.days) ? deliveryInfo.days : [];
-  var allowedOffsets = pm === 'today' ? [0] : pm === 'tomorrow' ? [1] : [0, 1];
+  var nextOffset=Number(scheduleDays.find(function(day){return Number(day.offset)>0&&!day.closed;})?.offset);
+  var future=Number.isFinite(nextOffset)?[nextOffset]:[];
+  var allowedOffsets = pm === 'closed' ? [] : pm === 'today' ? (nextOffset>1?[0,...future]:[0]) : pm === 'tomorrow' ? future : [0,...future];
   var busyList = (deliveryInfo && Array.isArray(deliveryInfo.busySlots)) ? deliveryInfo.busySlots : [];
 
   allowedOffsets.forEach(function (offset) {
@@ -1258,6 +1286,8 @@ function promoDisc(sum, info){
 
 window.preorderMode = function () {
   if (!deliveryInfo || !deliveryInfo.today) return null;
+  var cutoff = todayDeliveryCutoff();
+  if (cutoff && cutoff.reached) return cutoff.blockAll ? 'closed' : 'tomorrow';
 
   var time = getKaliningradTime();
   var currentMinute = Number(time.hour) * 60 + Number(time.minute || 0);

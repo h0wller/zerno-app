@@ -165,6 +165,7 @@ async function resolveCheckoutSlot() {
       : null;
     var slotElCheck = document.getElementById("checkoutSlot");
     var slotVal = (slotElCheck && slotElCheck.value) || "";
+    if (pm === "closed") return {ok:false,field:null,message:window.deliveryCutoffText?.() || "Сегодня приём заказов завершён.",icon:"⚠️"};
     if (pm && slotElCheck) {
       ensureTimeModeToggle();
       slotElCheck.__checkoutTimeMode = "slot";

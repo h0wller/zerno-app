@@ -47,7 +47,12 @@ export function getKaliningradDateParts(date = new Date()) {
   };
 }
 
-export function getDeliveryHours(date = new Date()) {
+export function kaliningradDateKey(date = new Date()) {
+  const { year, month, day } = getKaliningradDateParts(date);
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+export function getDeliveryHours(date = new Date(), cutoff = null) {
   const parts = getKaliningradDateParts(date);
   const isSummer = parts.month >= DELIVERY_SCHEDULE.summerStartMonth
     && parts.month <= DELIVERY_SCHEDULE.summerEndMonth;
@@ -57,14 +62,24 @@ export function getDeliveryHours(date = new Date()) {
     ? DELIVERY_SCHEDULE.winterWeekdayClose
     : DELIVERY_SCHEDULE.summerClose;
   const currentMinutes = parts.hour * 60 + parts.minute;
-  const isOpen = currentMinutes >= open * 60 && currentMinutes < close * 60;
+  const ordinaryOpen = currentMinutes >= open * 60 && currentMinutes < close * 60;
+  const dateKey = `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+  const cutoffMinutes = cutoff?.date === dateKey && Number.isInteger(cutoff.cutoffMinutes)
+    && cutoff.cutoffMinutes >= 0 && cutoff.cutoffMinutes < 1440 ? cutoff.cutoffMinutes : null;
+  const closed = cutoffMinutes === 0;
+  const isOpen = !closed && ordinaryOpen;
+  const cutoffReached = cutoffMinutes !== null && currentMinutes >= cutoffMinutes;
 
   return {
     ...parts,
     open,
     close,
     isOpen,
-    canAcceptAsap: isOpen && currentMinutes + DELIVERY_SCHEDULE.minimumLeadMinutes < close * 60,
+    cutoffMinutes,
+    cutoffReached,
+    closed,
+    blockAll: cutoffMinutes !== null && cutoff.blockAll === true,
+    canAcceptAsap: !cutoffReached && isOpen && currentMinutes + DELIVERY_SCHEDULE.minimumLeadMinutes < close * 60,
   };
 }
 
@@ -72,28 +87,33 @@ function dateAtKaliningradNoon(year, month, day) {
   return new Date(Date.UTC(year, month - 1, day, 12) - KALININGRAD_UTC_OFFSET_MS);
 }
 
-export function getDeliveryDays(now = new Date(), count = DELIVERY_SCHEDULE.slotDays) {
+// Keep today in the public schedule even if closed; offer the next open
+// date rather than exposing slots in explicitly closed days. Bound the scan.
+export function getDeliveryDays(now = new Date(), count = DELIVERY_SCHEDULE.slotDays, cutoffForDate = () => null) {
   const current = getKaliningradDateParts(now);
   const todayUtc = Date.UTC(current.year, current.month - 1, current.day);
-
-  return Array.from({ length: Math.max(0, count) }, (_, offset) => {
-    const date = dateAtKaliningradNoon(current.year, current.month, current.day + offset);
-    const hours = getDeliveryHours(date);
-    const dayUtc = Date.UTC(hours.year, hours.month - 1, hours.day);
-
-    return {
+  const days = [];
+  for (let offset=0; offset<=31 && days.length<Math.max(0,count); offset++) {
+    const date = dateAtKaliningradNoon(current.year,current.month,current.day+offset);
+    const dateKey = kaliningradDateKey(date);
+    const hours = getDeliveryHours(date,cutoffForDate(dateKey));
+    if(offset>0 && hours.closed) continue;
+    const dayUtc = Date.UTC(hours.year,hours.month-1,hours.day);
+    days.push({
       offset,
-      date: `${hours.year}-${pad(hours.month)}-${pad(hours.day)}`,
-      dayOffset: Math.round((dayUtc - todayUtc) / 86400000),
-      open: hours.open,
-      close: hours.close,
-    };
-  });
+      date:dateKey,
+      dayOffset:Math.round((dayUtc-todayUtc)/86400000),
+      open:hours.open,
+      close:hours.close,
+      ...(hours.closed ? {closed:true} : {}),
+    });
+  }
+  return days;
 }
 
 export const MAX_DELIVERY_SLOT_BYTES = 64;
 
-export function validateDeliverySlot(slot, now = new Date()) {
+export function validateDeliverySlot(slot, now = new Date(), cutoffForDate = () => null) {
   if (typeof slot !== 'string' || Buffer.byteLength(slot,'utf8') > MAX_DELIVERY_SLOT_BYTES) return {valid:false,reason:'length'};
   const match = slot.trim().match(
     /^(\d{2})\.(\d{2})[ \t]{0,4}\|[ \t]{0,4}(\d{2}):(\d{2})[–-](\d{2}):(\d{2})$/,
@@ -116,6 +136,7 @@ export function validateDeliverySlot(slot, now = new Date()) {
   const current = getKaliningradDateParts(now);
   const todayUtc = Date.UTC(current.year, current.month - 1, current.day);
   let target = null;
+  const availableDays=getDeliveryDays(now,DELIVERY_SCHEDULE.slotDays,cutoffForDate);
 
   for (const year of [current.year, current.year + 1]) {
     const targetUtc = Date.UTC(year, month - 1, day);
@@ -125,7 +146,8 @@ export function validateDeliverySlot(slot, now = new Date()) {
       || targetDate.getUTCDate() !== day) continue;
 
     const dayOffset = Math.round((targetUtc - todayUtc) / 86400000);
-    if (dayOffset >= 0 && dayOffset < DELIVERY_SCHEDULE.slotDays) {
+    const key=`${year}-${pad(month)}-${pad(day)}`;
+    if (availableDays.some(item=>item.date===key && !item.closed)) {
       target = { year, dayOffset };
       break;
     }

@@ -357,6 +357,7 @@ function syncStaffAndGuestControls(bName2) {
   if (typeof renderModes === 'function') renderModes();
   if (modeSeg) modeSeg.hidden = !isStaff || !staffReady;
 
+  if (typeof window.syncDeliveryCutoffAdmin === 'function') window.syncDeliveryCutoffAdmin();
   if (adminBar) {
     var hasAdminActions = Array.prototype.some.call(
       adminBar.querySelectorAll(':scope > button:not(#editToggle)'),

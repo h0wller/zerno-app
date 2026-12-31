@@ -118,3 +118,35 @@ test('delivery slots reject oversized input and canonicalize separator variants'
   assert.equal(validateDeliverySlot('26.10|20:30-21:00',now).slot,'26.10 | 20:30–21:00');
   assert.equal(validateDeliverySlot('26.10\n|20:30–21:00',now).valid,false);
 });
+
+test('31 декабря: отдельный cutoff 15:00 не сокращает ASAP до 14:15 и не меняет 1 января', () => {
+  const cutoff={date:'2026-12-31',cutoffMinutes:900,blockAll:true};
+  const before=getDeliveryHours(new Date('2026-12-31T12:59:59Z'),cutoff);
+  const at=getDeliveryHours(new Date('2026-12-31T13:00:00Z'),cutoff);
+  const next=getDeliveryHours(new Date('2027-01-01T10:00:00Z'),cutoff);
+  assert.equal(before.canAcceptAsap,true);
+  assert.equal(before.cutoffReached,false);
+  assert.equal(at.canAcceptAsap,false);
+  assert.equal(at.cutoffReached,true);
+  assert.equal(at.blockAll,true);
+  assert.equal(at.close,21);
+  assert.equal(next.cutoffReached,false);
+  assert.equal(next.cutoffMinutes,null);
+  assert.equal(next.canAcceptAsap,true);
+  assert.equal(next.close,22);
+});
+
+test('новогодние выходные: 1 и 2 января не предлагаются, следующий доступный предзаказ 3 января', () => {
+  const cutoffForDate=date=>({date,cutoffMinutes:['2027-01-01','2027-01-02'].includes(date)?0:date==='2026-12-31'?900:null,blockAll:false});
+  const now=new Date('2026-12-31T13:00:00Z');
+  assert.deepEqual(getDeliveryDays(now,2,cutoffForDate).map(d=>d.date),['2026-12-31','2027-01-03']);
+  for (const date of ['01.01','02.01']) assert.equal(validateDeliverySlot(date+' | 12:00–12:30',now,cutoffForDate).valid,false);
+  assert.equal(validateDeliverySlot('03.01 | 12:00–12:30',now,cutoffForDate).valid,true);
+  for (const day of ['01','02']) {
+    const current=new Date('2027-01-'+day+'T10:00:00Z');
+    assert.equal(getDeliveryHours(current,cutoffForDate('2027-01-'+day)).isOpen,false);
+    assert.deepEqual(getDeliveryDays(current,2,cutoffForDate).map(d=>d.date),['2027-01-'+day,'2027-01-03']);
+    assert.equal(validateDeliverySlot('03.01 | 12:00–12:30',current,cutoffForDate).valid,true);
+  }
+  assert.equal(getDeliveryHours(new Date('2027-01-03T10:00Z'),cutoffForDate('2027-01-03')).canAcceptAsap,true);
+});
