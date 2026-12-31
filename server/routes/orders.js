@@ -63,9 +63,11 @@ const cutoffKey = date => 'delivery_cutoff:' + date;
 function readDeliveryCutoff(date) {
   const raw = db.prepare('SELECT value FROM meta WHERE key=?').get(cutoffKey(date));
   if (!raw) {
-    // Generic test fixtures are not a live shop calendar. Tests opting into a
-    // fixed date (and production-mode integration) exercise the holiday seed.
-    if (process.env.NODE_ENV === 'test' && !process.env.ZERNO_TEST_NOW) return {date,cutoffMinutes:null,blockAll:false};
+    // Tests freeze today's ordinary shop calendar at 16:00 for unrelated
+    // workflows. The live holiday seed is exercised by production-mode HTTP
+    // integration with a frozen clock; explicitly saved admin overrides still
+    // apply in every environment.
+    if (process.env.NODE_ENV === 'test') return {date,cutoffMinutes:null,blockAll:false};
     return defaultDeliveryCutoff(date);
   }
   const value = JSON.parse(raw.value);
