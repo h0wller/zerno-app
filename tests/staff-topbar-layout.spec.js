@@ -582,10 +582,15 @@ test('desktop admin actions remain visible alongside the menu toolbar above the 
 
       expect(layout.height).toBeGreaterThan(0);
       expect(layout.width).toBeGreaterThan(0);
-      expect(layout.buttons).toHaveLength(3);
+      const expectedActions=brand==='delivery'
+        ? ['promoToggle','deliveryCutoffToggle','dashToggle','chatsToggle2']
+        : ['promoToggle','dashToggle','chatsToggle2'];
+      expect(layout.buttons.map(button=>button.id)).toEqual(expectedActions);
+      if(brand==='delivery') await expect(page.locator('#deliveryCutoffToggle')).toBeVisible();
+      else await expect(page.locator('#deliveryCutoffToggle')).toBeHidden();
       for (const button of layout.buttons) {
         expect(button.width).toBeGreaterThan(0);
-        expect(button.height).toBeGreaterThan(0);
+        expect(button.height).toBeGreaterThanOrEqual(44);
         expect(button.display).not.toBe('none');
         expect(button.visibility).toBe('visible');
       }
