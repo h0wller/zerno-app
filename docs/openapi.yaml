@@ -2344,6 +2344,55 @@ paths:
         '200': { description: Массив suggestions }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/admin/delivery-cutoff:
+    get:
+      tags: [Admin]
+      summary: Получить исключение по времени приёма заказов на дату (Калининград)
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      parameters:
+        - in: query
+          name: date
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200': { description: 'date, cutoffMinutes (null означает обычный график), blockAll' }
+        '400': { description: Некорректная дата }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [Admin]
+      summary: Установить или сбросить исключение для одной даты
+      security: [{ BearerAuth: [] }]
+      x-authorization:
+        guard: adminGuard
+        roles: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, cutoffMinutes, blockAll]
+              properties:
+                date: { type: string, format: date }
+                cutoffMinutes: { type: integer, minimum: 0, maximum: 1439, nullable: true }
+                blockAll: { type: boolean, description: После ограничения блокировать также предзаказы на следующие даты }
+      responses:
+        '200': { description: Сохранённое исключение }
+        '400':
+          description: Некорректная дата, время или JSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/admin/weekpromo:
     get:
       tags: [Admin]

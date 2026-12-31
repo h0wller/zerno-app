@@ -18,9 +18,11 @@ import {
   DELIVERY_SCHEDULE,
   getDeliveryDays,
   getDeliveryHours,
+  kaliningradDateKey,
   validateDeliverySlot,
   MAX_DELIVERY_SLOT_BYTES,
 } from '../domain/delivery-hours.js';
+import { defaultDeliveryCutoff, validCutoffDate, validDeliveryCutoff, cutoffMessage } from '../domain/delivery-cutoff.js';
 import { calculateOrderDiscounts } from '../domain/order-discounts.js';
 import { getKaliningradDayStartIso, selectDelayAllOrders, isDelayEligibleOrder } from '../domain/order-delay.js';
 import { findFreeDeliveryCode } from '../domain/bonuses.js';
@@ -54,6 +56,31 @@ const DELIVERY = {
     { fee: 1100, places: ['Донское', 'Прислово'] },
   ],
 };
+
+// A separate meta key for every date; a reset value is persisted so a default
+// one-off holiday can be explicitly overridden without changing other dates.
+const cutoffKey = date => 'delivery_cutoff:' + date;
+function readDeliveryCutoff(date) {
+  const raw = db.prepare('SELECT value FROM meta WHERE key=?').get(cutoffKey(date));
+  if (!raw) {
+    // Generic test fixtures are not a live shop calendar. Tests opting into a
+    // fixed date (and production-mode integration) exercise the holiday seed.
+    if (process.env.NODE_ENV === 'test' && !process.env.ZERNO_TEST_NOW) return {date,cutoffMinutes:null,blockAll:false};
+    return defaultDeliveryCutoff(date);
+  }
+  const value = JSON.parse(raw.value);
+  if (!((value.cutoffMinutes === null || (Number.isInteger(value.cutoffMinutes) && value.cutoffMinutes >= 0 && value.cutoffMinutes < 1440)) && typeof value.blockAll === 'boolean')) {
+    throw new Error('Invalid stored delivery cutoff');
+  }
+  return {date,cutoffMinutes:value.cutoffMinutes,blockAll:value.cutoffMinutes !== null && value.blockAll};
+}
+function deliveryNow() {
+  return process.env.NODE_ENV === 'test' && process.env.ZERNO_TEST_NOW
+    ? new Date(process.env.ZERNO_TEST_NOW) : new Date();
+}
+function currentDeliveryHours(now) {
+  return getDeliveryHours(now, readDeliveryCutoff(kaliningradDateKey(now)));
+}
 
 const weekPromo = () => {
   const w = JSON.parse(db.prepare("SELECT value FROM meta WHERE key='week_promo'").get()?.value || 'null');
@@ -210,16 +237,20 @@ ordersRouter.get('/api/delivery/info', (req, res) => {
   `).all(DELIVERY.maxPreordersPerSlot);
 
   const busySlots = busyRows.map(r => r.compact_slot.replace('|',' | '));
-  const now = new Date();
-  const hours = getDeliveryHours(now);
-  const days = getDeliveryDays(now, DELIVERY.slotDays);
-  res.json({
+  const now = deliveryNow();
+  const hours = currentDeliveryHours(now);
+  const days = getDeliveryDays(now, DELIVERY.slotDays, readDeliveryCutoff);
+  res.set('Cache-Control', 'no-store').json({
     ...DELIVERY,
     schedule: { open: hours.open, close: hours.close },
     today: {
       date: days[0]?.date || null,
       isOpen: hours.isOpen,
       canAcceptAsap: hours.canAcceptAsap,
+      cutoffMinutes: hours.cutoffMinutes,
+      cutoffReached: hours.cutoffReached,
+      closed: hours.closed,
+      blockAll: hours.blockAll,
       open: hours.open,
       close: hours.close,
     },
@@ -228,6 +259,21 @@ ordersRouter.get('/api/delivery/info', (req, res) => {
     weekPromo: weekPromo(),
     pizzaMonth: pizzaMonth(),
   });
+});
+
+ordersRouter.get('/api/admin/delivery-cutoff', adminGuard, (req, res) => {
+  const date = req.query.date;
+  if (!validCutoffDate(date, deliveryNow())) return res.status(400).json({error:'Выберите корректную дату от сегодня до года вперёд.'});
+  return res.set('Cache-Control','no-store').json(readDeliveryCutoff(date));
+});
+
+ordersRouter.put('/api/admin/delivery-cutoff', adminGuard, (req, res) => {
+  const body=req.body || {};
+  if (!validDeliveryCutoff(body, deliveryNow())) return res.status(400).json({error:'Проверьте дату и время приёма заказов.'});
+  const result={date:body.date,cutoffMinutes:body.cutoffMinutes,blockAll:body.cutoffMinutes !== null && body.blockAll};
+  db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+    .run(cutoffKey(result.date),JSON.stringify({cutoffMinutes:result.cutoffMinutes,blockAll:result.blockAll}));
+  return res.set('Cache-Control','no-store').json(result);
 });
 
 // Admin reads retain disabled/expired configuration; public delivery/info
@@ -394,21 +440,26 @@ ordersRouter.post('/api/orders', verifiedCustomerGuard, (req, res) => {
   }
 
   // ── Проверка расписания и интервалов доставки ──
-  const now = process.env.NODE_ENV === 'test' && process.env.ZERNO_TEST_NOW
-    ? new Date(process.env.ZERNO_TEST_NOW)
-    : new Date();
-  const hoursNow = getDeliveryHours(now);
+  const now = deliveryNow();
+  const hoursNow = currentDeliveryHours(now);
   let slotStr = String(b.slot || 'asap').trim();
   const isTestEnv = process.env.NODE_ENV === 'test';
 
   let isPreorder = 0;
   let preorderDate = '';
+  // Replays returned above remain valid. Only brand Delivery new orders are gated.
+  if (hoursNow.cutoffReached && (hoursNow.blockAll || slotStr === 'asap')) {
+    return res.status(400).json({error:cutoffMessage(hoursNow.cutoffMinutes),code:'DELIVERY_CUTOFF'});
+  }
   if (slotStr !== 'asap') {
-    const slotValidation = validateDeliverySlot(slotStr, now);
+    const slotValidation = validateDeliverySlot(slotStr, now, readDeliveryCutoff);
     if (!slotValidation.valid) {
       return res.status(400).json({
         error: 'Выбранный интервал больше недоступен или не соответствует графику. Обновите время и выберите другой слот.',
       });
+    }
+    if (hoursNow.cutoffReached && slotValidation.dayOffset === 0) {
+      return res.status(400).json({error:cutoffMessage(hoursNow.cutoffMinutes),code:'DELIVERY_CUTOFF'});
     }
     slotStr = slotValidation.slot;
     isPreorder = 1;

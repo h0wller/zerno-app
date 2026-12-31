@@ -228,3 +228,79 @@ test('переход с зимнего на летнее расписание 1 
   expect(afterMonthChange.options).toContain('01.05 | 21:30–22:00');
   expect(afterMonthChange.options).not.toContain('01.05 | 22:00–22:30');
 });
+
+test('новогодний график: 15:00, пропуск 1–2 января, предзаказ на 3 января', async ({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-31T12:59:00Z'));
+  let schedule=deliverySchedule('2026-12-31','2027-01-03',21,22);
+  schedule.today={...schedule.today,cutoffMinutes:900,cutoffReached:false,blockAll:false,closed:false};
+  schedule.days[1].offset=3;
+  await page.route('**/api/delivery/info',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(schedule)}));
+  await page.goto('/?brand=delivery');
+  await page.evaluate(()=>window.refreshDeliveryInfo());
+  const slots=()=>page.evaluate(()=>{
+    window.populateSlots();
+    return {mode:window.preorderMode(),groups:Array.from(document.querySelectorAll('#checkoutSlot optgroup'),x=>x.label),
+      options:Array.from(document.querySelectorAll('#checkoutSlot option'),x=>x.value),ticker:window.deliveryHoursTickerText()};
+  });
+  const before=await slots();
+  expect(before.mode).toBeNull();
+  expect(before.options).toContain('asap');
+  expect(before.options).toContain('03.01 | 11:30–12:00');
+  expect(before.ticker).toContain('15:00');
+  await page.clock.setFixedTime(new Date('2026-12-31T13:00:00Z'));
+  const after=await slots();
+  expect(after.mode).toBe('tomorrow');
+  expect(after.groups).toEqual(['Предзаказ (03.01)']);
+  expect(after.options).not.toContain('asap');
+  expect(after.options.some(v=>v.startsWith('31.12 |'))).toBe(false);
+  for(const [date,instant,offset] of [['2027-01-01','2027-01-01T10:00:00Z',2],['2027-01-02','2027-01-02T10:00:00Z',1]]){
+    await page.clock.setFixedTime(new Date(instant));
+    schedule=deliverySchedule(date,'2027-01-03',22);
+    schedule.today={...schedule.today,cutoffMinutes:0,cutoffReached:true,closed:true,blockAll:false};
+    schedule.days[0].closed=true;schedule.days[1].offset=offset;
+    await page.evaluate(()=>window.refreshDeliveryInfo());
+    const holiday=await slots();
+    expect(holiday.mode).toBe('tomorrow');
+    expect(holiday.options).toContain('03.01 | 11:30–12:00');
+    expect(holiday.options.some(v=>v.startsWith(date.slice(8)+'.01 |'))).toBe(false);
+    expect(holiday.ticker).toContain('не работаем');
+  }
+  await page.clock.setFixedTime(new Date('2027-01-03T10:00:00Z'));
+  schedule=deliverySchedule('2027-01-03','2027-01-04',22);
+  await page.evaluate(()=>window.refreshDeliveryInfo());
+  expect((await slots()).mode).toBeNull();
+});
+
+test('администратор меняет cutoff выбранной даты и сбрасывает исключение',async({page})=>{
+  const phone='+79'+String(Date.now()).slice(-9);
+  const reg=await page.request.post('/api/auth/register',{data:{name:'QA cutoff admin',phone,pin:'1234',consent:1}});
+  expect(reg.ok()).toBeTruthy();
+  const {token}=await reg.json();
+  const act=await page.request.post('/api/auth/activate',{data:{code:String(process.env.ADMIN_CODE||'').length>=16?process.env.ADMIN_CODE:'ci-admin-role-code-2026'},headers:{Authorization:'Bearer '+token}});
+  expect(act.ok()).toBeTruthy();
+  await page.addInitScript(value=>{
+    localStorage.setItem('zt_user',value);localStorage.setItem('zt_brand','delivery');
+    localStorage.setItem('zt_onb','1');sessionStorage.setItem('splashDone','1');
+  },token);
+  await page.goto('/?brand=delivery');
+  await page.waitForFunction(()=>window.me?.role==='admin');
+  await page.locator('#modeSeg [data-mode=admin]').click();
+  const button=page.getByRole('button',{name:'График заказов',exact:true});
+  await expect(button).toBeVisible();
+  await button.click();
+  const dialog=page.getByRole('dialog',{name:'График заказов «Пятницы»'});
+  await expect(dialog).toBeVisible();
+  const future=new Date(Date.now()+17*86400000+2*3600000).toISOString().slice(0,10);
+  await dialog.getByLabel('Дата',{exact:true}).fill(future);
+  await expect(dialog.getByText('На эту дату действует обычный график.')).toBeVisible();
+  await dialog.getByLabel('Принимать заказы до',{exact:true}).fill('15:00');
+  await dialog.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(dialog.getByText('Исключение сохранено: до 15:00.')).toBeVisible();
+  await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();
+  await button.click();
+  await dialog.getByLabel('Дата',{exact:true}).fill(future);
+  await expect(dialog.getByLabel('Принимать заказы до',{exact:true})).toHaveValue('15:00');
+  await dialog.getByRole('button',{name:'Вернуть обычный график',exact:true}).click();
+  await expect(dialog.getByText('На эту дату действует обычный график.')).toBeVisible();
+  await page.screenshot({path:test.info().outputPath('delivery-cutoff-modal.png')});
+});

@@ -20,6 +20,7 @@ import './core/dash-orders.js';
 import './core/dash-reviews.js';
 import './core/admin-intent.js';
 import './core/promo.js';
+import './core/delivery-cutoff-admin.js';
 import './core/staffpin.js';
 import './core/push-ui.js';
 import './core/overlay-core.js';

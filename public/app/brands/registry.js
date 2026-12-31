@@ -69,6 +69,14 @@ export const BRANDS = {
 };
 
 export function deliveryHoursTickerText(date = new Date()) {
+  const cutoff=typeof window !== 'undefined' && window.deliveryInfo?.today;
+  const localDate=new Date(date.getTime()+2*3600000).toISOString().slice(0,10);
+  if (cutoff && cutoff.date === localDate && Number.isInteger(cutoff.cutoffMinutes) && cutoff.cutoffMinutes >= 0 && cutoff.cutoffMinutes < 1440) {
+    const time=String(Math.floor(cutoff.cutoffMinutes/60)).padStart(2,'0')+':'+String(cutoff.cutoffMinutes%60).padStart(2,'0');
+    const next=window.deliveryInfo?.days?.find(day=>Number(day.offset)>1&&!day.closed);
+    const nextText=next?' · Предзаказы на '+next.date.slice(8,10)+'.'+next.date.slice(5,7):'';
+    return (cutoff.closed||cutoff.cutoffMinutes===0?'Сегодня не работаем':'Сегодня приём заказов до '+time)+nextText;
+  }
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Europe/Kaliningrad',
     month: 'numeric',

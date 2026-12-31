@@ -79,6 +79,8 @@ SMS.ru остаётся подготовленным будущим платны
 | `GET /api/dmenu` | Меню доставки | Публичный |
 | `GET /api/delivery/info` | Часы, зоны, интервалы и конфигурация доставки | Публичный |
 | `GET /api/delivery/addr` | Подсказки улиц по населённому пункту (`place`, `q`) | Публичный |
+| `GET /api/admin/delivery-cutoff?date=YYYY-MM-DD` | Получить дату и cutoff (минуты в Калининграде) | adminGuard |
+| `PUT /api/admin/delivery-cutoff` | Установить или сбросить исключение только для одной даты | adminGuard |
 | `GET /api/admin/weekpromo` | Полная конфигурация акций, включая выключенные и истёкшие | adminGuard |
 | `PUT /api/admin/weekpromo` | Изменить недельную акцию; optional `operation_id` UUID v4 | adminGuard |
 

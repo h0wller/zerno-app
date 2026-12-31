@@ -792,15 +792,27 @@ function clearPromo() {
   function syncPreorderNotice(cItems) {
     var pmNotice = document.getElementById("preorderNotice");
     var pmMode = typeof window.preorderMode === "function" ? window.preorderMode() : null;
-    if (pmMode && checkIsDelivery()) {
+    var cutoffText = window.deliveryCutoffText?.() || "";
+    if ((pmMode || cutoffText) && checkIsDelivery()) {
       if (!pmNotice) {
         pmNotice = document.createElement("div");
         pmNotice.id = "preorderNotice";
         pmNotice.className = "cart-preorder-notice";
         cItems.parentNode.insertBefore(pmNotice, cItems);
       }
-      if (pmMode === "tomorrow") {
-        pmNotice.innerHTML = "🌙 <b>Приём заказов на сегодня завершён.</b> Выберите удобный интервал доставки на завтра.";
+      if (pmMode === "closed") {
+        pmNotice.textContent = cutoffText + " Новые заказы пока недоступны.";
+      } else if (pmMode === "tomorrow") {
+        var next=window.deliveryInfo?.days?.find(day=>Number(day.offset)>0&&!day.closed);
+        var nextDate=window.nextDeliveryDateText?.() || "";
+        if (!cutoffText && next?.offset === 1) {
+          pmNotice.innerHTML = "🌙 <b>Приём заказов на сегодня завершён.</b> Выберите удобный интервал доставки на завтра.";
+        } else {
+          pmNotice.textContent = (cutoffText || "Приём заказов на сегодня завершён.") + (next?.offset === 1 ? " Выберите удобный интервал доставки на завтра." : nextDate ? " Предзаказы на " + nextDate + "." : " Доступных дат пока нет.");
+        }
+      } else if (cutoffText) {
+        var futureDate=window.nextDeliveryDateText?.() || "";
+        pmNotice.textContent = cutoffText + (futureDate ? " Следующая доступная дата: " + futureDate + "." : "");
       } else {
         var openHour = Number(window.deliveryInfo && window.deliveryInfo.today && window.deliveryInfo.today.open) || 11;
         pmNotice.innerHTML = "☀ <b>Откроемся в " + String(openHour).padStart(2, "0") + ":00.</b> Можно оформить предзаказ на сегодня.";

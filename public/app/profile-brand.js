@@ -64,6 +64,7 @@ function setTelegramActivationState(state, message, url) {
       '<div class="friday-info-body">' +
         '<p class="friday-info-address">п. Янтарный, ул. Советская, 38А · доставка из приложения</p>' +
         '<a class="friday-info-phone" href="tel:+79114554282"><span>Заказать по телефону</span><strong>+7 (911) 455-42-82</strong></a>' +
+        '<p id="fridayCutoffNotice" role="status" hidden></p>' +
         '<div class="friday-info-hours" aria-label="Время работы">' +
           '<div class="friday-info-hours-row"><b>Май–сентябрь:</b><span>пн–вс 11:00–22:00</span></div>' +
           '<div class="friday-info-hours-row"><b>Октябрь–апрель:</b><span>пн–чт 11:00–21:00<br>пт–вс 11:00–22:00</span></div>' +
@@ -434,3 +435,13 @@ renderProfile=(function(_rp){return function(){var r=_rp.apply(this,arguments);
   brandRules();
   return r;};})(renderProfile);
 })();
+
+window.syncFridayCutoffNotice = function () {
+  const el=document.getElementById('fridayCutoffNotice');
+  if (!el) return;
+  const text=window.deliveryCutoffText?.() || '';
+  const next=window.nextDeliveryDateText?.() || '';
+  el.textContent=text+(text&&next?' Предзаказы на '+next+'.':'');
+  el.hidden=!text;
+};
+window.syncFridayCutoffNotice();
