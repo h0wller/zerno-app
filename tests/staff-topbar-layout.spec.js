@@ -605,7 +605,7 @@ test('desktop admin actions remain visible alongside the menu toolbar above the 
 
 test('delivery admin calendar is a matching accessible shortcut without clipped controls', async ({ page }) => {
   await mockStaffSession(page, 'admin');
-  for (const width of [320, 390, 520, 820, 821, 1024]) {
+  for (const width of [320, 390, 520, 639, 640, 820, 821, 1024]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/?brand=delivery');
     await page.waitForFunction(() => window.me?.role === 'admin' &&
@@ -639,7 +639,7 @@ test('delivery admin calendar is a matching accessible shortcut without clipped 
       expect(action.font).toBe(actions[0].font);
       if (width <= 820) expect(Math.abs(action.width - actions[0].width)).toBeLessThan(1);
     }
-    expect(new Set(actions.map(action => action.y)).size).toBe(width < 520 ? 2 : 1);
+    expect(new Set(actions.map(action => action.y)).size).toBe(width < 640 ? 2 : 1);
     await calendar.click();
     await expect(page.locator('#deliveryCutoffDialog')).toBeVisible();
     await page.locator('#deliveryCutoffClose').click();

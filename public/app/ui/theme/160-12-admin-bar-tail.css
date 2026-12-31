@@ -1625,7 +1625,8 @@ html body #deliveryCutoffToggle > svg {
     padding:0 3px;
   }
 }
-@media (min-width:520px) and (max-width:820px) {
+/* Leave room for the longest label with fallback fonts and emoji. */
+@media (min-width:640px) and (max-width:820px) {
   html[data-staff-role] body #adminBar.adminBar:not([hidden]):has(> #deliveryCutoffToggle:not([hidden])) {
     grid-template-columns:repeat(4,minmax(0,1fr));
     grid-template-rows:44px;
