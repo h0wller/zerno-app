@@ -147,6 +147,7 @@
 }
 #editToggle,
 #promoToggle,
+#deliveryCutoffToggle,
 #dashToggle,
 #chatsToggle2{
   border-radius: 999px;
@@ -180,6 +181,7 @@
   .search,
   #editToggle,
   #promoToggle,
+  #deliveryCutoffToggle,
   #dashToggle,
   #chatsToggle2 {
     transition: none;

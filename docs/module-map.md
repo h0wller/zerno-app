@@ -124,7 +124,7 @@
 | Модуль | Владеет | Контракты |
 | --- | --- | --- |
 | `core/push.js` | `ensurePush`, VAPID-утилиты, самовосстановление подписки | `window.ensurePush` |
-| `core/push-ui.js` | `enablePush`, VAPID подписка и подтверждающий `/push/test`, видимость `#pushBtn`, `#pushHint`, FCM/Capacitor; сверка подтверждения отправки, защита от устаревшей сессии при Web Push, single flight двух кнопок массовой рассылки | `window.enablePush`, `window.refreshPushBtn`, `window.togglePushHint` |
+| `core/push-ui.js` | `enablePush`, VAPID подписка и подтверждающий `/push/test`, видимость `#pushBtn`, `#pushHint`, FCM/Capacitor; сверка подтверждения отправки, защита от устаревшей сессии при Web Push, single flight двух кнопок массовой рассылки, предпросмотр и ввод по шаренному чистому контракту shared/broadcast-message.js | `window.enablePush`, `window.refreshPushBtn`, `window.togglePushHint` |
 
 Серверный контракт отправки, диагностика ошибок и расследование бонусных уведомлений: [docs/telegram-notification-investigation-2026-10-29.md](telegram-notification-investigation-2026-10-29.md).
 

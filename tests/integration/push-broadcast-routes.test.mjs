@@ -9,6 +9,7 @@ let database;
 let server;
 let base;
 const calls = [];
+const payloads = [];
 
 function senderResult(cid) {
   calls.push(cid);
@@ -55,7 +56,7 @@ before(async () => {
   app.use(express.json());
   app.use(createPushRouter({
     database,
-    sendPush: async (cid) => senderResult(cid),
+    sendPush: async (cid, notification) => { payloads.push(notification); return senderResult(cid); },
     userGuard: (req, res, next) => { req.user = { id: 'recipient-a' }; next(); },
     adminGuard: (req, res, next) => { req.user = { id: 'admin', name: 'Test Admin' }; next(); },
     logEvent: () => {},
@@ -84,6 +85,7 @@ test('admin broadcasts isolate one recipient exception and count partial channel
   const broadcast = await post('/api/push/send', { body: 'Test broadcast' });
   assert.equal(broadcast.status, 200);
   assert.deepEqual(calls, ['recipient-a', 'recipient-b', 'recipient-c']);
+  assert.equal(payloads[0].title,'…и кофе 🌊');
   assert.deepEqual(broadcast.json, {
     ok: false,
     sent: 3,
@@ -110,4 +112,20 @@ test('admin broadcasts isolate one recipient exception and count partial channel
     errors: ['push:PUSH_SEND_FAILED', 'web:WEB_PUSH_TRANSIENT_ERROR'],
   });
   assert.doesNotMatch(JSON.stringify(hours.json), /PRIVATE_PROVIDER_FAILURE/);
+});
+
+test('broadcast keeps the full edited title and multiline Unicode body, rejects overlong payload before any recipient', async () => {
+  const title = '🎄 С наступающим Новым годом!';
+  const body = 'Спасибо, что были с нами! ❤️ Сегодня заказы принимаем до 15:00, 1–2 января отдыхаем. Предзаказы на 3 января открыты.\n«…и кофе»: сегодня до 17:00.\nПервого встречаемся с 11:00.\nСчастья и вкусного Нового года! 🍕';
+  calls.length = 0; payloads.length = 0;
+  assert.equal((await post('/api/push/send', {title,body})).status,200);
+  assert.deepEqual(payloads,Array(3).fill({title,text:body.trim()}));
+  calls.length = 0;
+  const rejected = await post('/api/push/send',{title,body:'😀'.repeat(5000)});
+  assert.equal(rejected.status,400);
+  assert.equal((await post('/api/push/send',{title:'🎄'.repeat(60)+'я',body})).status,400);
+  assert.equal((await post('/api/push/send',{title,body:'я'.repeat(501)})).status,400);
+  assert.deepEqual(calls,[]);
+  assert.equal((await post('/api/push/send',{title:'🎄'.repeat(60),body:'я'.repeat(500)})).status,200);
+  assert.equal(calls.length,3);
 });

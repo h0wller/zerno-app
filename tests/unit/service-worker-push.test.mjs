@@ -334,3 +334,14 @@ test('public menu remains available offline while first offline load returns an 
   const missing = await worker.fetch('https://zerno.test/api/dmenu');
   assert.equal(missing.status, 503);
 });
+
+test('Service Worker passes the entire long bounded admin broadcast to showNotification without slicing Unicode', async () => {
+  const worker = createWorker();
+  const title = '🎄'.repeat(60);
+  const ending = '\nСчастья и вкусного Нового года! 🍕';
+  const body = 'я'.repeat(500-ending.length) + ending;
+  assert.equal(title.length,120); assert.equal(body.length,500);
+  await worker.dispatch('push', {data:{json:()=>({title,body})},waitUntil(promise){this.__waitUntil=promise;}});
+  assert.equal(worker.shown[0].title,title);
+  assert.equal(worker.shown[0].options.body,body);
+});

@@ -603,6 +603,51 @@ test('desktop admin actions remain visible alongside the menu toolbar above the 
   }
 });
 
+test('delivery admin calendar is a matching accessible shortcut without clipped controls', async ({ page }) => {
+  await mockStaffSession(page, 'admin');
+  for (const width of [320, 390, 520, 820, 821, 1024]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/?brand=delivery');
+    await page.waitForFunction(() => window.me?.role === 'admin' &&
+      document.documentElement.hasAttribute('data-staff-ready') &&
+      document.documentElement.getAttribute('data-brand') === 'delivery');
+    await page.evaluate(() => window.setMode('admin'));
+    const calendar = page.getByRole('button', { name: 'График заказов', exact: true });
+    await expect(calendar).toBeVisible();
+    await expect(calendar).toHaveAttribute('title', 'График заказов');
+    await expect(calendar.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    for (const id of ['promoToggle', 'deliveryCutoffToggle', 'dashToggle', 'chatsToggle2']) {
+      await expect(page.locator('#' + id)).toHaveCSS('height', '44px');
+    }
+    const actions = await page.locator('#adminBar').evaluate(bar =>
+      Array.from(bar.querySelectorAll(':scope > button:not([hidden])')).map(button => {
+        const rect = button.getBoundingClientRect();
+        const style = getComputedStyle(button);
+        return {
+          id: button.id, x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+          scrollWidth: button.scrollWidth, clientWidth: button.clientWidth,
+          border: style.border, background: style.backgroundColor, font: style.fontSize,
+        };
+      }));
+    expect(actions.map(action => action.id)).toEqual(['promoToggle', 'deliveryCutoffToggle', 'dashToggle', 'chatsToggle2']);
+    for (const action of actions) {
+      expect(action.width).toBeGreaterThanOrEqual(44);
+      expect(action.height).toBeGreaterThanOrEqual(44);
+      expect(action.scrollWidth).toBeLessThanOrEqual(action.clientWidth + 1);
+      expect(action.border).toBe(actions[0].border);
+      expect(action.background).toBe(actions[0].background);
+      expect(action.font).toBe(actions[0].font);
+      if (width <= 820) expect(Math.abs(action.width - actions[0].width)).toBeLessThan(1);
+    }
+    expect(new Set(actions.map(action => action.y)).size).toBe(width < 520 ? 2 : 1);
+    await calendar.click();
+    await expect(page.locator('#deliveryCutoffDialog')).toBeVisible();
+    await page.locator('#deliveryCutoffClose').click();
+    await expect(page.locator('#deliveryCutoffDialog')).toBeHidden();
+  }
+});
+
+
 test('desktop staff menu keeps title, role switcher and edit inside the menu header', async ({ page }, testInfo) => {
   const widths = [821, 1024, 1440];
   await mockStaffSession(page);

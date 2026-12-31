@@ -2551,19 +2551,31 @@ paths:
     post:
       tags: [Push]
       summary: Разослать push и Telegram сообщение
-      description: 'Только администратор (adminGuard, role=admin); для другой роли возвращается 403.'
+      description: 'Только администратор (adminGuard, role=admin); для другой роли возвращается 403. Заголовок до 120, текст до 500 единиц UTF-16; UTF-8 JSON не более 3000 байт.'
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [body], properties: { body: { type: string } } }
+            schema:
+              type: object
+              required: [body]
+              properties:
+                title:
+                  type: string
+                  default: "…и кофе 🌊"
+                  maxLength: 120
+                  description: 'Сервер проверяет нормализованную строку в UTF-16 (эмодзи могут занимать две единицы); maxLength — внешняя верхняя граница, не гарантия допустимости.'
+                body:
+                  type: string
+                  maxLength: 500
+                  description: 'Сервер проверяет нормализованную строку в UTF-16 (эмодзи могут занимать две единицы); maxLength — внешняя верхняя граница, не гарантия допустимости.'
       responses:
         '415': { $ref: '#/components/responses/UnsupportedContentEncoding' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '200': { description: 'Счётчики sent, recipients, delivered, failed и partiallyDelivered; ok=false, если хотя бы один получатель не доставлен или получил частичную доставку; errors — ограниченные безопасные channel:code' }
         '400':
-          description: Пустое или состоящее из пробелов поле body
+          description: Пустой заголовок/текст, недопустимые символы или превышение общего бюджета; отправка не начинается
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

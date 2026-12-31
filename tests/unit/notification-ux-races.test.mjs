@@ -2,14 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
+import { broadcastMessage, BROADCAST_BYTES_MAX, BROADCAST_TELEGRAM_HTML_MAX, BROADCAST_TITLE_MAX, BROADCAST_BODY_MAX, DEFAULT_BROADCAST_TITLE } from '../../shared/broadcast-message.js';
 
-function fixture(file) {
+function fixture(file, missing = []) {
   const elements = new Map(), pending = [], events = new Map(), toasts = [], intervals = new Map();
   function node(selector) {
     const id = selector.replace(/^#/, '');
+    if (missing.includes(id)) return null;
     if (!elements.has(id)) elements.set(id, {
       checked: false, disabled: false, hidden: false, textContent: '', value: '',
-      classList: { add() {}, remove() {}, toggle() {} },
+      classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {},
     });
     return elements.get(id);
   }
@@ -19,7 +21,7 @@ function fixture(file) {
   const reg = { pushManager: { getSubscription: () => getSubscription(), subscribe: async () => subscription } };
   const store = new Map([['zt_user','token-a']]);
   const context = createContext({
-    $: node, document: { getElementById: id => id === 'pushHint' ? elements.get(id) || null : node(id), visibilityState: 'visible', addEventListener() {} }, console,
+    broadcastMessage, BROADCAST_BYTES_MAX, BROADCAST_TELEGRAM_HTML_MAX, BROADCAST_TITLE_MAX, BROADCAST_BODY_MAX, $: node, document: { getElementById: id => id === 'pushHint' ? elements.get(id) || null : node(id), visibilityState: 'visible', addEventListener() {} }, console,
     USER_TOKEN: 'token-a', __authSessionRevision: 1, me: customer,
     Notification: { permission: 'granted' }, PushManager: {},
     navigator: { userAgent: 'Chrome', serviceWorker: { ready: Promise.resolve(reg), addEventListener() {} } },
@@ -30,7 +32,8 @@ function fixture(file) {
     api(path, options) { return new Promise((resolve, reject) => pending.push({ path, options, resolve, reject })); },
   });
   context.window = context;
-  runInContext(readFileSync(new URL('../../public/app/core/' + file, import.meta.url), 'utf8'), context);
+  if (node('pushTitle')) node('pushTitle').value = DEFAULT_BROADCAST_TITLE;
+  runInContext(readFileSync(new URL('../../public/app/core/' + file, import.meta.url), 'utf8').replace(/^import .*broadcast-message\.js';\n/m, ''), context);
   return { context, node, pending, toasts, pollProfile() { return intervals.get(45000)(); }, loadLive() { runInContext(readFileSync(new URL('../../public/app/live.js', import.meta.url), 'utf8'), context); }, setSubscriptionGetter(fn) { getSubscription = fn; },
     switchAccount() {
       context.USER_TOKEN = 'token-b'; context.__authSessionRevision++;
@@ -111,7 +114,7 @@ test('admin broadcast is single-flight across both send actions', async () => {
   for (const request of f.pending) request.resolve({ ok: true, recipients: 1 });
   await Promise.all([first, second]);
   assert.equal(count, 1);
-  assert.equal(f.node('pushSend').disabled, false);
+  assert.equal(f.node('pushSend').disabled, true);
 });
 
 test('unconfirmed write and failed reconciliation lock preferences until explicit retry succeeds', async () => {
@@ -141,4 +144,31 @@ test('older live profile response cannot overwrite a completed preference write'
   f.pending[0].resolve({ customer: { id: 'A', notify_tg: 1, notify_web: 1 } }); await old;
   assert.equal(f.context.me.notify_web, 0);
   assert.equal(f.node('ntWeb2').checked, false);
+});
+
+test('unconfirmed mass send keeps draft and locks both actions until explicit acknowledgement', async () => {
+  const f = fixture('push-ui.js');
+  f.node('pushText').value = 'Unconfirmed test draft';
+  const send = f.node('pushSend').onclick();
+  assert.equal(f.pending.length,1);
+  assert.equal(f.pending[0].options.timeoutMs,60000);
+  f.pending[0].reject(new Error('response lost'));
+  await send;
+  assert.equal(f.node('pushText').value,'Unconfirmed test draft');
+  assert.match(f.node('pushSendStatus').textContent,/Не повторяйте/);
+  assert.equal(f.node('pushSend').disabled,true);
+  assert.equal(f.node('pushHoursSend').disabled,true);
+  await f.node('pushSend').onclick(); await f.node('pushHoursSend').onclick();
+  assert.equal(f.pending.length,1);
+  f.node('pushSendUnlock').onclick();
+  assert.equal(f.pending.length,1);
+  assert.equal(f.node('pushSend').disabled,false);
+});
+
+test('new bundle with stale composer HTML disables unsafe sending without breaking other push initialization', () => {
+  const f = fixture('push-ui.js',['pushTitle','pushPreview','pushBudget','pushError','pushSendStatus','pushSendUnlock']);
+  assert.equal(f.node('pushSend').disabled,true);
+  assert.equal(f.node('pushHoursSend').disabled,true);
+  assert.equal(typeof f.context.refreshPushBtn,'function');
+  assert.equal(f.pending.length,0);
 });

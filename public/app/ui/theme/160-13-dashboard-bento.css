@@ -412,3 +412,22 @@
     max-width: none;
   }
 }
+
+/* Notification preview: preserve newlines and wrap long text on narrow screens. */
+#dashModal .push-preview {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+#dashModal .push-preview h5 { margin: 0 0 10px; }
+#dashModal .push-preview-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  line-height: 1.5;
+}
+#dashModal #pushText { min-height: 120px; }
+
+#dashModal #pushError:empty,
+#dashModal #pushSendStatus:empty { display: none; }
