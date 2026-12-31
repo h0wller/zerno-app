@@ -6,6 +6,7 @@ import { nowISO } from '../utils/id-time.js';
 import { logEv } from '../domain/helpers.js';
 import { getVapidPublicKey } from '../db/index.js';
 import { sendPush } from '../services/push.js';
+import { broadcastMessage, DEFAULT_BROADCAST_TITLE } from '../../shared/broadcast-message.js';
 
 async function sendRecipientSafely(sender, cid, notification) {
   try {
@@ -86,8 +87,8 @@ export function createPushRouter(options = {}) {
   });
 
   pushRouter.post('/api/push/send', useAdminGuard, async (req, res) => {
-    const body = String(req.body.body || '').trim().slice(0, 2000);
-    if (!body) return res.status(400).json({ error: 'Введите текст уведомления' });
+    const message = broadcastMessage(req.body?.title === undefined ? DEFAULT_BROADCAST_TITLE : req.body.title, req.body?.body);
+    if (message.error) return res.status(400).json({ error: message.error });
     const rows = database.prepare(`SELECT id AS cid FROM customers c
       WHERE c.id IN (SELECT cid FROM subs)
          OR c.id IN (SELECT cid FROM fcm)
@@ -97,7 +98,7 @@ export function createPushRouter(options = {}) {
     let partiallyDelivered = 0;
     const errors = [];
     for (const customer of rows) {
-      const result = await sendRecipientSafely(sender, customer.cid, { title: '…и кофе 🌊', text: body });
+      const result = await sendRecipientSafely(sender, customer.cid, { title: message.title, text: message.text });
       const count = Number(result.web?.sent || 0) + Number(result.fcm?.sent || 0) + (result.telegram?.ok ? 1 : 0);
       delivered += count;
       if (result.status === 'partial') partiallyDelivered++;

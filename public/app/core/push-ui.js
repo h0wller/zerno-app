@@ -1,3 +1,4 @@
+import { broadcastMessage, BROADCAST_TITLE_MAX, BROADCAST_BODY_MAX } from '../../../shared/broadcast-message.js';
 /* public/app/core/push-ui.js — Ф5.7: кластер "push-ui" из legacy-core.js (вербатим, порядок сохранён). Top-level = global. */
 function urlBase64ToUint8Array(s) {
         const padding = "=".repeat((4 - (s.length % 4)) % 4);
@@ -327,9 +328,36 @@ function urlBase64ToUint8Array(s) {
         } catch (e) {}
       }
 
+      function initBroadcastComposer() {
+      const required = ['pushTitle','pushText','pushPreview','pushBudget','pushError','pushSend','pushHoursSend','pushSendStatus','pushSendUnlock'];
+      if (required.some(id => !$('#' + id))) {
+        // New bundle + stale HTML: do not send a message without its preview.
+        for (const id of ['pushSend','pushHoursSend']) {
+          const button = $('#' + id);
+          if (button) { button.disabled = true; button.title = 'Обновите приложение перед рассылкой'; }
+        }
+        return;
+      }
       let broadcastBusy = false;
+      let broadcastUncertain = false;
+      function updateBroadcastPreview() {
+        const message = broadcastMessage($('#pushTitle').value, $('#pushText').value);
+        $('#pushPreview').textContent = message.telegram;
+        $('#pushBudget').textContent = `Заголовок: ${message.title.length} / ${BROADCAST_TITLE_MAX} · Текст: ${message.text.length} / ${BROADCAST_BODY_MAX}. Эмодзи могут считаться за два символа.`;
+        const invalid = !!message.error && !!message.title && !!message.text;
+        const titleOver = message.title.length > BROADCAST_TITLE_MAX;
+        const bodyOver = message.text.length > BROADCAST_BODY_MAX;
+        $('#pushTitle').setAttribute('aria-invalid', String(titleOver || (invalid && !bodyOver)));
+        $('#pushText').setAttribute('aria-invalid', String(bodyOver || (invalid && !titleOver)));
+        $('#pushError').textContent = message.error;
+        $('#pushSend').disabled = broadcastBusy || broadcastUncertain || !!message.error;
+        return message;
+      }
+      $('#pushTitle').oninput = updateBroadcastPreview;
+      $('#pushText').oninput = updateBroadcastPreview;
+      updateBroadcastPreview();
       function beginBroadcast() {
-        if (broadcastBusy || window.me?.role !== 'admin' || !window.USER_TOKEN) return null;
+        if (broadcastBusy || broadcastUncertain || window.me?.role !== 'admin' || !window.USER_TOKEN) return null;
         broadcastBusy = true;
         $('#pushHoursSend').disabled = true;
         $('#pushSend').disabled = true;
@@ -337,41 +365,66 @@ function urlBase64ToUint8Array(s) {
       }
       function endBroadcast() {
         broadcastBusy = false;
-        $('#pushHoursSend').disabled = false;
-        $('#pushSend').disabled = false;
+        $('#pushHoursSend').disabled = broadcastUncertain;
+        updateBroadcastPreview();
+      }
+      function markBroadcastUncertain() {
+        broadcastUncertain = true;
+        $('#pushSendStatus').textContent = 'Результат не подтверждён; рассылка могла продолжаться. Не повторяйте отправку. Сначала проверьте результат.';
+        $('#pushSendUnlock').hidden = false;
+      }
+      $('#pushSendUnlock').onclick = () => {
+        if (!broadcastUncertain || broadcastBusy || window.me?.role !== 'admin') return;
+        if (!confirm('Вы проверили результат предыдущей рассылки? Новая отправка может повторно уведомить гостей.')) return;
+        broadcastUncertain = false;
+        $('#pushSendStatus').textContent = '';
+        $('#pushSendUnlock').hidden = true;
+        endBroadcast();
+      };
+      function handleBroadcastError(error) {
+        if ([400,401,403,413,415].includes(error?.status)) toast(error.message, "⚠️");
+        else markBroadcastUncertain();
       }
       $("#pushHoursSend").onclick = async () => {
-        if (broadcastBusy || window.me?.role !== 'admin') return;
+        if (broadcastBusy || broadcastUncertain || window.me?.role !== 'admin') return;
         if (!confirm("Разослать гостям зимний график доставки?\n\nОктябрь–апрель: пн–чт 11:00–21:00, пт–вс 11:00–22:00.\n\nПолучат гости с включёнными каналами. Telegram, Web Push и FCM отправляются по настройкам профиля.")) return;
         const session = beginBroadcast();
         if (!session) return;
         try {
-          const r = await api("/push/send-hours-update", { method: "POST", body: {} });
+          const r = await api("/push/send-hours-update", { method: "POST", body: {}, timeoutMs: 60000 });
           if (!pushSessionCurrent(session)) return;
+          if (typeof r.ok !== "boolean" || !Number.isInteger(r.recipients)) { markBroadcastUncertain(); return; }
           toast(`Получателей: ${r.recipients}, Telegram: ${r.telegramSent}, push: ${r.pushSent}, ошибок: ${r.failed}`, "🔔");
         } catch (e) {
-          if (pushSessionCurrent(session)) toast(e.message, "⚠️");
+          if (pushSessionCurrent(session)) handleBroadcastError(e);
         } finally { endBroadcast(); }
       };
 
       $("#pushSend").onclick = async () => {
-        if (broadcastBusy || window.me?.role !== 'admin') return;
-        const body = $("#pushText").value.trim();
-        if (!body) return toast("Введите текст пуша", "✍️");
-        if (!confirm("Отправить пуш всем подписчикам?")) return;
+        if (broadcastBusy || broadcastUncertain || window.me?.role !== 'admin') return;
+        const message = updateBroadcastPreview();
+        if (message.error) return toast(message.error, "✍️");
+        if (!confirm("Отправить сообщение всем подписчикам?\n\n" + message.telegram)) return;
         const session = beginBroadcast();
         if (!session) return;
         try {
-          const r = await api("/push/send", { method: "POST", body: { body } });
+          const r = await api("/push/send", { method: "POST", body: { title: message.title, body: message.text }, timeoutMs: 60000 });
           if (!pushSessionCurrent(session)) return;
-          toast(`Получателей: ${r.recipients ?? r.sent}, доставок: ${r.delivered}, ошибок: ${r.failed}`, r.ok ? "🔔" : "⚠️");
-          if ($("#pushText").value.trim() === body) $("#pushText").value = "";
+          if (typeof r.ok !== "boolean" || !Number.isInteger(r.recipients)) { markBroadcastUncertain(); return; }
+          toast(`Получателей: ${r.recipients ?? r.sent}, принято каналами: ${r.delivered}, частично: ${r.partiallyDelivered ?? 0}, ошибок: ${r.failed}`, r.ok ? "🔔" : "⚠️");
+          const current = updateBroadcastPreview();
+          if (!r.ok) $('#pushSendStatus').textContent = "Не все каналы приняли рассылку. Повторная отправка может уведомить гостей повторно.";
+          else $('#pushSendStatus').textContent = "";
+          if (r.ok && current.text === message.text && current.title === message.title) $("#pushText").value = "";
         } catch (e) {
-          if (pushSessionCurrent(session)) toast(e.message, "⚠️");
+          if (pushSessionCurrent(session)) handleBroadcastError(e);
         } finally { endBroadcast(); }
       };
 
       
+      }
+      initBroadcastComposer();
+
       /* getDevId объявлен выше (стабильный id устройства: одно устройство — одна подписка).
          Дубликат из feat/F3.67 убран при слиянии: два top-level объявления ломают сборку бандла. */
 /* ── Ф5.6.2g: ESM- shimy ── */
